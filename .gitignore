@@ -1,0 +1,26 @@
+# Configuration files containing secrets or environment-specific values
+config/server.conf
+*.conf
+!config/server.conf.example
+
+# Environment files
+.env
+*.env
+
+# SSH Keys and certificates
+*.pem
+*.key
+*.pub
+id_*
+known_hosts
+
+# Backup directories and logs
+/var/backups/hardening-*
+*.log
+/tmp/hardening-*
+
+# Temporary files
+*.swp
+*.swo
+*~
+.DS_Store

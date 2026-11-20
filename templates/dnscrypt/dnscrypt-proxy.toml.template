@@ -1,0 +1,29 @@
+# linux-hardening-setup: dnscrypt-proxy configuration template
+# Dedicated DoH Forwarder with zero-downgrade DNSSEC enforcement
+
+server_names = [{{DOH_SERVER_NAMES}}]
+listen_addresses = []
+max_clients = 250
+
+# Protocol Selection: Strict DoH (No plaintext, No legacy DNSCrypt)
+doh_servers = true
+dnscrypt_servers = false
+require_dnssec = true
+require_nolog = true
+require_nofilter = false
+force_tcp = false
+
+# Fallback resolvers for initial DoH bootstrap
+fallback_resolvers = [{{DOH_BOOTSTRAP_RESOLVERS}}]
+
+# Operational parameters
+timeout = 5000
+log_level = 2
+
+# Verified static DNS stamps for zero-dependency DoH bootstrap
+[static]
+  [static.'quad9-doh-ip4-filter-pri']
+  stamp = 'sdns://AgMAAAAAAAAABzkuOS45LjkgsBkgdEu7dsmrBT4B4Ht-BQ5HPSD3n3vqQ1-v5DydJC8SZG5zOS5xdWFkOS5uZXQ6NDQzCi9kbnMtcXVlcnk'
+
+  [static.'cloudflare']
+  stamp = 'sdns://AgcAAAAAAAAABzEuMC4wLjEAEmRucy5jbG91ZGZsYXJlLmNvbQovZG5zLXF1ZXJ5'

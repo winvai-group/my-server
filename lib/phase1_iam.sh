@@ -1,0 +1,163 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: lib/phase1_iam.sh
+# Purpose: Phase 1 - Base OS upgrades, auto-updates, admin IAM, timezone, NTP, hostname.
+# ==============================================================================
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/constants.sh
+source "${LIB_DIR}/constants.sh"
+# shellcheck source=lib/common.sh
+source "${LIB_DIR}/common.sh"
+
+run_phase1_iam() {
+    log_info "================================================================="
+    log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
+    log_info "================================================================="
+
+    # --------------------------------------------------------------------------
+    # 1. Package Upgrade & Automatic Security Updates
+    # --------------------------------------------------------------------------
+    log_info "Updating system packages and enabling unattended security updates..."
+
+    if [[ "${OS_FAMILY}" == "debian" ]]; then
+        export NEEDRESTART_MODE=a
+        export NEEDRESTART_SUSPEND=1
+        timeout "${APT_TIMEOUT_SEC}s" apt-get update -y
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y upgrade \
+            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+
+        # Install security tooling and auto-updater
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            unattended-upgrades apt-listchanges bsdmainutils curl wget tar gawk
+
+        # Configure unattended-upgrades
+        local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"
+        backup_config_file "${auto_upgrades_file}"
+        cat << 'EOF' > "${auto_upgrades_file}"
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+EOF
+        chmod "${PERM_PUBLIC_CONFIG}" "${auto_upgrades_file}"
+        systemctl enable --now unattended-upgrades.service
+
+    elif [[ "${OS_FAMILY}" == "rhel" ]]; then
+        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
+            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y upgrade --refresh
+            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y install dnf5-plugin-automatic curl wget tar gawk
+            systemctl enable --now "${AUTO_UPDATE_SERVICE}"
+        else
+            timeout "${DNF_TIMEOUT_SEC}s" dnf -y upgrade --refresh
+            timeout "${DNF_TIMEOUT_SEC}s" dnf -y install dnf-automatic curl wget tar gawk
+            local auto_conf="/etc/dnf/automatic.conf"
+            backup_config_file "${auto_conf}"
+            sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
+            systemctl enable --now "${AUTO_UPDATE_SERVICE}"
+        fi
+    fi
+    log_success "System packages updated and auto-security updates enabled."
+
+    # --------------------------------------------------------------------------
+    # 2. Provision Admin User & Authorized SSH Public Key
+    # --------------------------------------------------------------------------
+    log_info "Provisioning hardened administrator account: ${TARGET_ADMIN_USER}..."
+
+    if ! id "${TARGET_ADMIN_USER}" &>/dev/null; then
+        log_info "Creating user ${TARGET_ADMIN_USER} with group ${ADMIN_GROUP}..."
+        useradd -m -s /bin/bash -G "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
+    else
+        log_info "User ${TARGET_ADMIN_USER} already exists; ensuring membership in ${ADMIN_GROUP}..."
+        usermod -aG "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
+    fi
+
+    local user_home
+    user_home="$(eval echo "~${TARGET_ADMIN_USER}")"
+    local ssh_dir="${user_home}/.ssh"
+    local auth_keys="${ssh_dir}/authorized_keys"
+
+    mkdir -p "${ssh_dir}"
+    chmod "${PERM_SSH_DIR}" "${ssh_dir}"
+    chown "${TARGET_ADMIN_USER}:${TARGET_ADMIN_USER}" "${ssh_dir}"
+
+    backup_config_file "${auth_keys}"
+    touch "${auth_keys}"
+    chmod "${PERM_AUTH_KEYS}" "${auth_keys}"
+    chown "${TARGET_ADMIN_USER}:${TARGET_ADMIN_USER}" "${auth_keys}"
+
+    # Extract public key
+    local pubkey_to_add=""
+    if [[ -n "${TARGET_ADMIN_SSH_PUBKEY:-}" ]]; then
+        pubkey_to_add="${TARGET_ADMIN_SSH_PUBKEY}"
+    elif [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE}" ]]; then
+        pubkey_to_add="$(cat "${TARGET_ADMIN_SSH_PUBKEY_FILE}")"
+    fi
+
+    if [[ -n "${pubkey_to_add}" ]]; then
+        # Check if already present
+        if ! grep -Fxq "${pubkey_to_add}" "${auth_keys}" 2>/dev/null; then
+            echo "${pubkey_to_add}" >> "${auth_keys}"
+            log_info "Added designated SSH public key to ${auth_keys}."
+        else
+            log_info "Designated SSH public key already present in ${auth_keys}."
+        fi
+    fi
+
+    # Verify key integrity
+    if ! ssh-keygen -l -f "${auth_keys}" &>/dev/null; then
+        log_fatal "Anti-Lockout Validation Failed: ${auth_keys} does not contain any valid public keys!"
+    fi
+    log_success "SSH public key verified in ${auth_keys}."
+
+    # Configure sudoers drop-in
+    local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
+    backup_config_file "${sudoers_dropin}"
+    cat << EOF > "${sudoers_dropin}"
+# linux-hardening-setup: Administrative Privileges
+${TARGET_ADMIN_USER} ALL=(ALL) NOPASSWD:ALL
+Defaults:${TARGET_ADMIN_USER} !lecture, timestamp_timeout=15
+EOF
+    chmod "${PERM_SUDOERS_FILE}" "${sudoers_dropin}"
+    if ! visudo -c -f "${sudoers_dropin}" &>/dev/null; then
+        rm -f "${sudoers_dropin}"
+        log_fatal "Syntax error detected in generated sudoers configuration!"
+    fi
+    log_success "Sudoers drop-in configured and validated for ${TARGET_ADMIN_USER}."
+
+    # --------------------------------------------------------------------------
+    # 3. Timezone & Active NTP Time Synchronization
+    # --------------------------------------------------------------------------
+    log_info "Configuring timezone (${TARGET_TIMEZONE}) and NTP synchronization..."
+    timedatectl set-timezone "${TARGET_TIMEZONE}"
+
+    if [[ "${OS_FAMILY}" == "debian" ]]; then
+        if systemctl list-unit-files systemd-timesyncd.service &>/dev/null; then
+            systemctl enable --now systemd-timesyncd.service 2>/dev/null || true
+        else
+            DEBIAN_FRONTEND=noninteractive apt-get install -y chrony
+            systemctl enable --now chrony.service
+        fi
+    elif [[ "${OS_FAMILY}" == "rhel" ]]; then
+        systemctl enable --now chronyd.service 2>/dev/null || true
+    fi
+
+    timedatectl set-ntp true 2>/dev/null || true
+    log_success "Timezone set to $(timedatectl show -p Timezone --value)."
+
+    # --------------------------------------------------------------------------
+    # 4. Hostname & /etc/hosts Safe Update
+    # --------------------------------------------------------------------------
+    log_info "Configuring FQDN hostname: ${TARGET_HOSTNAME}..."
+    hostnamectl set-hostname "${TARGET_HOSTNAME}"
+
+    local hosts_file="/etc/hosts"
+    backup_config_file "${hosts_file}"
+
+    local short_hostname="${TARGET_HOSTNAME%%.*}"
+    if ! grep -q " ${TARGET_HOSTNAME}" "${hosts_file}"; then
+        echo "127.0.1.1 ${TARGET_HOSTNAME} ${short_hostname}" >> "${hosts_file}"
+        log_info "Appended ${TARGET_HOSTNAME} mapping to ${hosts_file}."
+    fi
+
+    log_success "Phase 1 IAM and Base Initialization complete."
+}

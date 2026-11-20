@@ -1,0 +1,162 @@
+# ==============================================================================
+# linux-hardening-setup: Server Configuration Template
+# File: config/server.conf.example
+#
+# INSTRUCTIONS:
+# 1. Copy this file to 'config/server.conf':
+#    cp config/server.conf.example config/server.conf
+# 2. Adjust all parameters to match your target environment.
+# 3. Restrict permissions:
+#    chmod 600 config/server.conf
+#
+# NOTE: 'config/server.conf' is git-ignored to prevent credential exposure.
+# ==============================================================================
+
+# ==============================================================================
+# SECTION 1: Initial Access & Connection Profile (Universal Template)
+# Used by deploy.sh for remote orchestrations and initial privilege handling.
+# ==============================================================================
+
+# Execution mode: 'remote' when running deploy.sh from an admin workstation,
+# or 'local' when running setup.sh directly on the destination server.
+EXECUTION_MODE="remote"
+
+# Target server IP address or FQDN (IPv4 or IPv6).
+# Examples: "203.0.113.10", "198.51.100.25", "node1.example.com"
+SERVER_IP="203.0.113.10"
+
+# Initial SSH port currently active on the target server prior to hardening.
+# Examples: 22, 2222
+INITIAL_SSH_PORT=22
+
+# Initial user account to establish the first connection.
+# Cloud VM defaults: "ubuntu" (Ubuntu), "debian" (Debian), "ec2-user" (AWS),
+# "rocky" (Rocky Linux), "fedora" (Fedora), "root" (Bare-metal / DigitalOcean).
+INITIAL_USER="ubuntu"
+
+# Authentication method for the initial connection:
+# - "key": Use an SSH private key located at INITIAL_SSH_KEY_PATH.
+# - "password": Use password authentication (read securely from prompt or INITIAL_PASSWORD).
+# - "key_with_passphrase": Use an SSH private key with passphrase prompt.
+# - "interactive": OpenSSH prompts interactively.
+INITIAL_AUTH_METHOD="password"
+
+# Path to the private SSH key on the local machine (if INITIAL_AUTH_METHOD="key").
+# Example: "${HOME}/.ssh/id_ed25519"
+INITIAL_SSH_KEY_PATH=""
+
+# Initial login password for INITIAL_USER.
+# SECURITY TIP: Leave this empty to trigger a secure hidden interactive prompt
+# (read -s), or pass via environment variable INITIAL_PASSWORD=...
+INITIAL_PASSWORD=""
+
+# Method of privilege escalation to root during initial execution:
+# - "none": INITIAL_USER is already root (EUID=0).
+# - "sudo_nopasswd": INITIAL_USER has passwordless sudo access.
+# - "sudo_password": INITIAL_USER requires sudo password to elevate.
+# - "su": Elevate via 'su -' (requires root password).
+INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+
+# Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password").
+# SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical.
+SUDO_PASSWORD=""
+
+# Extra SSH connection options for bastion hosts, proxies, or specific ciphers.
+# Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+
+# ==============================================================================
+# SECTION 2: Target Identity & Hardened Access Profile
+# Defines the desired post-hardening user, port, and security attributes.
+# ==============================================================================
+
+# Dedicated non-root administrator account created and granted sudo/wheel.
+# Root login will be completely disabled.
+TARGET_ADMIN_USER="secadmin"
+
+# Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER.
+# Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead.
+# Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation"
+TARGET_ADMIN_SSH_PUBKEY=""
+
+# Path to a public key file on the local deployment machine.
+# Used if TARGET_ADMIN_SSH_PUBKEY is left blank.
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+
+# Hardened SSH listening port.
+# MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999).
+# Recommended values: 2222, 5022, 52222
+TARGET_SSH_PORT=2222
+
+# System FQDN hostname.
+# Examples: "web01.example.com", "gateway.infra.internal"
+TARGET_HOSTNAME="server.hardened.local"
+
+# System timezone configuration (UTC strictly recommended for log coherence).
+TARGET_TIMEZONE="UTC"
+
+
+# ==============================================================================
+# SECTION 3: Web / Reverse Proxy & Network Profile
+# Configures Nginx reverse proxy, domains, and firewall perimeter.
+# ==============================================================================
+
+# Primary domain name served by Nginx HTTPS.
+# Example: "app.example.com"
+PRIMARY_DOMAIN="server.hardened.local"
+
+# Additional space-separated domains or subdomains (optional).
+# Example: "api.example.com static.example.com"
+ADDITIONAL_DOMAINS=""
+
+# Internal backend host to which Nginx forwards reverse-proxied requests.
+# MUST be loopback or internal interface.
+NGINX_BACKEND_HOST="127.0.0.1"
+
+# Internal backend listening TCP port.
+# Example: 8080 (Node.js, Go, Python, or Docker backend)
+NGINX_BACKEND_PORT=8080
+
+# Enable IP forwarding (net.ipv4.ip_forward) for VPN, WireGuard, or container routing.
+# Values: "false" (strict host), "true" (router / VPN host)
+ENABLE_IP_FORWARDING="false"
+
+# Reverse Path Filtering mode:
+# - "strict": CIS Benchmark default (rp_filter = 1). Best for single-WAN servers.
+# - "loose": (rp_filter = 2). Required for multi-homed / VMware / asymmetric routing.
+# - "auto": Detects multi-homed interfaces automatically and sets loose mode if needed.
+RP_FILTER_MODE="auto"
+
+# Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP).
+# Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress)
+ALLOW_CLOUD_DNS_IP=""
+
+
+# ==============================================================================
+# SECTION 4: DoH DNS, Logging & Backup Settings
+# Configures outgoing DNS-over-HTTPS, systemd-journald limits, and restic backups.
+# ==============================================================================
+
+# Upstream DoH servers used by dnscrypt-proxy.
+# Space-separated list of recognized server stamps (Quad9, Cloudflare, etc.).
+DOH_UPSTREAM_SERVERS="quad9-doh-ip4-filter-pri cloudflare"
+
+# Static IP bootstrap resolvers used by dnscrypt-proxy to resolve initial DoH endpoints.
+# Comma-separated list with port 53.
+DOH_BOOTSTRAP_RESOLVERS="9.9.9.9:53,1.1.1.1:53"
+
+# Local DoH listener port on 127.0.0.1 (default: 5353 or 53).
+DOH_LISTEN_PORT=53
+
+# Maximum disk usage capped for systemd-journald logs.
+# Examples: "250M", "500M", "1G"
+JOURNALD_MAX_USE="500M"
+
+# Restic encrypted backup destination repository.
+# Local path, SFTP path, or object storage URL.
+# Examples: "/var/backups/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket"
+RESTIC_REPOSITORY="/var/backups/restic-repo"
+
+# Retention duration for snapshots in days.
+BACKUP_RETENTION_DAYS=30

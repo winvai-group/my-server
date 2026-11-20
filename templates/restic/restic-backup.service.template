@@ -1,0 +1,20 @@
+# linux-hardening-setup: Restic Backup Systemd Service
+# File: /etc/systemd/system/restic-backup.service
+
+[Unit]
+Description=Automated Encrypted System Backup (Restic)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/restic-backup.sh
+EnvironmentFile=-/etc/restic/restic.env
+Nice=19
+IOSchedulingClass=2
+IOSchedulingPriority=7
+
+# Sandboxing
+ProtectSystem=full
+ProtectHome=read-only
+NoNewPrivileges=yes
+PrivateTmp=yes

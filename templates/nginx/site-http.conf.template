@@ -1,0 +1,20 @@
+# linux-hardening-setup: Port 80 HTTP ACME & Redirection
+# File: /etc/nginx/sites-available/hardening-http.conf
+
+server {
+    listen {{PORT_HTTP}} default_server;
+    listen [::]:{{PORT_HTTP}} default_server;
+    server_name _;
+
+    # Allow Let's Encrypt / ACME HTTP-01 challenges
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+        default_type "text/plain";
+        allow all;
+    }
+
+    # Redirect all other traffic to HTTPS
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}

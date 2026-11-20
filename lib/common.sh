@@ -1,0 +1,262 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: lib/common.sh
+# Purpose: Shared logging, atomic backups, rollback, and configuration validation.
+# ==============================================================================
+
+# Include guard
+if [[ -n "${_LINUX_HARDENING_COMMON_LOADED:-}" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+readonly _LINUX_HARDENING_COMMON_LOADED=1
+
+# Ensure constants are loaded
+if [[ -z "${PORT_HTTP:-}" ]]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # shellcheck source=lib/constants.sh
+    source "${SCRIPT_DIR}/constants.sh"
+fi
+
+# Global state variables
+BACKUP_RUN_DIR=""
+LOG_FILE="${DEFAULT_LOG_FILE}"
+
+# Color codes for terminal output
+readonly COLOR_RESET="\033[0m"
+readonly COLOR_RED="\033[1;31m"
+readonly COLOR_GREEN="\033[1;32m"
+readonly COLOR_YELLOW="\033[1;33m"
+readonly COLOR_BLUE="\033[1;34m"
+readonly COLOR_CYAN="\033[1;36m"
+
+# ------------------------------------------------------------------------------
+# Logging Helpers
+# ------------------------------------------------------------------------------
+log_message() {
+    local level="$1"
+    local color="$2"
+    shift 2
+    local message="$*"
+    local timestamp
+    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+
+    # Print to console with color
+    echo -e "${color}[${timestamp}] [${level}]${COLOR_RESET} ${message}"
+
+    # Append to log file if directory exists and is writable
+    local log_dir
+    log_dir="$(dirname "${LOG_FILE}")"
+    if [[ -d "${log_dir}" && -w "${log_dir}" ]]; then
+        echo "[${timestamp}] [${level}] ${message}" >> "${LOG_FILE}" 2>/dev/null || true
+    fi
+}
+
+log_info()    { log_message "INFO"    "${COLOR_CYAN}"   "$@"; }
+log_warn()    { log_message "WARN"    "${COLOR_YELLOW}" "$@"; }
+log_error()   { log_message "ERROR"   "${COLOR_RED}"    "$@"; }
+log_success() { log_message "SUCCESS" "${COLOR_GREEN}"  "$@"; }
+
+log_fatal() {
+    log_message "FATAL" "${COLOR_RED}" "$@"
+    exit "${EXIT_ERR_EXEC}"
+}
+
+# ------------------------------------------------------------------------------
+# Backup Subsystem
+# ------------------------------------------------------------------------------
+init_backup_directory() {
+    if [[ -z "${BACKUP_RUN_DIR}" ]]; then
+        local timestamp
+        timestamp="$(date '+%Y%m%d-%H%M%S')"
+        BACKUP_RUN_DIR="${DEFAULT_BACKUP_BASE_DIR}/hardening-${timestamp}"
+        mkdir -p "${BACKUP_RUN_DIR}"
+        chmod "${PERM_BACKUP_DIR}" "${BACKUP_RUN_DIR}"
+        touch "${BACKUP_RUN_DIR}/manifest.log"
+        chmod "${PERM_SECURE_CONFIG}" "${BACKUP_RUN_DIR}/manifest.log"
+        log_info "Initialized atomic backup run directory: ${BACKUP_RUN_DIR}"
+    fi
+}
+
+backup_config_file() {
+    local target_file="$1"
+
+    if [[ ! -e "${target_file}" ]]; then
+        log_info "No prior file exists at ${target_file}; skipping backup."
+        return 0
+    fi
+
+    init_backup_directory
+
+    local file_hash file_perm file_owner timestamp
+    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+    file_hash="$(sha256sum "${target_file}" | awk '{print $1}')"
+    file_perm="$(stat -c '%a' "${target_file}")"
+    file_owner="$(stat -c '%U:%G' "${target_file}")"
+
+    # Copy preserving full path hierarchy and metadata
+    cp -a --parents "${target_file}" "${BACKUP_RUN_DIR}/"
+
+    # Append to manifest log
+    echo "${timestamp}|${file_hash}|${file_perm}|${file_owner}|${target_file}" \
+        >> "${BACKUP_RUN_DIR}/manifest.log"
+
+    log_info "Backed up: ${target_file} -> ${BACKUP_RUN_DIR}${target_file}"
+}
+
+restore_backup() {
+    local backup_dir="$1"
+    local manifest="${backup_dir}/manifest.log"
+
+    if [[ ! -d "${backup_dir}" || ! -f "${manifest}" ]]; then
+        log_fatal "Invalid backup directory or missing manifest.log at ${backup_dir}"
+    fi
+
+    log_warn "Starting rollback from backup snapshot: ${backup_dir}"
+
+    # Read manifest in reverse order (LIFO)
+    tac "${manifest}" | while IFS='|' read -r ts orig_hash orig_perm orig_owner orig_file; do
+        local backup_source="${backup_dir}${orig_file}"
+
+        if [[ -f "${backup_source}" || -d "${backup_source}" ]]; then
+            log_info "Restoring ${orig_file} from backup..."
+            mkdir -p "$(dirname "${orig_file}")"
+            cp -a "${backup_source}" "${orig_file}"
+            chmod "${orig_perm}" "${orig_file}" 2>/dev/null || true
+            chown "${orig_owner}" "${orig_file}" 2>/dev/null || true
+        else
+            log_warn "Backup file ${backup_source} not found, skipping."
+        fi
+    done
+
+    log_success "Rollback completed successfully from ${backup_dir}."
+}
+
+# ------------------------------------------------------------------------------
+# Configuration Loading & Validation
+# ------------------------------------------------------------------------------
+load_config() {
+    local config_path="$1"
+
+    if [[ ! -f "${config_path}" ]]; then
+        log_fatal "Configuration file not found: ${config_path}"
+    fi
+
+    # Check safe permissions (warn if world-writable)
+    local perms
+    perms="$(stat -c '%a' "${config_path}" 2>/dev/null || echo "")"
+    if [[ "${perms: -1}" != "0" ]]; then
+        log_warn "Config file ${config_path} has loose permissions (${perms}). Fixing to ${PERM_SECURE_CONFIG}."
+        chmod "${PERM_SECURE_CONFIG}" "${config_path}" 2>/dev/null || true
+    fi
+
+    # Source the configuration
+    # shellcheck source=config/server.conf.example
+    source "${config_path}"
+    log_info "Configuration loaded successfully from: ${config_path}"
+}
+
+validate_port_number() {
+    local port="$1"
+    local port_name="$2"
+
+    if ! [[ "${port}" =~ ^[0-9]+$ ]]; then
+        log_fatal "Invalid ${port_name}: '${port}' is not an integer."
+    fi
+
+    if (( port < MIN_VALID_PORT || port > MAX_VALID_PORT )); then
+        log_fatal "${port_name} (${port}) must be between ${MIN_VALID_PORT} and ${MAX_VALID_PORT}."
+    fi
+}
+
+validate_config() {
+    log_info "Validating configuration settings..."
+
+    # Validate TARGET_ADMIN_USER
+    if [[ -z "${TARGET_ADMIN_USER:-}" ]]; then
+        log_fatal "TARGET_ADMIN_USER is empty. A non-root admin user must be specified."
+    fi
+    if [[ "${TARGET_ADMIN_USER}" == "root" ]]; then
+        log_fatal "TARGET_ADMIN_USER cannot be 'root'. A dedicated administrator must be defined."
+    fi
+    if ! [[ "${TARGET_ADMIN_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+        log_fatal "Invalid username format for TARGET_ADMIN_USER: ${TARGET_ADMIN_USER}"
+    fi
+
+    # Validate TARGET_SSH_PORT
+    validate_port_number "${TARGET_SSH_PORT:-}" "TARGET_SSH_PORT"
+    if (( TARGET_SSH_PORT == PORT_SSH_DEFAULT )); then
+        log_fatal "Anti-Lockout: TARGET_SSH_PORT cannot be standard port ${PORT_SSH_DEFAULT}."
+    fi
+    if (( TARGET_SSH_PORT == PORT_HTTP || TARGET_SSH_PORT == PORT_HTTPS )); then
+        log_fatal "TARGET_SSH_PORT (${TARGET_SSH_PORT}) cannot conflict with Web ports (${PORT_HTTP}, ${PORT_HTTPS})."
+    fi
+    if (( TARGET_SSH_PORT >= EPHEMERAL_PORT_MIN && TARGET_SSH_PORT <= EPHEMERAL_PORT_MAX )); then
+        log_fatal "TARGET_SSH_PORT (${TARGET_SSH_PORT}) is inside ephemeral range (${EPHEMERAL_PORT_MIN}-${EPHEMERAL_PORT_MAX})."
+    fi
+
+    # Validate Public Key Presence (Anti-Lockout)
+    local pubkey_present=false
+    if [[ -n "${TARGET_ADMIN_SSH_PUBKEY:-}" ]]; then
+        if [[ "${TARGET_ADMIN_SSH_PUBKEY}" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-) ]]; then
+            pubkey_present=true
+        else
+            log_fatal "TARGET_ADMIN_SSH_PUBKEY does not appear to be a valid OpenSSH public key."
+        fi
+    elif [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" ]]; then
+        if [[ -f "${TARGET_ADMIN_SSH_PUBKEY_FILE}" ]]; then
+            pubkey_present=true
+        else
+            log_fatal "TARGET_ADMIN_SSH_PUBKEY_FILE (${TARGET_ADMIN_SSH_PUBKEY_FILE}) does not exist."
+        fi
+    fi
+
+    if [[ "${pubkey_present}" != "true" ]]; then
+        log_fatal "Anti-Lockout Safeguard: No valid public key found in TARGET_ADMIN_SSH_PUBKEY or TARGET_ADMIN_SSH_PUBKEY_FILE. Refusing to harden SSH."
+    fi
+
+    # Validate Hostname and Domain
+    if [[ -z "${TARGET_HOSTNAME:-}" ]]; then
+        log_fatal "TARGET_HOSTNAME cannot be empty."
+    fi
+    if [[ -z "${PRIMARY_DOMAIN:-}" ]]; then
+        log_fatal "PRIMARY_DOMAIN cannot be empty."
+    fi
+
+    # Validate Nginx Backend Port
+    validate_port_number "${NGINX_BACKEND_PORT:-}" "NGINX_BACKEND_PORT"
+
+    # Default fallbacks for optional parameters
+    TARGET_TIMEZONE="${TARGET_TIMEZONE:-UTC}"
+    JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-${DEFAULT_JOURNALD_MAX_USE}}"
+    BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-${DEFAULT_BACKUP_RETENTION_DAYS}}"
+    ENABLE_IP_FORWARDING="${ENABLE_IP_FORWARDING:-false}"
+    RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
+    DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
+
+    log_success "Configuration validation passed successfully."
+}
+
+# ------------------------------------------------------------------------------
+# Network and Interface Helpers
+# ------------------------------------------------------------------------------
+detect_wan_interface() {
+    local wan_iface
+    wan_iface="$(ip route show default 2>/dev/null | awk '{print $5}' | head -n1)"
+    if [[ -z "${wan_iface}" ]]; then
+        wan_iface="$(ip link show | grep 'state UP' | awk -F': ' '{print $2}' | grep -v '^lo' | head -n1)"
+    fi
+    if [[ -z "${wan_iface}" ]]; then
+        log_fatal "Unable to detect default WAN network interface."
+    fi
+    echo "${wan_iface}"
+}
+
+count_physical_interfaces() {
+    # Count physical or virtual Ethernet interfaces in state UP
+    ip link show | grep -E '^[0-9]+: (eth|en|ens|enp|eno)' | grep -c 'state UP' || echo "1"
+}
+
+is_port_in_use() {
+    local port="$1"
+    ss -tulpn | grep -q ":${port} "
+}

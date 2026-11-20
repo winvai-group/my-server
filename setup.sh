@@ -1,0 +1,182 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: setup.sh
+# Purpose: Master orchestrator for local server hardening and CIS compliance.
+# ==============================================================================
+set -Eeuo pipefail
+
+HARDENING_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source foundational modules
+# shellcheck source=lib/constants.sh
+source "${HARDENING_ROOT_DIR}/lib/constants.sh"
+# shellcheck source=lib/common.sh
+source "${HARDENING_ROOT_DIR}/lib/common.sh"
+# shellcheck source=lib/detect_os.sh
+source "${HARDENING_ROOT_DIR}/lib/detect_os.sh"
+# shellcheck source=lib/phase1_iam.sh
+source "${HARDENING_ROOT_DIR}/lib/phase1_iam.sh"
+# shellcheck source=lib/phase2_ssh.sh
+source "${HARDENING_ROOT_DIR}/lib/phase2_ssh.sh"
+# shellcheck source=lib/phase3_perimeter.sh
+source "${HARDENING_ROOT_DIR}/lib/phase3_perimeter.sh"
+# shellcheck source=lib/phase4_kernel.sh
+source "${HARDENING_ROOT_DIR}/lib/phase4_kernel.sh"
+# shellcheck source=lib/phase5_doh_nginx.sh
+source "${HARDENING_ROOT_DIR}/lib/phase5_doh_nginx.sh"
+# shellcheck source=lib/phase6_audit.sh
+source "${HARDENING_ROOT_DIR}/lib/phase6_audit.sh"
+# shellcheck source=lib/verify.sh
+source "${HARDENING_ROOT_DIR}/lib/verify.sh"
+
+CONFIG_FILE="${HARDENING_ROOT_DIR}/config/server.conf"
+DRY_RUN=false
+RUN_VERIFY_ONLY=false
+ROLLBACK_DIR=""
+TARGET_PHASE=0
+
+print_usage() {
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Production-Grade Linux Hardening & Provisioning Automation Suite.
+
+Options:
+  --config <path>       Path to server configuration file (default: config/server.conf)
+  --dry-run             Validate configuration and display actions without changing system
+  --rollback <dir>      Restore system configuration from a specific backup directory
+  --verify              Run post-hardening compliance verification test suite only
+  --phase <1-6>         Execute only the specified phase (1 to 6)
+  -h, --help            Show this help message and exit
+
+Examples:
+  sudo ./setup.sh --config config/server.conf
+  sudo ./setup.sh --dry-run
+  sudo ./setup.sh --rollback /var/backups/hardening-20261120-120000
+  sudo ./setup.sh --verify
+EOF
+}
+
+parse_arguments() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --config)
+                CONFIG_FILE="$2"
+                shift 2
+                ;;
+            --dry-run)
+                DRY_RUN=true
+                shift
+                ;;
+            --rollback)
+                ROLLBACK_DIR="$2"
+                shift 2
+                ;;
+            --verify)
+                RUN_VERIFY_ONLY=true
+                shift
+                ;;
+            --phase)
+                TARGET_PHASE="$2"
+                shift 2
+                ;;
+            -h|--help)
+                print_usage
+                exit "${EXIT_SUCCESS}"
+                ;;
+            *)
+                log_error "Unknown option: $1"
+                print_usage
+                exit "${EXIT_ERR_ARGS}"
+                ;;
+        esac
+    done
+}
+
+check_root_privilege() {
+    if (( EUID != 0 )); then
+        log_fatal "Root privilege required. Please execute this script with sudo or as root."
+    fi
+}
+
+main() {
+    parse_arguments "$@"
+
+    # 1. Handle rollback without requiring full config load if requested
+    if [[ -n "${ROLLBACK_DIR}" ]]; then
+        check_root_privilege
+        restore_backup "${ROLLBACK_DIR}"
+        exit "${EXIT_SUCCESS}"
+    fi
+
+    # 2. Load and validate configuration
+    load_config "${CONFIG_FILE}"
+    validate_config
+
+    # 3. Detect operating system
+    detect_operating_system
+
+    # 4. Handle verify-only execution
+    if [[ "${RUN_VERIFY_ONLY}" == "true" ]]; then
+        run_verification_suite
+        exit $?
+    fi
+
+    # 5. Handle Dry-Run Mode
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        log_info "================================================================="
+        log_info "                       DRY RUN SIMULATION                        "
+        log_info "================================================================="
+        log_info "Configuration File     : ${CONFIG_FILE}"
+        log_info "Target OS Detected     : ${OS_ID} (${OS_FAMILY})"
+        log_info "Admin User to Create   : ${TARGET_ADMIN_USER}"
+        log_info "Hardened SSH Port      : ${TARGET_SSH_PORT}"
+        log_info "Hostname to Configure  : ${TARGET_HOSTNAME}"
+        log_info "Web Primary Domain     : ${PRIMARY_DOMAIN}"
+        log_info "DoH Upstream Servers   : ${DOH_UPSTREAM_SERVERS}"
+        log_info "Backup Repository      : ${RESTIC_REPOSITORY}"
+        log_info "Execution Plan         : Phases 1 through 6 will be executed."
+        log_success "Dry run validation completed. No system changes were applied."
+        exit "${EXIT_SUCCESS}"
+    fi
+
+    # 6. Privilege check for active execution
+    check_root_privilege
+
+    log_info "Starting production server hardening suite on $(hostname)..."
+    init_backup_directory
+
+    # 7. Execute Phases
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 1 )); then
+        run_phase1_iam
+    fi
+
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 2 )); then
+        run_phase2_ssh
+    fi
+
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 3 )); then
+        run_phase3_perimeter
+    fi
+
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 4 )); then
+        run_phase4_kernel
+    fi
+
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 5 )); then
+        run_phase5_doh_nginx
+    fi
+
+    if (( TARGET_PHASE == 0 || TARGET_PHASE == 6 )); then
+        run_phase6_audit
+    fi
+
+    # 8. Run Automated Verification Suite
+    log_info "Running post-hardening compliance verification..."
+    run_verification_suite
+
+    log_success "Linux Hardening & Setup completed successfully!"
+    log_info "Backup manifest recorded in: ${BACKUP_RUN_DIR}/manifest.log"
+}
+
+main "$@"

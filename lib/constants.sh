@@ -1,0 +1,103 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: lib/constants.sh
+# Purpose: Protocol, system, and baseline constants (Zero Magic Numbers Policy).
+# ==============================================================================
+
+# Include guard to allow safe multiple sourcing
+if [[ -n "${_LINUX_HARDENING_CONSTANTS_LOADED:-}" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+readonly _LINUX_HARDENING_CONSTANTS_LOADED=1
+
+# Network Port Constants
+readonly PORT_HTTP=80
+readonly PORT_HTTPS=443
+readonly PORT_SSH_DEFAULT=22
+readonly PORT_DNS_PLAINTEXT=53
+readonly PORT_DOH_STANDARD=443
+readonly PORT_DNS_PROXY_DEFAULT=5353
+readonly PORT_NGINX_BACKEND_DEFAULT=8080
+
+# Port Range Boundaries
+readonly MIN_VALID_PORT=1
+readonly MAX_VALID_PORT=65535
+readonly EPHEMERAL_PORT_MIN=32768
+readonly EPHEMERAL_PORT_MAX=60999
+
+# OpenSSH Baseline Security Constants
+readonly SSH_MAX_AUTH_TRIES=3
+readonly SSH_MAX_SESSIONS=2
+readonly SSH_LOGIN_GRACE_TIME=30
+readonly SSH_CLIENT_ALIVE_INTERVAL=300
+readonly SSH_CLIENT_ALIVE_COUNT_MAX=2
+
+# Filesystem Permission Modes (Octal Strings)
+readonly PERM_SSH_DIR="700"
+readonly PERM_AUTH_KEYS="600"
+readonly PERM_CONFIG_DIR="755"
+readonly PERM_SECURE_CONFIG="600"
+readonly PERM_PUBLIC_CONFIG="644"
+readonly PERM_BACKUP_DIR="700"
+readonly PERM_EXEC_SCRIPT="750"
+readonly PERM_SUDOERS_FILE="440"
+
+# Timeouts & Retry Limits (in seconds unless stated)
+readonly DIG_TIMEOUT_SEC=2
+readonly CONNECT_TIMEOUT_SEC=5
+readonly SSH_COMMAND_TIMEOUT_SEC=15
+readonly DEPLOY_EXECUTION_TIMEOUT_SEC=600
+readonly APT_TIMEOUT_SEC=300
+readonly DNF_TIMEOUT_SEC=300
+readonly SERVICE_TIMEOUT_SEC=15
+readonly SLEEP_STEP_SEC=1
+readonly MAX_SERVICE_WAIT_ATTEMPTS=10
+
+# Firewall & Brute-Force Rate Limits
+readonly FW_SSH_RATE_LIMIT="6/minute"
+readonly FAIL2BAN_BANTIME=3600
+readonly FAIL2BAN_FINDTIME=600
+readonly FAIL2BAN_MAXRETRY=5
+
+# Nginx Hardening Defaults
+readonly NGINX_RATE_LIMIT_ZONE_SIZE="10m"
+readonly NGINX_RATE_LIMIT_GENERAL_RATE="20r/s"
+readonly NGINX_BURST_GENERAL=50
+readonly NGINX_CONN_PER_IP=20
+readonly NGINX_SSL_CACHE_SIZE="10m"
+readonly NGINX_HSTS_MAX_AGE=63072000
+
+# Kernel sysctl Values (Integers)
+readonly SYSCTL_ENABLE=1
+readonly SYSCTL_DISABLE=0
+readonly RP_FILTER_STRICT=1
+readonly RP_FILTER_LOOSE=2
+readonly KPTR_RESTRICT_MAX=2
+readonly DMESG_RESTRICT_ON=1
+readonly PTRACE_SCOPE_RESTRICTED=2
+readonly BPF_DISABLE_UNPRIV=1
+readonly SUID_DUMPABLE_DISABLE=0
+readonly PROTECTED_FIFOS_STRICT=2
+readonly PROTECTED_REGULAR_STRICT=2
+
+# Logging & Retention Defaults
+readonly DEFAULT_JOURNALD_MAX_USE="500M"
+readonly DEFAULT_BACKUP_RETENTION_DAYS=30
+
+# System Addresses and Defaults
+readonly LOOPBACK_IPV4="127.0.0.1"
+readonly LOOPBACK_IPV6="::1"
+readonly SYSTEMD_RESOLVED_STUB="127.0.0.53"
+readonly DEFAULT_LOG_FILE="/var/log/server-hardening.log"
+readonly DEFAULT_BACKUP_BASE_DIR="/var/backups"
+
+# Exit Status Codes
+readonly EXIT_SUCCESS=0
+readonly EXIT_ERR_ARGS=1
+readonly EXIT_ERR_CONFIG=2
+readonly EXIT_ERR_PRIVILEGE=3
+readonly EXIT_ERR_OS=4
+readonly EXIT_ERR_NETWORK=5
+readonly EXIT_ERR_SECURITY=6
+readonly EXIT_ERR_EXEC=7
+readonly EXIT_ERR_ROLLBACK=8

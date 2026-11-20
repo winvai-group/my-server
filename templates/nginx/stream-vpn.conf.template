@@ -1,0 +1,41 @@
+# ==============================================================================
+# linux-hardening-setup: HTTPS + TCP VPN Multiplexing via ngx_stream_ssl_preread
+# File: /etc/nginx/stream.d/vpn-multiplex.conf.example
+#
+# INSTRUCTIONS:
+# To enable this configuration:
+# 1. Ensure 'stream { include /etc/nginx/stream.d/*.conf; }' is added to /etc/nginx/nginx.conf.
+# 2. In /etc/nginx/sites-available/hardening-https.conf, change listen 443 to listen 127.0.0.1:8443 proxy_protocol.
+# 3. Rename this file to /etc/nginx/stream.d/vpn-multiplex.conf and reload Nginx.
+# ==============================================================================
+
+# stream {
+#     map $ssl_preread_server_name $backend_name {
+#         # Route web domain traffic to internal Nginx HTTPS listener
+#         {{PRIMARY_DOMAIN}}       web_backend;
+#
+#         # Route VPN domain/SNI traffic to internal VPN/Shadowsocks/VLESS listener
+#         # vpn.example.com         vpn_backend;
+#
+#         # Default fallback
+#         default                  web_backend;
+#     }
+#
+#     upstream web_backend {
+#         server 127.0.0.1:8443;
+#     }
+#
+#     upstream vpn_backend {
+#         server 127.0.0.1:10443;
+#     }
+#
+#     server {
+#         listen 443;
+#         listen [::]:443;
+#         proxy_pass $backend_name;
+#         ssl_preread on;
+#         proxy_protocol on;
+#         proxy_timeout 1h;
+#         proxy_connect_timeout 5s;
+#     }
+# }

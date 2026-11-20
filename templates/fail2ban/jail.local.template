@@ -1,0 +1,30 @@
+# linux-hardening-setup: Fail2ban Local Configuration
+# Generated template for hardened servers
+
+[DEFAULT]
+bantime  = {{FAIL2BAN_BANTIME}}
+findtime = {{FAIL2BAN_FINDTIME}}
+maxretry = {{FAIL2BAN_MAXRETRY}}
+backend  = systemd
+usedns   = warn
+banaction = {{BANACTION}}
+
+# SSH Jail monitoring custom target port
+[sshd]
+enabled  = true
+port     = {{TARGET_SSH_PORT}}
+backend  = systemd
+maxretry = {{FAIL2BAN_MAXRETRY}}
+
+# Nginx HTTP Authentication Failure Jail
+[nginx-http-auth]
+enabled  = true
+port     = {{PORT_HTTP}},{{PORT_HTTPS}}
+backend  = systemd
+
+# Nginx Bot / Scanner Mitigation Jail
+[nginx-botsearch]
+enabled  = true
+port     = {{PORT_HTTP}},{{PORT_HTTPS}}
+backend  = systemd
+maxretry = 2

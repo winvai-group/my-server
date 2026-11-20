@@ -1,0 +1,52 @@
+# linux-hardening-setup: Hardened Backend Systemd Service Template
+# Example: /etc/systemd/system/backend-app.service
+
+[Unit]
+Description=Hardened Web Application Backend
+After=network.target
+
+[Service]
+Type=simple
+User={{TARGET_ADMIN_USER}}
+Group={{ADMIN_GROUP}}
+WorkingDirectory=/opt/app
+ExecStart=/opt/app/bin/server
+
+# Restart Policy
+Restart=on-failure
+RestartSec=5s
+
+# ------------------------------------------------------------------------------
+# Security & Sandboxing Directives (CIS / NIST SP 800-123 Hardening)
+# ------------------------------------------------------------------------------
+# Prevent acquiring new privileges via setuid/setgid binaries
+NoNewPrivileges=yes
+
+# Provide dedicated private /tmp and /var/tmp directories
+PrivateTmp=yes
+
+# Make filesystem read-only except /dev, /proc, /sys
+ProtectSystem=strict
+
+# Protect user home directories from unauthorized read/write
+ProtectHome=yes
+
+# Prevent modification of kernel tunables and control groups
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+# Restrict address families to IPv4, IPv6, and UNIX sockets
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Restrict realtime scheduling and setuid capabilities
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+# Prevent writing to memory mapped as executable
+MemoryDenyWriteExecute=yes
+
+# Dedicated private devices
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

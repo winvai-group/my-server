@@ -1,0 +1,20 @@
+# linux-hardening-setup: Security Headers Snippet
+# Snippet: /etc/nginx/snippets/security-headers.conf
+
+# HTTP Strict Transport Security (HSTS - 2 Years with preload)
+add_header Strict-Transport-Security "max-age={{NGINX_HSTS_MAX_AGE}}; includeSubDomains; preload" always;
+
+# Prevent MIME type sniffing
+add_header X-Content-Type-Options "nosniff" always;
+
+# Prevent clickjacking / frame embedding
+add_header X-Frame-Options "SAMEORIGIN" always;
+
+# Referrer Policy
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+# Restrict sensitive browser features / APIs
+add_header Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=()" always;
+
+# Basic Cross-Site Scripting filter for legacy browsers
+add_header X-XSS-Protection "1; mode=block" always;

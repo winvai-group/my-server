@@ -1,0 +1,8 @@
+# linux-hardening-setup: Journald Disk Limits
+# File: /etc/systemd/journald.conf.d/99-limits.conf
+
+[Journal]
+SystemMaxUse={{JOURNALD_MAX_USE}}
+RuntimeMaxUse={{JOURNALD_MAX_USE}}
+MaxRetentionSec=3month
+ForwardToSyslog=no

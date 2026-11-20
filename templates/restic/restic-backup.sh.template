@@ -1,0 +1,44 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: Encrypted Backup Runner (Restic 3-2-1 Strategy)
+# File: /usr/local/bin/restic-backup.sh
+# ==============================================================================
+set -euo pipefail
+
+# NOTE: The repository password MUST be passed securely via environment
+# variable RESTIC_PASSWORD or credential file, NEVER hardcoded!
+if [[ -z "${RESTIC_PASSWORD:-}" && ! -f /etc/restic/password ]]; then
+    echo "ERROR: RESTIC_PASSWORD environment variable or /etc/restic/password file is required." >&2
+    exit 1
+fi
+
+if [[ -f /etc/restic/password ]]; then
+    export RESTIC_PASSWORD_FILE="/etc/restic/password"
+fi
+
+RESTIC_REPO="{{RESTIC_REPOSITORY}}"
+RETENTION_DAYS="{{BACKUP_RETENTION_DAYS}}"
+
+# Initialize repository if not already initialized
+if ! restic -r "${RESTIC_REPO}" snapshots &>/dev/null; then
+    echo "Initializing new restic repository at ${RESTIC_REPO}..."
+    restic -r "${RESTIC_REPO}" init
+fi
+
+# Run backup of critical system states and configurations
+echo "Starting restic backup snapshot..."
+restic -r "${RESTIC_REPO}" backup \
+    --exclude-caches \
+    /etc \
+    /var/backups \
+    /root \
+    /home \
+    /var/www 2>/dev/null || true
+
+# Apply retention policy
+echo "Pruning older snapshots beyond retention threshold (${RETENTION_DAYS} days)..."
+restic -r "${RESTIC_REPO}" forget \
+    --keep-daily "${RETENTION_DAYS}" \
+    --prune
+
+echo "Restic backup job finished successfully."

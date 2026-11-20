@@ -1,0 +1,14 @@
+# linux-hardening-setup: Daily Restic Backup Systemd Timer
+# File: /etc/systemd/system/restic-backup.timer
+
+[Unit]
+Description=Trigger Daily Encrypted Backup via Restic
+Requires=restic-backup.service
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target

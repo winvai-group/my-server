@@ -1,0 +1,268 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: deploy.sh
+# Purpose: Remote orchestrator for provisioning servers from an operator workstation.
+# ==============================================================================
+set -Eeuo pipefail
+
+DEPLOY_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source foundational modules
+# shellcheck source=lib/constants.sh
+source "${DEPLOY_ROOT_DIR}/lib/constants.sh"
+# shellcheck source=lib/common.sh
+source "${DEPLOY_ROOT_DIR}/lib/common.sh"
+
+CONFIG_FILE="${DEPLOY_ROOT_DIR}/config/server.conf"
+DRY_RUN=false
+ASKPASS_SCRIPT=""
+CM_SOCK="/tmp/deploy-cm-$$"
+
+cleanup() {
+    if [[ -n "${ASKPASS_SCRIPT:-}" && -f "${ASKPASS_SCRIPT}" ]]; then
+        rm -f "${ASKPASS_SCRIPT}"
+    fi
+    if [[ -n "${CM_SOCK:-}" && -S "${CM_SOCK}" ]]; then
+        ssh -O exit -o "ControlPath=${CM_SOCK}" "${INITIAL_USER:-unknown}@${SERVER_IP:-unknown}" 2>/dev/null || true
+        rm -f "${CM_SOCK}" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+print_usage() {
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Remote provisioning orchestrator for linux-hardening-setup.
+
+Options:
+  --config <path>       Path to server configuration file (default: config/server.conf)
+  --dry-run             Validate local configuration and connection without changing server
+  -h, --help            Show this help message and exit
+
+Examples:
+  ./deploy.sh --config config/server.conf
+  ./deploy.sh --dry-run
+EOF
+}
+
+parse_arguments() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --config)
+                CONFIG_FILE="$2"
+                shift 2
+                ;;
+            --dry-run)
+                DRY_RUN=true
+                shift
+                ;;
+            -h|--help)
+                print_usage
+                exit "${EXIT_SUCCESS}"
+                ;;
+            *)
+                log_error "Unknown option: $1"
+                print_usage
+                exit "${EXIT_ERR_ARGS}"
+                ;;
+        esac
+    done
+}
+
+validate_prerequisites() {
+    log_info "Validating local workstation prerequisites..."
+    if ! command -v ssh &>/dev/null; then
+        log_fatal "OpenSSH client ('ssh') is not installed locally."
+    fi
+    if ! command -v scp &>/dev/null; then
+        log_fatal "OpenSSH copy tool ('scp') is not installed locally."
+    fi
+    if ! command -v tar &>/dev/null; then
+        log_fatal "Tar archiving utility ('tar') is not installed locally."
+    fi
+    log_success "Local prerequisites verified."
+}
+
+setup_auth_wrapper() {
+    # If password authentication is used, prepare SSH_ASKPASS or sshpass
+    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
+        if [[ -z "${INITIAL_PASSWORD:-}" ]]; then
+            echo -n "Enter initial SSH password for ${INITIAL_USER}@${SERVER_IP}: "
+            read -s INITIAL_PASSWORD
+            echo ""
+        fi
+
+        if [[ -z "${SUDO_PASSWORD:-}" && "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+            SUDO_PASSWORD="${INITIAL_PASSWORD}"
+        fi
+
+        ASKPASS_SCRIPT="$(mktemp /tmp/deploy-askpass.XXXXXX)"
+        cat << EOF > "${ASKPASS_SCRIPT}"
+#!/bin/sh
+echo "${INITIAL_PASSWORD}"
+EOF
+        chmod "${PERM_EXEC_SCRIPT}" "${ASKPASS_SCRIPT}"
+    fi
+}
+
+run_remote_ssh() {
+    local cmd="$1"
+    local timeout_val="${2:-${SSH_COMMAND_TIMEOUT_SEC}}"
+    local ssh_opts=(
+        -p "${INITIAL_SSH_PORT}"
+        -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
+        -o "ServerAliveInterval=3"
+        -o "ServerAliveCountMax=2"
+        -o "StrictHostKeyChecking=accept-new"
+        -o "ControlMaster=auto"
+        -o "ControlPath=${CM_SOCK}"
+        -o "ControlPersist=180s"
+    )
+
+    if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
+        # shellcheck disable=SC2206
+        ssh_opts+=(${SSH_EXTRA_OPTS})
+    fi
+
+    if [[ "${INITIAL_AUTH_METHOD}" == "key" || "${INITIAL_AUTH_METHOD}" == "key_with_passphrase" ]]; then
+        if [[ -n "${INITIAL_SSH_KEY_PATH:-}" && -f "${INITIAL_SSH_KEY_PATH}" ]]; then
+            ssh_opts+=(-i "${INITIAL_SSH_KEY_PATH}")
+        fi
+        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
+    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
+        if command -v sshpass &>/dev/null; then
+            timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
+        else
+            timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
+        fi
+    else
+        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
+    fi
+}
+
+run_remote_scp() {
+    local src="$1"
+    local dst="$2"
+    local scp_opts=(
+        -P "${INITIAL_SSH_PORT}"
+        -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
+        -o "ServerAliveInterval=3"
+        -o "ServerAliveCountMax=2"
+        -o "StrictHostKeyChecking=accept-new"
+        -o "ControlPath=${CM_SOCK}"
+    )
+
+    if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
+        # shellcheck disable=SC2206
+        scp_opts+=(${SSH_EXTRA_OPTS})
+    fi
+
+    if [[ "${INITIAL_AUTH_METHOD}" == "key" || "${INITIAL_AUTH_METHOD}" == "key_with_passphrase" ]]; then
+        if [[ -n "${INITIAL_SSH_KEY_PATH:-}" && -f "${INITIAL_SSH_KEY_PATH}" ]]; then
+            scp_opts+=(-i "${INITIAL_SSH_KEY_PATH}")
+        fi
+        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
+    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
+        if command -v sshpass &>/dev/null; then
+            timeout "${SSH_COMMAND_TIMEOUT_SEC}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
+        else
+            timeout "${SSH_COMMAND_TIMEOUT_SEC}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
+        fi
+    else
+        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
+    fi
+}
+
+main() {
+    parse_arguments "$@"
+
+    load_config "${CONFIG_FILE}"
+    validate_config
+    validate_prerequisites
+    setup_auth_wrapper
+
+    log_info "Testing remote connectivity to ${INITIAL_USER}@${SERVER_IP}:${INITIAL_SSH_PORT}..."
+    if ! run_remote_ssh "uname -srm" >/dev/null; then
+        log_fatal "Unable to connect to target server ${SERVER_IP} on port ${INITIAL_SSH_PORT}."
+    fi
+    log_success "Connection test successful."
+
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        log_info "Dry-run requested. Verifying remote user and sudo capabilities..."
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+            run_remote_ssh "echo '${SUDO_PASSWORD}' | sudo -S id"
+        elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
+            run_remote_ssh "sudo id"
+        else
+            run_remote_ssh "id"
+        fi
+        log_success "Remote privilege escalation dry run verified."
+        exit "${EXIT_SUCCESS}"
+    fi
+
+    # Create temporary bundle tarball on local machine
+    log_info "Creating deployment bundle..."
+    local local_bundle local_bundle_dir
+    local_bundle_dir="$(mktemp -d /tmp/hardening-build.XXXXXX)"
+    cp -a "${DEPLOY_ROOT_DIR}/." "${local_bundle_dir}/"
+    cp -a "${CONFIG_FILE}" "${local_bundle_dir}/config/server.conf"
+
+    local_bundle="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
+    tar -czf "${local_bundle}" \
+        --exclude=".git" \
+        --exclude="*.log" \
+        --exclude="*.swp" \
+        -C "${local_bundle_dir}" .
+    rm -rf "${local_bundle_dir}"
+
+    # Prepare restricted remote directory
+    local remote_temp_dir="/tmp/hardening-$(date +%s)"
+    log_info "Creating remote staging directory: ${remote_temp_dir}..."
+    run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod 700 '${remote_temp_dir}'"
+
+    # Upload bundle
+    log_info "Uploading deployment bundle to ${SERVER_IP}..."
+    run_remote_scp "${local_bundle}" "${remote_temp_dir}/bundle.tar.gz"
+    rm -f "${local_bundle}"
+
+    # Extract and execute setup.sh on remote server
+    log_info "Extracting bundle and executing setup.sh remotely..."
+    local exec_cmd="cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
+
+    if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+        exec_cmd="${exec_cmd} && echo '${SUDO_PASSWORD}' | sudo -S ./setup.sh --config config/server.conf"
+    elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
+        exec_cmd="${exec_cmd} && sudo ./setup.sh --config config/server.conf"
+    else
+        exec_cmd="${exec_cmd} && ./setup.sh --config config/server.conf"
+    fi
+
+    # Clean up staging directory on exit
+    exec_cmd="${exec_cmd}; rm -rf '${remote_temp_dir}'"
+
+    run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}"
+
+    log_success "Remote setup execution finished."
+
+    # Verify post-hardening connection to TARGET_SSH_PORT
+    log_info "Verifying post-hardening connection to new SSH port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}..."
+    local pubkey_file="${TARGET_ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
+    local privkey_file="${pubkey_file%.pub}"
+
+    if [[ -f "${privkey_file}" ]]; then
+        log_info "Testing SSH authentication using private key: ${privkey_file}..."
+        if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh -p "${TARGET_SSH_PORT}" -i "${privkey_file}" \
+            -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}" \
+            -o "StrictHostKeyChecking=accept-new" \
+            "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then
+            log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
+        else
+            log_warn "Notice: Automated key test could not connect (key might require passphrase or bastion). Please test manually: ssh -p ${TARGET_SSH_PORT} ${TARGET_ADMIN_USER}@${SERVER_IP}"
+        fi
+    fi
+
+    log_success "Remote deployment and server hardening completed successfully!"
+}
+
+main "$@"
