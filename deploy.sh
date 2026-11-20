@@ -15,6 +15,9 @@ source "${DEPLOY_ROOT_DIR}/lib/common.sh"
 
 CONFIG_FILE="${DEPLOY_ROOT_DIR}/config/server.conf"
 DRY_RUN=false
+RUN_VERIFY_ONLY=false
+TARGET_PHASE=""
+ROLLBACK_DIR=""
 ASKPASS_SCRIPT=""
 CM_SOCK="/tmp/deploy-cm-$$"
 
@@ -38,11 +41,17 @@ Remote provisioning orchestrator for linux-hardening-setup.
 Options:
   --config <path>       Path to server configuration file (default: config/server.conf)
   --dry-run             Validate local configuration and connection without changing server
+  --phase <1-6>         Execute only the specified phase remotely (1 to 6)
+  --verify              Run post-hardening compliance verification test suite remotely
+  --rollback <dir>      Restore system configuration from a remote backup directory
   -h, --help            Show this help message and exit
 
 Examples:
   ./deploy.sh --config config/server.conf
   ./deploy.sh --dry-run
+  ./deploy.sh --verify
+  ./deploy.sh --phase 1
+  ./deploy.sh --rollback /var/backups/hardening-20261120-120000
 EOF
 }
 
@@ -56,6 +65,18 @@ parse_arguments() {
             --dry-run)
                 DRY_RUN=true
                 shift
+                ;;
+            --verify)
+                RUN_VERIFY_ONLY=true
+                shift
+                ;;
+            --phase)
+                TARGET_PHASE="$2"
+                shift 2
+                ;;
+            --rollback)
+                ROLLBACK_DIR="$2"
+                shift 2
                 ;;
             -h|--help)
                 print_usage
@@ -112,8 +133,8 @@ run_remote_ssh() {
     local ssh_opts=(
         -p "${INITIAL_SSH_PORT}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
-        -o "ServerAliveInterval=3"
-        -o "ServerAliveCountMax=2"
+        -o "ServerAliveInterval=15"
+        -o "ServerAliveCountMax=4"
         -o "StrictHostKeyChecking=accept-new"
         -o "ControlMaster=auto"
         -o "ControlPath=${CM_SOCK}"
@@ -147,8 +168,8 @@ run_remote_scp() {
     local scp_opts=(
         -P "${INITIAL_SSH_PORT}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
-        -o "ServerAliveInterval=3"
-        -o "ServerAliveCountMax=2"
+        -o "ServerAliveInterval=15"
+        -o "ServerAliveCountMax=4"
         -o "StrictHostKeyChecking=accept-new"
         -o "ControlPath=${CM_SOCK}"
     )
@@ -208,8 +229,21 @@ main() {
     cp -a "${DEPLOY_ROOT_DIR}/." "${local_bundle_dir}/"
     cp -a "${CONFIG_FILE}" "${local_bundle_dir}/config/server.conf"
 
-    local_bundle="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
-    tar -czf "${local_bundle}" \
+    # Embed local admin public key if set via file so remote machine has the exact key
+    if [[ -z "${TARGET_ADMIN_SSH_PUBKEY:-}" && -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE}" ]]; then
+        local pubkey_content
+        pubkey_content="$(cat "${TARGET_ADMIN_SSH_PUBKEY_FILE}")"
+        {
+            echo ""
+            echo "# Auto-embedded by deploy.sh from local operator workstation"
+            printf 'TARGET_ADMIN_SSH_PUBKEY="%s"\n' "${pubkey_content}"
+            echo 'TARGET_ADMIN_SSH_PUBKEY_FILE=""'
+        } >> "${local_bundle_dir}/config/server.conf"
+    fi
+
+    local bundle_tar
+    bundle_tar="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
+    tar -czf "${bundle_tar}" \
         --exclude=".git" \
         --exclude="*.log" \
         --exclude="*.swp" \
@@ -223,42 +257,52 @@ main() {
 
     # Upload bundle
     log_info "Uploading deployment bundle to ${SERVER_IP}..."
-    run_remote_scp "${local_bundle}" "${remote_temp_dir}/bundle.tar.gz"
-    rm -f "${local_bundle}"
+    run_remote_scp "${bundle_tar}" "${remote_temp_dir}/bundle.tar.gz"
+    rm -f "${bundle_tar}"
 
     # Extract and execute setup.sh on remote server
     log_info "Extracting bundle and executing setup.sh remotely..."
-    local exec_cmd="cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
-
-    if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-        exec_cmd="${exec_cmd} && echo '${SUDO_PASSWORD}' | sudo -S ./setup.sh --config config/server.conf"
-    elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
-        exec_cmd="${exec_cmd} && sudo ./setup.sh --config config/server.conf"
-    else
-        exec_cmd="${exec_cmd} && ./setup.sh --config config/server.conf"
+    local setup_args="--config config/server.conf"
+    if [[ "${RUN_VERIFY_ONLY}" == "true" ]]; then
+        setup_args="--verify"
+    elif [[ -n "${TARGET_PHASE}" ]]; then
+        setup_args="--config config/server.conf --phase ${TARGET_PHASE}"
+    elif [[ -n "${ROLLBACK_DIR}" ]]; then
+        setup_args="--rollback ${ROLLBACK_DIR}"
     fi
 
-    # Clean up staging directory on exit
-    exec_cmd="${exec_cmd}; rm -rf '${remote_temp_dir}'"
+    local exec_cmd="trap 'rm -rf \"${remote_temp_dir}\"' EXIT; cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
 
-    run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}"
+    if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+        exec_cmd="${exec_cmd} && echo '${SUDO_PASSWORD}' | sudo -S ./setup.sh ${setup_args}"
+    elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
+        exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
+    else
+        exec_cmd="${exec_cmd} && ./setup.sh ${setup_args}"
+    fi
+
+    if ! run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}"; then
+        log_fatal "Remote setup execution failed on ${SERVER_IP}."
+    fi
 
     log_success "Remote setup execution finished."
 
     # Verify post-hardening connection to TARGET_SSH_PORT
-    log_info "Verifying post-hardening connection to new SSH port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}..."
-    local pubkey_file="${TARGET_ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
-    local privkey_file="${pubkey_file%.pub}"
+    if [[ "${RUN_VERIFY_ONLY}" != "true" && -z "${ROLLBACK_DIR}" && ( -z "${TARGET_PHASE}" || "${TARGET_PHASE}" == "2" ) ]]; then
+        log_info "Verifying post-hardening connection to new SSH port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}..."
+        local pubkey_file="${TARGET_ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
+        local privkey_file="${pubkey_file%.pub}"
 
-    if [[ -f "${privkey_file}" ]]; then
-        log_info "Testing SSH authentication using private key: ${privkey_file}..."
-        if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh -p "${TARGET_SSH_PORT}" -i "${privkey_file}" \
-            -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}" \
-            -o "StrictHostKeyChecking=accept-new" \
-            "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then
-            log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
-        else
-            log_warn "Notice: Automated key test could not connect (key might require passphrase or bastion). Please test manually: ssh -p ${TARGET_SSH_PORT} ${TARGET_ADMIN_USER}@${SERVER_IP}"
+        if [[ -f "${privkey_file}" ]]; then
+            log_info "Testing SSH authentication using private key: ${privkey_file}..."
+            if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh -p "${TARGET_SSH_PORT}" -i "${privkey_file}" \
+                -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}" \
+                -o "StrictHostKeyChecking=accept-new" \
+                "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then
+                log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
+            else
+                log_warn "Notice: Automated key test could not connect (key might require passphrase or bastion). Please test manually: ssh -p ${TARGET_SSH_PORT} ${TARGET_ADMIN_USER}@${SERVER_IP}"
+            fi
         fi
     fi
 

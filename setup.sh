@@ -171,11 +171,15 @@ main() {
         run_phase6_audit
     fi
 
-    # 8. Run Automated Verification Suite
-    log_info "Running post-hardening compliance verification..."
-    run_verification_suite
+    # 8. Run Automated Verification Suite (if full execution)
+    if (( TARGET_PHASE == 0 )); then
+        log_info "Running post-hardening compliance verification..."
+        run_verification_suite
+        log_success "Linux Hardening & Setup completed successfully!"
+    else
+        log_success "Phase ${TARGET_PHASE} execution completed successfully!"
+    fi
 
-    log_success "Linux Hardening & Setup completed successfully!"
     log_info "Backup manifest recorded in: ${BACKUP_RUN_DIR}/manifest.log"
 }
 
