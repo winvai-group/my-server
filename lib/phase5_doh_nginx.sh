@@ -196,16 +196,18 @@ EOF
         setsebool -P httpd_can_network_connect 1 2>/dev/null || true
     fi
 
-    # Clean default directives from main nginx.conf to prevent duplicate directive errors
+    # Clean default directives from main nginx.conf and tune worker capacity (CVE-2026-123633)
     local main_nginx_conf="/etc/nginx/nginx.conf"
     if [[ -f "${main_nginx_conf}" ]]; then
         backup_config_file "${main_nginx_conf}"
         sed -i -E 's/^[[:space:]]*server_tokens[[:space:]]+/#server_tokens /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*ssl_protocols[[:space:]]+/#ssl_protocols /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*ssl_prefer_server_ciphers[[:space:]]+/#ssl_prefer_server_ciphers /' "${main_nginx_conf}" 2>/dev/null || true
+        sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2>/dev/null || true
+        sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2>/dev/null || true
     fi
 
-    # Deploy Global Hardening Configuration
+    # Deploy Global Hardening Configuration & Advisory Mitigations
     local nginx_conf_dir="/etc/nginx/conf.d"
     local nginx_hardening_conf="${nginx_conf_dir}/99-hardening.conf"
     mkdir -p "${nginx_conf_dir}"
@@ -213,8 +215,35 @@ EOF
 
     local nginx_template="${LIB_DIR}/../templates/nginx/99-hardening.conf.template"
     sed -e "s|{{NGINX_RATE_LIMIT_GENERAL_RATE}}|${NGINX_RATE_LIMIT_GENERAL_RATE}|g" \
+        -e "s|{{NGINX_CLIENT_BODY_TIMEOUT}}|${NGINX_CLIENT_BODY_TIMEOUT}|g" \
+        -e "s|{{NGINX_CLIENT_HEADER_TIMEOUT}}|${NGINX_CLIENT_HEADER_TIMEOUT}|g" \
+        -e "s|{{NGINX_SEND_TIMEOUT}}|${NGINX_SEND_TIMEOUT}|g" \
+        -e "s|{{NGINX_RESOLVER_TIMEOUT}}|${NGINX_RESOLVER_TIMEOUT}|g" \
         "${nginx_template}" > "${nginx_hardening_conf}"
     chmod "${PERM_PUBLIC_CONFIG}" "${nginx_hardening_conf}"
+
+    # Deploy Systemd Sandboxing Drop-in for Nginx Worker Isolation (Mitigates Worker RCE)
+    local nginx_service_dir="/etc/systemd/system/nginx.service.d"
+    local nginx_service_dropin="${nginx_service_dir}/99-hardening.conf"
+    mkdir -p "${nginx_service_dir}"
+    backup_config_file "${nginx_service_dropin}"
+
+    cat << EOF > "${nginx_service_dropin}"
+# linux-hardening-setup: Systemd Sandboxing for Nginx (Defense against Worker RCE)
+[Service]
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+EOF
+    chmod "${PERM_PUBLIC_CONFIG}" "${nginx_service_dropin}"
+    systemctl daemon-reload
 
     # Deploy Security Headers Snippet
     local snippet_dir="/etc/nginx/snippets"
@@ -301,6 +330,7 @@ EOF
     mkdir -p /etc/nginx/stream.d
     local stream_vpn_example="/etc/nginx/stream.d/vpn-multiplex.conf.example"
     sed -e "s|{{PRIMARY_DOMAIN}}|${PRIMARY_DOMAIN}|g" \
+        -e "s|{{NGINX_STREAM_TIMEOUT}}|${NGINX_STREAM_TIMEOUT}|g" \
         "${LIB_DIR}/../templates/nginx/stream-vpn.conf.template" > "${stream_vpn_example}"
 
     # Deploy hardened systemd backend template
