@@ -28,9 +28,9 @@ run_phase1_iam() {
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y upgrade \
             -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
 
-        # Install security tooling and auto-updater
+        # Install security tooling, sudo, and auto-updater
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            unattended-upgrades apt-listchanges bsdmainutils curl wget tar gawk
+            sudo unattended-upgrades apt-listchanges bsdmainutils curl wget tar gawk
 
         # Configure unattended-upgrades
         local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"

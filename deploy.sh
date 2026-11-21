@@ -295,9 +295,17 @@ main() {
 
         if [[ -f "${privkey_file}" ]]; then
             log_info "Testing SSH authentication using private key: ${privkey_file}..."
-            if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh -p "${TARGET_SSH_PORT}" -i "${privkey_file}" \
-                -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}" \
-                -o "StrictHostKeyChecking=accept-new" \
+            local test_ssh_opts=(
+                -p "${TARGET_SSH_PORT}"
+                -i "${privkey_file}"
+                -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
+                -o "StrictHostKeyChecking=accept-new"
+            )
+            if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
+                # shellcheck disable=SC2206
+                test_ssh_opts+=(${SSH_EXTRA_OPTS})
+            fi
+            if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh "${test_ssh_opts[@]}" \
                 "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then
                 log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
             else

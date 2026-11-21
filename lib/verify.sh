@@ -121,7 +121,7 @@ run_verification_suite() {
     echo "--- 3. Host Firewall Status ---"
 
     if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
-        if ufw status | grep -qi "Status: active"; then
+        if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -qi "Status: active"; then
             report_result "UFW Status" "PASS" "UFW firewall is active and enforcing."
         else
             report_result "UFW Status" "FAIL" "UFW firewall is inactive."
