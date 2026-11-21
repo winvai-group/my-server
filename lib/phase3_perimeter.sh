@@ -90,8 +90,13 @@ run_phase3_perimeter() {
         if ! rpm -q epel-release &>/dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
         fi
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2>/dev/null || \
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban
+        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2>/dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban 2>/dev/null || {
+                enable_centos_stream_direct_mirrors
+                "${PACKAGE_MANAGER}" clean expire-cache 2>/dev/null || true
+                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban
+            }
+        fi
         local banaction="firewallcmd-rich-rules"
     fi
 

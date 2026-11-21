@@ -351,28 +351,40 @@ EOF
 
 fix_centos_stream_mirrors() {
     if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
-        log_info "Checking CentOS Stream repository mirror configuration..."
-        local updated=false
         local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
-
         for rf in "${repo_files[@]}"; do
             [[ -f "${rf}" ]] || continue
-            if grep -q "mirrors.centos.org" "${rf}" 2>/dev/null; then
+            # If metalink was commented out and no baseurl is present, restore metalink
+            if grep -q "^[[:space:]]*#metalink=https://mirrors.centos.org" "${rf}" 2>/dev/null && ! grep -q "^[[:space:]]*baseurl=" "${rf}" 2>/dev/null; then
                 backup_config_file "${rf}"
-                # Comment out failing metalink lines
-                sed -i -E 's|^[[:space:]]*metalink=https://mirrors.centos.org|#metalink=https://mirrors.centos.org|g' "${rf}" 2>/dev/null || true
-                # Enable direct upstream baseurl
-                sed -i -E 's|^[[:space:]]*#baseurl=https://mirror.stream.centos.org|baseurl=https://mirror.stream.centos.org|g' "${rf}" 2>/dev/null || true
-                sed -i -E 's|^[[:space:]]*#baseurl=http://mirror.stream.centos.org|baseurl=https://mirror.stream.centos.org|g' "${rf}" 2>/dev/null || true
-                updated=true
+                sed -i 's|^[[:space:]]*#metalink=https://mirrors.centos.org|metalink=https://mirrors.centos.org|' "${rf}" 2>/dev/null || true
             fi
         done
-
-        if [[ "${updated}" == "true" ]]; then
-            log_success "Switched CentOS Stream repositories to direct upstream mirror: mirror.stream.centos.org."
-            if command -v restorecon &>/dev/null; then
-                restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
-            fi
+        if command -v restorecon &>/dev/null; then
+            restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
         fi
+    fi
+}
+
+enable_centos_stream_direct_mirrors() {
+    if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
+        log_info "Configuring direct mirror.stream.centos.org baseurl for CentOS Stream repositories..."
+        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
+        for rf in "${repo_files[@]}"; do
+            [[ -f "${rf}" ]] || continue
+            backup_config_file "${rf}"
+            # BaseOS
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-baseos-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            # AppStream
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-appstream-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/AppStream/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            # CRB
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-crb-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/CRB/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            # HighAvailability
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-highavailability-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/HighAvailability/\$basearch/os/|' "${rf}" 2>/dev/null || true
+        done
+        if command -v restorecon &>/dev/null; then
+            restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
+        fi
+        log_success "Direct upstream mirror URLs applied to CentOS Stream repos."
     fi
 }

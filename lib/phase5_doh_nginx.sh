@@ -37,7 +37,11 @@ run_phase5_doh_nginx() {
             ensure_functional_dns
             fix_centos_stream_mirrors
             "${PACKAGE_MANAGER}" clean expire-cache 2>/dev/null || true
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
+            if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
+                enable_centos_stream_direct_mirrors
+                "${PACKAGE_MANAGER}" clean all 2>/dev/null || true
+                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
+            fi
         fi
     fi
 

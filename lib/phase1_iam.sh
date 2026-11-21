@@ -85,10 +85,10 @@ EOF
             fix_centos_stream_mirrors
             "${dnf_cmd}" clean expire-cache 2>/dev/null || true
             if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade --refresh; then
-                log_warn "Second upgrade attempt failed. Performing cache clean and mirror refresh..."
-                "${dnf_cmd}" clean all 2>/dev/null || true
+                log_warn "Second upgrade attempt failed. Applying direct upstream mirror fallback..."
                 ensure_functional_dns
-                fix_centos_stream_mirrors
+                enable_centos_stream_direct_mirrors
+                "${dnf_cmd}" clean all 2>/dev/null || true
                 timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade || {
                     log_fatal "Package upgrade failed on ${OS_ID} after DNS recovery and mirror fallback."
                 }
@@ -109,7 +109,11 @@ EOF
             ensure_functional_dns
             fix_centos_stream_mirrors
             "${dnf_cmd}" clean expire-cache 2>/dev/null || true
-            timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"
+            if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"; then
+                enable_centos_stream_direct_mirrors
+                "${dnf_cmd}" clean all 2>/dev/null || true
+                timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"
+            fi
         fi
 
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
