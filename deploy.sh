@@ -105,6 +105,26 @@ validate_prerequisites() {
     log_success "Local prerequisites verified."
 }
 
+ensure_remote_prerequisites() {
+    log_info "Checking remote prerequisites on ${SERVER_IP}..."
+    if ! run_remote_ssh "command -v tar >/dev/null 2>&1"; then
+        log_warn "Remote host is missing 'tar'. Attempting automated installation..."
+        local install_tar_cmd=""
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+            install_tar_cmd="echo '${SUDO_PASSWORD}' | sudo -S sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+        elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
+            install_tar_cmd="sudo sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+        else
+            install_tar_cmd="sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+        fi
+
+        if ! run_remote_ssh "${install_tar_cmd}" 180; then
+            log_fatal "Remote host is missing 'tar' and automated installation failed."
+        fi
+        log_success "Remote 'tar' utility installed successfully."
+    fi
+}
+
 setup_auth_wrapper() {
     # If password authentication is used, prepare SSH_ASKPASS or sshpass
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
@@ -221,6 +241,9 @@ main() {
         log_success "Remote privilege escalation dry run verified."
         exit "${EXIT_SUCCESS}"
     fi
+
+    # Ensure remote host has basic tools before bundle transfer
+    ensure_remote_prerequisites
 
     # Create temporary bundle tarball on local machine
     log_info "Creating deployment bundle..."

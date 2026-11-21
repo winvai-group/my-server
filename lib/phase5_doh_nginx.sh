@@ -23,6 +23,9 @@ run_phase5_doh_nginx() {
     if [[ "${OS_FAMILY}" == "debian" ]]; then
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy dnsutils nginx ssl-cert openssl
     else
+        if ! rpm -q epel-release &>/dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+        fi
         timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
     fi
 
@@ -47,6 +50,10 @@ run_phase5_doh_nginx() {
         -e "s|{{DOH_BOOTSTRAP_RESOLVERS}}|${bootstrap_formatted}|g" \
         "${dnscrypt_template}" > "${dnscrypt_conf}"
 
+    if [[ "${OS_FAMILY}" == "rhel" ]]; then
+        sed -i "s|^listen_addresses = \[\]|listen_addresses = ['${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}']|" "${dnscrypt_conf}"
+    fi
+
     chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_conf}"
 
     # Clean integration with systemd-resolved
@@ -67,28 +74,22 @@ EOF
         systemctl restart systemd-resolved
     fi
 
-    # Configure socket and service drop-ins for 127.0.0.1:53
-    local dnscrypt_socket_dropin="/etc/systemd/system/dnscrypt-proxy.socket.d/override.conf"
-    local dnscrypt_service_dropin="/etc/systemd/system/dnscrypt-proxy.service.d/override.conf"
-    mkdir -p "/etc/systemd/system/dnscrypt-proxy.socket.d" "/etc/systemd/system/dnscrypt-proxy.service.d"
-
-    cat << EOF > "${dnscrypt_socket_dropin}"
+    # Configure socket override if dnscrypt-proxy.socket exists (Debian/Ubuntu socket activation)
+    if systemctl list-unit-files dnscrypt-proxy.socket &>/dev/null; then
+        local dnscrypt_socket_dropin="/etc/systemd/system/dnscrypt-proxy.socket.d/override.conf"
+        mkdir -p "/etc/systemd/system/dnscrypt-proxy.socket.d"
+        cat << EOF > "${dnscrypt_socket_dropin}"
 [Socket]
 ListenStream=
 ListenDatagram=
 ListenStream=${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}
 ListenDatagram=${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}
 EOF
+        chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_socket_dropin}"
+        systemctl daemon-reload
+        systemctl restart dnscrypt-proxy.socket 2>/dev/null || true
+    fi
 
-    cat << EOF > "${dnscrypt_service_dropin}"
-[Service]
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-EOF
-    chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_socket_dropin}" "${dnscrypt_service_dropin}"
-
-    systemctl daemon-reload
-    systemctl restart dnscrypt-proxy.socket 2>/dev/null || true
     systemctl enable dnscrypt-proxy.service
     systemctl restart dnscrypt-proxy.service
 
@@ -148,10 +149,15 @@ EOF
         log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
 
     elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
-        firewall-cmd --permanent --direct --add-rule ipv4 filter OUTPUT 1 -o "${wan_iface}" -p udp --dport "${PORT_DNS_PLAINTEXT}" -j DROP
-        firewall-cmd --permanent --direct --add-rule ipv4 filter OUTPUT 1 -o "${wan_iface}" -p tcp --dport "${PORT_DNS_PLAINTEXT}" -j DROP
+        log_info "Configuring firewalld egress policy to block outbound plaintext DNS..."
+        firewall-cmd --permanent --new-policy=egress-dns-block 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --set-target=CONTINUE 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-ingress-zone=HOST 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-egress-zone=ANY 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
         firewall-cmd --reload
-        log_success "firewalld direct egress block applied on ${wan_iface}."
+        log_success "firewalld egress block applied via native policy."
     fi
 
     # --------------------------------------------------------------------------
@@ -203,8 +209,11 @@ EOF
         sed -i -E 's/^[[:space:]]*server_tokens[[:space:]]+/#server_tokens /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*ssl_protocols[[:space:]]+/#ssl_protocols /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*ssl_prefer_server_ciphers[[:space:]]+/#ssl_prefer_server_ciphers /' "${main_nginx_conf}" 2>/dev/null || true
+        sed -i -E 's/^[[:space:]]*keepalive_timeout[[:space:]]+/#keepalive_timeout /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2>/dev/null || true
+        # In RHEL/CentOS, comment out default inline server block inside nginx.conf
+        sed -i '/^[[:space:]]*server[[:space:]]*{/,/^[[:space:]]*}/s/^/#/' "${main_nginx_conf}" 2>/dev/null || true
     fi
 
     # Deploy Global Hardening Configuration & Advisory Mitigations
@@ -268,6 +277,9 @@ EOF
             -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" >/dev/null 2>&1
         chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
         chmod "${PERM_PUBLIC_CONFIG}" "${ssl_cert_path}"
+        if command -v restorecon &>/dev/null; then
+            restorecon -Rv /etc/ssl 2>/dev/null || true
+        fi
     fi
 
     # Deploy Sites

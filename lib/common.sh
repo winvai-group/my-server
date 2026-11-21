@@ -123,6 +123,9 @@ restore_backup() {
             cp -a "${backup_source}" "${orig_file}"
             chmod "${orig_perm}" "${orig_file}" 2>/dev/null || true
             chown "${orig_owner}" "${orig_file}" 2>/dev/null || true
+            if command -v restorecon &>/dev/null; then
+                restorecon "${orig_file}" 2>/dev/null || true
+            fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
         fi

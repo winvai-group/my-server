@@ -44,13 +44,17 @@ EOF
         systemctl enable --now unattended-upgrades.service
 
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
+        log_info "Ensuring EPEL repository is enabled on RHEL family..."
+        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+        command -v crb >/dev/null 2>&1 && crb enable 2>/dev/null || true
+
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
             timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y upgrade --refresh
-            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y install dnf5-plugin-automatic curl wget tar gawk
+            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y install dnf5-plugin-automatic curl wget tar gawk sudo
             systemctl enable --now "${AUTO_UPDATE_SERVICE}"
         else
             timeout "${DNF_TIMEOUT_SEC}s" dnf -y upgrade --refresh
-            timeout "${DNF_TIMEOUT_SEC}s" dnf -y install dnf-automatic curl wget tar gawk
+            timeout "${DNF_TIMEOUT_SEC}s" dnf -y install dnf-automatic curl wget tar gawk sudo
             local auto_conf="/etc/dnf/automatic.conf"
             backup_config_file "${auto_conf}"
             sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true

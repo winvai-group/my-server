@@ -36,8 +36,12 @@ run_phase6_audit() {
         log_fatal "Audit rules template not found at ${audit_template}"
     fi
 
-    cp -a "${audit_template}" "${audit_dropin}"
+    cp -f "${audit_template}" "${audit_dropin}"
     chmod "${PERM_SECURE_CONFIG}" "${audit_dropin}"
+    chown root:root "${audit_dropin}" 2>/dev/null || true
+    if command -v restorecon &>/dev/null; then
+        restorecon "${audit_dropin}" 2>/dev/null || true
+    fi
 
     systemctl enable auditd 2>/dev/null || true
     if command -v augenrules &>/dev/null; then
@@ -91,6 +95,9 @@ run_phase6_audit() {
         if [[ "${OS_FAMILY}" == "debian" ]]; then
             DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y restic
         else
+            if ! rpm -q epel-release &>/dev/null; then
+                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+            fi
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y restic
         fi
     fi
@@ -113,9 +120,13 @@ run_phase6_audit() {
     backup_config_file "${service_file}"
     backup_config_file "${timer_file}"
 
-    cp -a "${LIB_DIR}/../templates/restic/restic-backup.service.template" "${service_file}"
-    cp -a "${LIB_DIR}/../templates/restic/restic-backup.timer.template" "${timer_file}"
+    cp -f "${LIB_DIR}/../templates/restic/restic-backup.service.template" "${service_file}"
+    cp -f "${LIB_DIR}/../templates/restic/restic-backup.timer.template" "${timer_file}"
     chmod "${PERM_PUBLIC_CONFIG}" "${service_file}" "${timer_file}"
+    chown root:root "${service_file}" "${timer_file}" 2>/dev/null || true
+    if command -v restorecon &>/dev/null; then
+        restorecon "${service_file}" "${timer_file}" 2>/dev/null || true
+    fi
 
     systemctl daemon-reload
     systemctl enable restic-backup.timer

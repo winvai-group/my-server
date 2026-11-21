@@ -84,7 +84,10 @@ run_phase3_perimeter() {
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y fail2ban python3-systemd
         local banaction="ufw"
     else
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd
+        if ! rpm -q epel-release &>/dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+        fi
+        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld
         local banaction="firewallcmd-rich-rules"
     fi
 
