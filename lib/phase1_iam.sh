@@ -23,6 +23,7 @@ run_phase1_iam() {
     if [[ "${OS_FAMILY}" == "debian" ]]; then
         export NEEDRESTART_MODE=a
         export NEEDRESTART_SUSPEND=1
+        DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
         timeout "${APT_TIMEOUT_SEC}s" apt-get update -y
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y upgrade \
             -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
