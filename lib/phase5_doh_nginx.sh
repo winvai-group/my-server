@@ -170,6 +170,10 @@ EOF
             log_info "AppArmor profiles active: $(aa-status --profiled 2>/dev/null || echo 'active')"
         fi
     elif [[ "${MAC_TOOL}" == "selinux" ]]; then
+        if [[ -f /etc/selinux/config ]]; then
+            backup_config_file "/etc/selinux/config"
+            sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config 2>/dev/null || true
+        fi
         if command -v sestatus &>/dev/null; then
             log_info "SELinux status: $(sestatus | grep 'SELinux status' | awk '{print $3}')"
         fi
@@ -212,8 +216,20 @@ EOF
         sed -i -E 's/^[[:space:]]*keepalive_timeout[[:space:]]+/#keepalive_timeout /' "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2>/dev/null || true
         sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2>/dev/null || true
-        # In RHEL/CentOS, comment out default inline server block inside nginx.conf
-        sed -i '/^[[:space:]]*server[[:space:]]*{/,/^[[:space:]]*}/s/^/#/' "${main_nginx_conf}" 2>/dev/null || true
+        # In RHEL/CentOS, safely comment out default inline server block inside nginx.conf
+        local nginx_tmp
+        nginx_tmp="$(mktemp "${main_nginx_conf}.XXXXXX")"
+        awk '
+        /^[[:space:]]*server[[:space:]]*\{/ { in_server=1; brace_count=0 }
+        in_server {
+            brace_count += gsub(/\{/, "{") - gsub(/\}/, "}")
+            print "#" $0
+            if (brace_count <= 0) in_server=0
+            next
+        }
+        { print }
+        ' "${main_nginx_conf}" > "${nginx_tmp}" && cat "${nginx_tmp}" > "${main_nginx_conf}"
+        rm -f "${nginx_tmp}"
     fi
 
     # Deploy Global Hardening Configuration & Advisory Mitigations

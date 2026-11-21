@@ -131,6 +131,14 @@ restore_backup() {
         fi
     done
 
+    # Remove any firewall egress policies introduced during hardening
+    if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
+        if firewall-cmd --get-policies 2>/dev/null | grep -qw "egress-dns-block"; then
+            firewall-cmd --permanent --delete-policy=egress-dns-block 2>/dev/null || true
+            firewall-cmd --reload 2>/dev/null || true
+        fi
+    fi
+
     log_success "Rollback completed successfully from ${backup_dir}."
 }
 

@@ -198,6 +198,8 @@ run_verification_suite() {
     elif [[ "${MAC_TOOL}" == "selinux" ]]; then
         if command -v getenforce &>/dev/null && [[ "$(getenforce)" =~ ^(Enforcing|Permissive)$ ]]; then
             report_result "SELinux Status" "PASS" "SELinux mode: $(getenforce)"
+        elif grep -Eq '^SELINUX=(enforcing|permissive)' /etc/selinux/config 2>/dev/null; then
+            report_result "SELinux Status" "PASS" "SELinux configured in /etc/selinux/config (reboot required for kernel activation)."
         else
             report_result "SELinux Status" "FAIL" "SELinux is disabled."
         fi

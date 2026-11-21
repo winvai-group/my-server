@@ -15,6 +15,22 @@ run_phase1_iam() {
     log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
     log_info "================================================================="
 
+    # Ensure baseline DNS resolution is present in /etc/resolv.conf prior to package operations
+    if ! grep -q "^nameserver" /etc/resolv.conf 2>/dev/null; then
+        log_info "No nameserver found in /etc/resolv.conf; configuring temporary bootstrap DNS..."
+        echo "nameserver 1.1.1.1" >> /etc/resolv.conf
+        echo "nameserver 8.8.8.8" >> /etc/resolv.conf
+    fi
+
+    # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
+    if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
+        if firewall-cmd --get-policies 2>/dev/null | grep -qw "egress-dns-block"; then
+            log_info "Removing lingering egress DNS block policy prior to package operations..."
+            firewall-cmd --permanent --delete-policy=egress-dns-block 2>/dev/null || true
+            firewall-cmd --reload 2>/dev/null || true
+        fi
+    fi
+
     # --------------------------------------------------------------------------
     # 1. Package Upgrade & Automatic Security Updates
     # --------------------------------------------------------------------------
@@ -46,7 +62,7 @@ EOF
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
         log_info "Ensuring EPEL repository is enabled on RHEL family..."
         timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
-        command -v crb >/dev/null 2>&1 && crb enable 2>/dev/null || true
+        command -v crb >/dev/null 2>&1 && crb enable 2>/dev/null || dnf config-manager --set-enabled crb 2>/dev/null || true
 
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
             timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y upgrade --refresh
