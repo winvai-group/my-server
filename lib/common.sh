@@ -193,6 +193,12 @@ validate_config() {
         log_fatal "Invalid username format for TARGET_ADMIN_USER: ${TARGET_ADMIN_USER}"
     fi
 
+    # Resolve and validate SSH connection ports
+    SSH_PORT="${SSH_PORT:-${CONNECT_SSH_PORT:-${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}}}"
+    validate_port_number "${SSH_PORT}" "SSH_PORT"
+    INITIAL_SSH_PORT="${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}"
+    validate_port_number "${INITIAL_SSH_PORT}" "INITIAL_SSH_PORT"
+
     # Validate TARGET_SSH_PORT
     validate_port_number "${TARGET_SSH_PORT:-}" "TARGET_SSH_PORT"
     if (( TARGET_SSH_PORT == PORT_SSH_DEFAULT )); then

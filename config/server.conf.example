@@ -25,9 +25,20 @@ EXECUTION_MODE="remote"
 # Examples: "203.0.113.10", "198.51.100.25", "node1.example.com"
 SERVER_IP="203.0.113.10"
 
+# Active SSH connection port used by deploy.sh for remote connection.
+# Set to 22 (or INITIAL_SSH_PORT) for initial deployment on a fresh server.
+# For repeated execution / re-runs on an already hardened server, change to your hardened port (e.g., 2222 or TARGET_SSH_PORT).
+# If left empty, deploy.sh defaults to INITIAL_SSH_PORT.
+SSH_PORT=22
+
 # Initial SSH port currently active on the target server prior to hardening.
 # Examples: 22, 2222
 INITIAL_SSH_PORT=22
+
+# Active user account to establish SSH connection:
+# Set to TARGET_ADMIN_USER for repeated runs after hardening when root login is disabled.
+# If empty, deploy.sh defaults to INITIAL_USER.
+SSH_USER=""
 
 # Initial user account to establish the first connection.
 # Cloud VM defaults: "ubuntu" (Ubuntu), "debian" (Debian), "ec2-user" (AWS),

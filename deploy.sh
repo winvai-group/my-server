@@ -21,13 +21,15 @@ TARGET_PHASE=""
 ROLLBACK_DIR=""
 ASKPASS_SCRIPT=""
 CM_SOCK="/tmp/deploy-cm-$$"
+CONNECT_PORT=""
+CONNECT_USER=""
 
 cleanup() {
     if [[ -n "${ASKPASS_SCRIPT:-}" && -f "${ASKPASS_SCRIPT}" ]]; then
         rm -f "${ASKPASS_SCRIPT}"
     fi
     if [[ -n "${CM_SOCK:-}" && -S "${CM_SOCK}" ]]; then
-        ssh -O exit -o "ControlPath=${CM_SOCK}" "${INITIAL_USER:-unknown}@${SERVER_IP:-unknown}" 2>/dev/null || true
+        ssh -O exit -o "ControlPath=${CM_SOCK}" "${CONNECT_USER:-${INITIAL_USER:-unknown}}@${SERVER_IP:-unknown}" 2>/dev/null || true
         rm -f "${CM_SOCK}" 2>/dev/null || true
     fi
 }
@@ -118,10 +120,13 @@ ensure_remote_prerequisites() {
         log_warn "Remote host is missing 'tar'. Attempting automated installation..."
         local install_tar_cmd=""
         local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
-        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-            install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
-        elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
-            install_tar_cmd="sudo sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+        local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
+        if [[ "${active_user}" != "root" ]]; then
+            if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+                install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            else
+                install_tar_cmd="sudo sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            fi
         else
             install_tar_cmd="sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         fi
@@ -136,8 +141,9 @@ ensure_remote_prerequisites() {
 setup_auth_wrapper() {
     # If password authentication is used, prepare SSH_ASKPASS or sshpass
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
+        local active_user="${CONNECT_USER:-${INITIAL_USER}}"
         if [[ -z "${INITIAL_PASSWORD:-}" ]]; then
-            echo -n "Enter initial SSH password for ${INITIAL_USER}@${SERVER_IP}: "
+            echo -n "Enter initial SSH password for ${active_user}@${SERVER_IP}: "
             read -s INITIAL_PASSWORD
             echo ""
         fi
@@ -158,8 +164,10 @@ EOF
 run_remote_ssh() {
     local cmd="$1"
     local timeout_val="${2:-${SSH_COMMAND_TIMEOUT_SEC}}"
+    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
     local ssh_opts=(
-        -p "${INITIAL_SSH_PORT}"
+        -p "${active_port}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
         -o "ServerAliveInterval=15"
         -o "ServerAliveCountMax=4"
@@ -174,27 +182,34 @@ run_remote_ssh() {
         ssh_opts+=(${SSH_EXTRA_OPTS})
     fi
 
-    if [[ "${INITIAL_AUTH_METHOD}" == "key" || "${INITIAL_AUTH_METHOD}" == "key_with_passphrase" ]]; then
-        if [[ -n "${INITIAL_SSH_KEY_PATH:-}" && -f "${INITIAL_SSH_KEY_PATH}" ]]; then
-            ssh_opts+=(-i "${INITIAL_SSH_KEY_PATH}")
+    local key_file="${INITIAL_SSH_KEY_PATH:-}"
+    if [[ -z "${key_file}" || ! -f "${key_file}" ]]; then
+        if [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}" ]]; then
+            key_file="${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}"
+        elif [[ -f "${HOME}/.ssh/id_ed25519" ]]; then
+            key_file="${HOME}/.ssh/id_ed25519"
         fi
-        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
-    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
-        if command -v sshpass &>/dev/null; then
-            timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
-        else
-            timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
-        fi
+    fi
+    if [[ -n "${key_file}" && -f "${key_file}" ]]; then
+        ssh_opts+=(-i "${key_file}")
+    fi
+
+    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &>/dev/null; then
+        timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
+        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     else
-        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${INITIAL_USER}@${SERVER_IP}" "${cmd}"
+        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     fi
 }
 
 run_remote_scp() {
     local src="$1"
     local dst="$2"
+    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
     local scp_opts=(
-        -P "${INITIAL_SSH_PORT}"
+        -P "${active_port}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
         -o "ServerAliveInterval=15"
         -o "ServerAliveCountMax=4"
@@ -207,19 +222,24 @@ run_remote_scp() {
         scp_opts+=(${SSH_EXTRA_OPTS})
     fi
 
-    if [[ "${INITIAL_AUTH_METHOD}" == "key" || "${INITIAL_AUTH_METHOD}" == "key_with_passphrase" ]]; then
-        if [[ -n "${INITIAL_SSH_KEY_PATH:-}" && -f "${INITIAL_SSH_KEY_PATH}" ]]; then
-            scp_opts+=(-i "${INITIAL_SSH_KEY_PATH}")
+    local key_file="${INITIAL_SSH_KEY_PATH:-}"
+    if [[ -z "${key_file}" || ! -f "${key_file}" ]]; then
+        if [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}" ]]; then
+            key_file="${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}"
+        elif [[ -f "${HOME}/.ssh/id_ed25519" ]]; then
+            key_file="${HOME}/.ssh/id_ed25519"
         fi
-        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
-    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
-        if command -v sshpass &>/dev/null; then
-            timeout "${SSH_COMMAND_TIMEOUT_SEC}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
-        else
-            timeout "${SSH_COMMAND_TIMEOUT_SEC}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
-        fi
+    fi
+    if [[ -n "${key_file}" && -f "${key_file}" ]]; then
+        scp_opts+=(-i "${key_file}")
+    fi
+
+    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &>/dev/null; then
+        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+    elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
+        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     else
-        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${INITIAL_USER}@${SERVER_IP}:${dst}"
+        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     fi
 }
 
@@ -265,18 +285,46 @@ main() {
         fi
     fi
 
+    CONNECT_PORT="${SSH_PORT:-${CONNECT_SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    CONNECT_USER="${SSH_USER:-${INITIAL_USER}}"
+
     validate_prerequisites
     setup_auth_wrapper
 
-    log_info "Testing remote connectivity to ${INITIAL_USER}@${SERVER_IP}:${INITIAL_SSH_PORT}..."
-    if ! run_remote_ssh "uname -srm" >/dev/null; then
-        log_fatal "Unable to connect to target server ${SERVER_IP} on port ${INITIAL_SSH_PORT}."
+    log_info "Testing remote connectivity to ${CONNECT_USER}@${SERVER_IP}:${CONNECT_PORT}..."
+    if ! run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+        local auto_switched=false
+        # If connection on current CONNECT_PORT failed, and target port is different, test if target port is responding
+        if (( CONNECT_PORT != TARGET_SSH_PORT )); then
+            log_warn "Connection to port ${CONNECT_PORT} failed. Testing hardened port ${TARGET_SSH_PORT}..."
+            local orig_port="${CONNECT_PORT}"
+            local orig_user="${CONNECT_USER}"
+            CONNECT_PORT="${TARGET_SSH_PORT}"
+
+            # If user was root, but TARGET_ADMIN_USER is defined, test TARGET_ADMIN_USER
+            if [[ "${CONNECT_USER}" == "root" && -n "${TARGET_ADMIN_USER:-}" ]]; then
+                CONNECT_USER="${TARGET_ADMIN_USER}"
+            fi
+
+            if run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+                log_success "Successfully connected to hardened SSH port ${TARGET_SSH_PORT} as '${CONNECT_USER}'!"
+                log_info "Auto-adjusted active connection to port ${CONNECT_PORT} and user '${CONNECT_USER}'."
+                auto_switched=true
+            else
+                CONNECT_PORT="${orig_port}"
+                CONNECT_USER="${orig_user}"
+            fi
+        fi
+
+        if [[ "${auto_switched}" != "true" ]]; then
+            log_fatal "Unable to connect to target server ${SERVER_IP} on port ${CONNECT_PORT}. For repeated runs on an already hardened server, set 'SSH_PORT=${TARGET_SSH_PORT}' and 'SSH_USER=${TARGET_ADMIN_USER:-user}' in your .conf file."
+        fi
     fi
     log_success "Connection test successful."
 
     # Validate privilege escalation capability early before staging or deployment
-    if [[ "${INITIAL_USER}" != "root" ]]; then
-        log_info "Verifying remote privilege escalation for user '${INITIAL_USER}'..."
+    if [[ "${CONNECT_USER}" != "root" ]]; then
+        log_info "Verifying remote privilege escalation for user '${CONNECT_USER}'..."
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
             if ! run_remote_ssh "sudo -n true" 2>/dev/null; then
                 local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
@@ -286,22 +334,34 @@ main() {
                     INITIAL_PRIVILEGE_ESCALATION="sudo_password"
                     SUDO_PASSWORD="${sudo_pass}"
                 else
-                    log_fatal "Remote user '${INITIAL_USER}' requires a password for sudo, but INITIAL_PRIVILEGE_ESCALATION is set to 'sudo_nopasswd' and valid sudo credentials were not provided."
+                    log_fatal "Remote user '${CONNECT_USER}' requires a password for sudo, but INITIAL_PRIVILEGE_ESCALATION is set to 'sudo_nopasswd' and valid sudo credentials were not provided."
                 fi
             fi
         elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
             local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
             if [[ -z "${sudo_pass}" ]]; then
-                echo -n "Enter sudo password for ${INITIAL_USER}@${SERVER_IP}: "
-                read -s sudo_pass
-                echo ""
+                if run_remote_ssh "sudo -n true" 2>/dev/null; then
+                    log_info "Notice: User '${CONNECT_USER}' has passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
+                    INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+                else
+                    echo -n "Enter sudo password for ${CONNECT_USER}@${SERVER_IP}: "
+                    read -s sudo_pass
+                    echo ""
+                    SUDO_PASSWORD="${sudo_pass}"
+                fi
+            fi
+            if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+                local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
+                if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
+                    if run_remote_ssh "sudo -n true" 2>/dev/null; then
+                        log_info "Notice: User '${CONNECT_USER}' has passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
+                        INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+                    else
+                        log_fatal "Remote privilege escalation check failed: invalid sudo password for '${CONNECT_USER}' on ${SERVER_IP}."
+                    fi
+                fi
                 SUDO_PASSWORD="${sudo_pass}"
             fi
-            local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
-            if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
-                log_fatal "Remote privilege escalation check failed: invalid sudo password for '${INITIAL_USER}' on ${SERVER_IP}."
-            fi
-            SUDO_PASSWORD="${sudo_pass}"
         fi
         log_success "Remote privilege escalation verified."
     fi
@@ -366,7 +426,13 @@ main() {
     local exec_cmd="trap 'rm -rf \"${remote_temp_dir}\"' EXIT; cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
 
     local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
-    if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+    if [[ "${CONNECT_USER}" != "root" ]]; then
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+            exec_cmd="${exec_cmd} && printf '%s\n' '${escaped_sudo_pass}' | sudo -S ./setup.sh ${setup_args}"
+        else
+            exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
+        fi
+    elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
         exec_cmd="${exec_cmd} && printf '%s\n' '${escaped_sudo_pass}' | sudo -S ./setup.sh ${setup_args}"
     elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
         exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
