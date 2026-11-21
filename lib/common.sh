@@ -272,3 +272,101 @@ is_port_in_use() {
     local port="$1"
     ss -tulpn | grep -q ":${port} "
 }
+
+# ------------------------------------------------------------------------------
+# DNS Resilience & Cross-Distro Mirror Fallback Helpers
+# ------------------------------------------------------------------------------
+ensure_functional_dns() {
+    local dns_healthy=true
+    local resolv_conf="/etc/resolv.conf"
+
+    # Check if /etc/resolv.conf is pointing to loopback while dnscrypt-proxy is NOT active
+    if grep -Eq '^[[:space:]]*nameserver[[:space:]]+(127\.0\.0\.1|::1)\b' "${resolv_conf}" 2>/dev/null; then
+        if ! systemctl is-active --quiet dnscrypt-proxy 2>/dev/null; then
+            log_warn "Detected loopback nameserver in ${resolv_conf} but dnscrypt-proxy is inactive."
+            dns_healthy=false
+        fi
+    fi
+
+    # Test if external DNS resolution actually works
+    if [[ "${dns_healthy}" == "true" ]]; then
+        if ! getent ahosts mirrors.centos.org &>/dev/null && \
+           ! getent ahosts mirror.stream.centos.org &>/dev/null && \
+           ! getent ahosts archive.ubuntu.com &>/dev/null && \
+           ! getent ahosts deb.debian.org &>/dev/null && \
+           ! getent ahosts dl.fedoraproject.org &>/dev/null; then
+            dns_healthy=false
+        fi
+    fi
+
+    if [[ "${dns_healthy}" != "true" ]]; then
+        log_warn "DNS resolution is non-functional. Applying high-availability bootstrap DNS..."
+        backup_config_file "${resolv_conf}"
+
+        # If /etc/resolv.conf is a symlink, remove it to write directly
+        if [[ -L "${resolv_conf}" ]]; then
+            rm -f "${resolv_conf}"
+        fi
+
+        local bootstrap_list="${DOH_BOOTSTRAP_RESOLVERS:-${DEFAULT_BOOTSTRAP_RESOLVERS}}"
+        local new_resolv=""
+        for resolver in ${bootstrap_list//,/ }; do
+            local res_ip="${resolver%%:*}"
+            if [[ -n "${res_ip}" ]]; then
+                new_resolv="${new_resolv}nameserver ${res_ip}\n"
+            fi
+        done
+
+        printf "%boptions timeout:2 attempts:3 rotate\n" "${new_resolv}" > "${resolv_conf}"
+        chmod "${PERM_PUBLIC_CONFIG}" "${resolv_conf}"
+        log_success "Bootstrap nameservers applied to ${resolv_conf}."
+    fi
+
+    # Protect against NetworkManager immediately overwriting /etc/resolv.conf during package upgrades
+    if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        local nm_conf_dir="/etc/NetworkManager/conf.d"
+        local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
+        if [[ ! -f "${nm_dns_conf}" ]]; then
+            mkdir -p "${nm_conf_dir}"
+            cat << 'EOF' > "${nm_dns_conf}"
+[main]
+dns=none
+EOF
+            chmod "${PERM_PUBLIC_CONFIG}" "${nm_dns_conf}"
+            systemctl reload NetworkManager 2>/dev/null || true
+            log_info "Protected ${resolv_conf} against NetworkManager overwrite."
+        fi
+    fi
+
+    if command -v restorecon &>/dev/null; then
+        restorecon -Rv /etc/resolv.conf /etc/NetworkManager/conf.d/ 2>/dev/null || true
+    fi
+}
+
+fix_centos_stream_mirrors() {
+    if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
+        log_info "Checking CentOS Stream repository mirror configuration..."
+        local updated=false
+        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
+
+        for rf in "${repo_files[@]}"; do
+            [[ -f "${rf}" ]] || continue
+            if grep -q "mirrors.centos.org" "${rf}" 2>/dev/null; then
+                backup_config_file "${rf}"
+                # Comment out failing metalink lines
+                sed -i -E 's|^[[:space:]]*metalink=https://mirrors.centos.org|#metalink=https://mirrors.centos.org|g' "${rf}" 2>/dev/null || true
+                # Enable direct upstream baseurl
+                sed -i -E 's|^[[:space:]]*#baseurl=https://mirror.stream.centos.org|baseurl=https://mirror.stream.centos.org|g' "${rf}" 2>/dev/null || true
+                sed -i -E 's|^[[:space:]]*#baseurl=http://mirror.stream.centos.org|baseurl=https://mirror.stream.centos.org|g' "${rf}" 2>/dev/null || true
+                updated=true
+            fi
+        done
+
+        if [[ "${updated}" == "true" ]]; then
+            log_success "Switched CentOS Stream repositories to direct upstream mirror: mirror.stream.centos.org."
+            if command -v restorecon &>/dev/null; then
+                restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
+            fi
+        fi
+    fi
+}

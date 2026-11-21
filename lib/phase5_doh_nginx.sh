@@ -27,10 +27,18 @@ run_phase5_doh_nginx() {
         fi
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy "${dns_pkg}" nginx ssl-cert openssl
     else
+        ensure_functional_dns
+        fix_centos_stream_mirrors
         if ! rpm -q epel-release &>/dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
         fi
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
+        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
+            log_warn "Initial installation failed. Re-validating DNS and retrying dnscrypt-proxy and dependencies..."
+            ensure_functional_dns
+            fix_centos_stream_mirrors
+            "${PACKAGE_MANAGER}" clean expire-cache 2>/dev/null || true
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
+        fi
     fi
 
     local dnscrypt_conf="/etc/dnscrypt-proxy/dnscrypt-proxy.toml"

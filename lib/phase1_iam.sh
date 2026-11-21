@@ -15,17 +15,8 @@ run_phase1_iam() {
     log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
     log_info "================================================================="
 
-    # Ensure baseline DNS resolution is present in /etc/resolv.conf prior to package operations
-    if ! grep -q "^nameserver" /etc/resolv.conf 2>/dev/null; then
-        log_info "No nameserver found in /etc/resolv.conf; configuring temporary bootstrap DNS..."
-        local bootstrap_list="${DOH_BOOTSTRAP_RESOLVERS:-${DEFAULT_BOOTSTRAP_RESOLVERS}}"
-        for resolver in ${bootstrap_list//,/ }; do
-            local res_ip="${resolver%%:*}"
-            if [[ -n "${res_ip}" ]]; then
-                echo "nameserver ${res_ip}" >> /etc/resolv.conf
-            fi
-        done
-    fi
+    # Ensure baseline DNS resolution is fully functional prior to package operations
+    ensure_functional_dns
 
     # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
     if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
@@ -65,6 +56,10 @@ EOF
         systemctl enable --now unattended-upgrades.service
 
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
+        # Ensure working DNS and repository mirrors
+        ensure_functional_dns
+        fix_centos_stream_mirrors
+
         log_info "Ensuring EPEL repository is enabled on RHEL family..."
         if ! rpm -q epel-release &>/dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || \
@@ -80,9 +75,44 @@ EOF
             dnf config-manager --set-enabled crb 2>/dev/null || true
         fi
 
+        local dnf_cmd="${PACKAGE_MANAGER}"
+
+        # Resilient system upgrade with automated recovery and mirror fallback
+        log_info "Upgrading system packages via ${dnf_cmd}..."
+        if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade; then
+            log_warn "Standard upgrade attempt failed on ${OS_ID}. Refreshing DNS, validating mirrors, and retrying..."
+            ensure_functional_dns
+            fix_centos_stream_mirrors
+            "${dnf_cmd}" clean expire-cache 2>/dev/null || true
+            if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade --refresh; then
+                log_warn "Second upgrade attempt failed. Performing cache clean and mirror refresh..."
+                "${dnf_cmd}" clean all 2>/dev/null || true
+                ensure_functional_dns
+                fix_centos_stream_mirrors
+                timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade || {
+                    log_fatal "Package upgrade failed on ${OS_ID} after DNS recovery and mirror fallback."
+                }
+            fi
+        fi
+
+        # Core utilities and auto-update tooling
+        local core_pkgs=(curl wget tar gawk sudo)
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
-            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y upgrade --refresh
-            timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y install dnf5-plugin-automatic curl wget tar gawk sudo
+            core_pkgs+=(dnf5-plugin-automatic)
+        else
+            core_pkgs+=(dnf-automatic)
+        fi
+
+        log_info "Installing essential utilities and auto-update tooling: ${core_pkgs[*]}..."
+        if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"; then
+            log_warn "Initial package installation failed. Retrying with refreshed DNS and cache..."
+            ensure_functional_dns
+            fix_centos_stream_mirrors
+            "${dnf_cmd}" clean expire-cache 2>/dev/null || true
+            timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"
+        fi
+
+        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
             local auto_conf="/etc/dnf/automatic.conf"
             if [[ ! -f "${auto_conf}" && -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" ]]; then
                 cp -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" "${auto_conf}" 2>/dev/null || true
@@ -108,8 +138,6 @@ EOF
                 systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2>/dev/null || true
             fi
         else
-            timeout "${DNF_TIMEOUT_SEC}s" dnf -y upgrade --refresh
-            timeout "${DNF_TIMEOUT_SEC}s" dnf -y install dnf-automatic curl wget tar gawk sudo
             local auto_conf="/etc/dnf/automatic.conf"
             backup_config_file "${auto_conf}"
             sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
