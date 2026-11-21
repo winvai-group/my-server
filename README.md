@@ -1,5 +1,7 @@
 # linux-hardening-setup
 
+[English](README.md) | [Русский](README_RU.md)
+
 Production-grade, modular, and idempotent Bash automation suite for provisioning and hardening Linux servers hosting web services, reverse proxies, and VPN workloads. Adheres strictly to **CIS Linux Benchmarks**, **NIST SP 800-123**, and official operating system documentation.
 
 ---
