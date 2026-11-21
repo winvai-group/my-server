@@ -62,14 +62,23 @@ run_phase2_ssh() {
     backup_config_file "${main_sshd_config}"
     backup_config_file "${ssh_dropin}"
 
-    # Ensure main sshd_config includes drop-ins
+    # Ensure main sshd_config includes drop-ins at the top of file
     if ! grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' "${main_sshd_config}"; then
-        log_info "Adding Include directive to ${main_sshd_config}..."
-        echo -e "\nInclude /etc/ssh/sshd_config.d/*.conf\n" >> "${main_sshd_config}"
+        log_info "Prepending Include directive to ${main_sshd_config}..."
+        local temp_sshd
+        temp_sshd="$(mktemp "${main_sshd_config}.XXXXXX")"
+        {
+            echo "Include /etc/ssh/sshd_config.d/*.conf"
+            echo ""
+            cat "${main_sshd_config}"
+        } > "${temp_sshd}" && cat "${temp_sshd}" > "${main_sshd_config}"
+        rm -f "${temp_sshd}"
     fi
 
-    # Comment out standard Port 22 in main config if present to avoid dual binding
-    sed -i -E 's/^[[:space:]]*Port[[:space:]]+22/#Port 22/' "${main_sshd_config}" 2>/dev/null || true
+    # Neutralize conflicting active directives in main config to avoid overriding drop-in
+    sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${main_sshd_config}" 2>/dev/null || true
+    sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${main_sshd_config}" 2>/dev/null || true
+    sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${main_sshd_config}" 2>/dev/null || true
 
     # Clean conflicting directives in other drop-ins (e.g. 50-cloud-init.conf)
     for other_conf in /etc/ssh/sshd_config.d/*.conf; do
@@ -77,7 +86,7 @@ run_phase2_ssh() {
             backup_config_file "${other_conf}"
             sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${other_conf}" 2>/dev/null || true
             sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${other_conf}" 2>/dev/null || true
-            sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden/' "${other_conf}" 2>/dev/null || true
+            sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${other_conf}" 2>/dev/null || true
         fi
     done
 

@@ -28,8 +28,8 @@ detect_operating_system() {
     # shellcheck source=/dev/null
     source /etc/os-release
 
-    OS_ID="${ID:-}"
-    OS_ID_LIKE="${ID_LIKE:-}"
+    OS_ID="$(echo "${ID:-}" | tr '[:upper:]' '[:lower:]')"
+    OS_ID_LIKE="$(echo "${ID_LIKE:-}" | tr '[:upper:]' '[:lower:]')"
     OS_VERSION_ID="${VERSION_ID:-}"
     OS_CODENAME="${VERSION_CODENAME:-}"
 
@@ -52,11 +52,19 @@ detect_operating_system() {
         MAC_TOOL="selinux"
         SSH_SERVICE_NAME="sshd"
 
-        # Check for dnf5 vs dnf
-        if command -v dnf5 &>/dev/null; then
+        # Check for dnf5 vs dnf vs yum
+        if command -v dnf5 &>/dev/null || (command -v dnf &>/dev/null && dnf --version 2>&1 | grep -qi "dnf5"); then
             PACKAGE_MANAGER="dnf5"
             AUTO_UPDATE_PKG="dnf5-plugin-automatic"
             AUTO_UPDATE_SERVICE="dnf5-automatic.timer"
+        elif command -v dnf &>/dev/null; then
+            PACKAGE_MANAGER="dnf"
+            AUTO_UPDATE_PKG="dnf-automatic"
+            AUTO_UPDATE_SERVICE="dnf-automatic-install.timer"
+        elif command -v yum &>/dev/null; then
+            PACKAGE_MANAGER="yum"
+            AUTO_UPDATE_PKG="yum-cron"
+            AUTO_UPDATE_SERVICE="yum-cron.service"
         else
             PACKAGE_MANAGER="dnf"
             AUTO_UPDATE_PKG="dnf-automatic"

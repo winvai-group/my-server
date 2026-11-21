@@ -94,6 +94,7 @@ readonly DEFAULT_BACKUP_RETENTION_DAYS=30
 readonly LOOPBACK_IPV4="127.0.0.1"
 readonly LOOPBACK_IPV6="::1"
 readonly SYSTEMD_RESOLVED_STUB="127.0.0.53"
+readonly DEFAULT_TEST_EXTERNAL_DNS_IP="8.8.8.8"
 readonly DEFAULT_LOG_FILE="/var/log/server-hardening.log"
 readonly DEFAULT_BACKUP_BASE_DIR="/var/backups"
 

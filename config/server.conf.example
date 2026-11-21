@@ -146,6 +146,10 @@ DOH_UPSTREAM_SERVERS="quad9-doh-ip4-filter-pri cloudflare"
 # Comma-separated list with port 53.
 DOH_BOOTSTRAP_RESOLVERS="9.9.9.9:53,1.1.1.1:53"
 
+# External DNS IP used by the post-hardening verification suite to verify WAN port 53 egress blocking.
+# Must be an external IP outside of DOH_BOOTSTRAP_RESOLVERS and ALLOW_CLOUD_DNS_IP.
+TEST_EXTERNAL_DNS_IP="8.8.8.8"
+
 # Local DoH listener port on 127.0.0.1 (default: 5353 or 53).
 DOH_LISTEN_PORT=53
 

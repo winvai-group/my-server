@@ -16,6 +16,7 @@ source "${DEPLOY_ROOT_DIR}/lib/common.sh"
 CONFIG_FILE="${DEPLOY_ROOT_DIR}/config/server.conf"
 DRY_RUN=false
 RUN_VERIFY_ONLY=false
+IS_LOCAL_MODE=false
 TARGET_PHASE=""
 ROLLBACK_DIR=""
 ASKPASS_SCRIPT=""
@@ -36,18 +37,20 @@ print_usage() {
     cat << EOF
 Usage: $0 [OPTIONS]
 
-Remote provisioning orchestrator for linux-hardening-setup.
+Provisioning and hardening orchestrator for linux-hardening-setup.
 
 Options:
   --config <path>       Path to server configuration file (default: config/server.conf)
-  --dry-run             Validate local configuration and connection without changing server
-  --phase <1-6>         Execute only the specified phase remotely (1 to 6)
-  --verify              Run post-hardening compliance verification test suite remotely
-  --rollback <dir>      Restore system configuration from a remote backup directory
+  --local               Execute hardening suite directly on the local machine (bypasses SSH)
+  --dry-run             Validate configuration and prerequisites without changing server
+  --phase <1-6>         Execute only the specified phase (1 to 6)
+  --verify              Run post-hardening compliance verification test suite
+  --rollback <dir>      Restore system configuration from a backup directory
   -h, --help            Show this help message and exit
 
 Examples:
   ./deploy.sh --config config/server.conf
+  ./deploy.sh --local --config config/server.conf
   ./deploy.sh --dry-run
   ./deploy.sh --verify
   ./deploy.sh --phase 1
@@ -61,6 +64,10 @@ parse_arguments() {
             --config)
                 CONFIG_FILE="$2"
                 shift 2
+                ;;
+            --local)
+                IS_LOCAL_MODE=true
+                shift
                 ;;
             --dry-run)
                 DRY_RUN=true
@@ -112,11 +119,11 @@ ensure_remote_prerequisites() {
         local install_tar_cmd=""
         local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-            install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
-            install_tar_cmd="sudo sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            install_tar_cmd="sudo sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         else
-            install_tar_cmd="sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            install_tar_cmd="sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         fi
 
         if ! run_remote_ssh "${install_tar_cmd}" 180; then
@@ -221,6 +228,43 @@ main() {
 
     load_config "${CONFIG_FILE}"
     validate_config
+
+    # Support local execution mode (bypasses SSH)
+    if [[ "${IS_LOCAL_MODE}" == "true" || "${EXECUTION_MODE:-}" == "local" ]]; then
+        log_info "Execution mode: LOCAL (executing setup.sh directly on this machine)..."
+        local local_args=()
+        if [[ -n "${CONFIG_FILE:-}" ]]; then
+            local_args+=(--config "${CONFIG_FILE}")
+        fi
+        if [[ "${DRY_RUN}" == "true" ]]; then
+            local_args+=(--dry-run)
+        fi
+        if [[ "${RUN_VERIFY_ONLY}" == "true" ]]; then
+            local_args+=(--verify)
+        fi
+        if [[ -n "${TARGET_PHASE}" ]]; then
+            local_args+=(--phase "${TARGET_PHASE}")
+        fi
+        if [[ -n "${ROLLBACK_DIR}" ]]; then
+            local_args+=(--rollback "${ROLLBACK_DIR}")
+        fi
+
+        if [[ "${DRY_RUN}" == "true" ]]; then
+            "${DEPLOY_ROOT_DIR}/setup.sh" "${local_args[@]}"
+            exit $?
+        fi
+
+        if [[ "$(id -u)" -ne 0 ]]; then
+            if ! command -v sudo &>/dev/null; then
+                log_fatal "Local execution requires root privileges or 'sudo' utility."
+            fi
+            log_info "Elevating privileges using sudo for local execution..."
+            exec sudo "${DEPLOY_ROOT_DIR}/setup.sh" "${local_args[@]}"
+        else
+            exec "${DEPLOY_ROOT_DIR}/setup.sh" "${local_args[@]}"
+        fi
+    fi
+
     validate_prerequisites
     setup_auth_wrapper
 
@@ -341,6 +385,9 @@ main() {
         log_info "Verifying post-hardening connection to new SSH port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}..."
         local pubkey_file="${TARGET_ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
         local privkey_file="${pubkey_file%.pub}"
+        if [[ ! -f "${privkey_file}" && -n "${INITIAL_SSH_KEY_PATH:-}" && -f "${INITIAL_SSH_KEY_PATH}" ]]; then
+            privkey_file="${INITIAL_SSH_KEY_PATH}"
+        fi
 
         if [[ -f "${privkey_file}" ]]; then
             log_info "Testing SSH authentication using private key: ${privkey_file}..."

@@ -147,11 +147,11 @@ run_verification_suite() {
         report_result "Local DoH Query" "FAIL" "DNS query via local DoH proxy failed."
     fi
 
-    # Direct external plaintext DNS (8.8.8.8:53) must be BLOCKED / timeout
-    if dig @8.8.8.8 example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &>/dev/null; then
-        report_result "External Plaintext Port 53 Block" "FAIL" "Plaintext DNS query to 8.8.8.8:53 succeeded! Egress leak detected."
+    # Direct external plaintext DNS must be BLOCKED / timeout
+    if dig "@${TEST_EXTERNAL_DNS_IP}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &>/dev/null; then
+        report_result "External Plaintext Port 53 Block" "FAIL" "Plaintext DNS query to ${TEST_EXTERNAL_DNS_IP}:53 succeeded! Egress leak detected."
     else
-        report_result "External Plaintext Port 53 Block" "PASS" "Plaintext DNS query to 8.8.8.8:53 correctly blocked/dropped."
+        report_result "External Plaintext Port 53 Block" "PASS" "Plaintext DNS query to ${TEST_EXTERNAL_DNS_IP}:53 correctly blocked/dropped."
     fi
 
     # --------------------------------------------------------------------------

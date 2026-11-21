@@ -23,4 +23,5 @@ known_hosts
 *.swp
 *.swo
 *~
+*.bak
 .DS_Store

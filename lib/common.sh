@@ -243,6 +243,7 @@ validate_config() {
     ENABLE_IP_FORWARDING="${ENABLE_IP_FORWARDING:-false}"
     RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
     DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
+    TEST_EXTERNAL_DNS_IP="${TEST_EXTERNAL_DNS_IP:-${DEFAULT_TEST_EXTERNAL_DNS_IP}}"
 
     log_success "Configuration validation passed successfully."
 }

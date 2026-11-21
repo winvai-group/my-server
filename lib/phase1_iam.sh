@@ -18,8 +18,13 @@ run_phase1_iam() {
     # Ensure baseline DNS resolution is present in /etc/resolv.conf prior to package operations
     if ! grep -q "^nameserver" /etc/resolv.conf 2>/dev/null; then
         log_info "No nameserver found in /etc/resolv.conf; configuring temporary bootstrap DNS..."
-        echo "nameserver 1.1.1.1" >> /etc/resolv.conf
-        echo "nameserver 8.8.8.8" >> /etc/resolv.conf
+        local bootstrap_list="${DOH_BOOTSTRAP_RESOLVERS:-${DEFAULT_BOOTSTRAP_RESOLVERS}}"
+        for resolver in ${bootstrap_list//,/ }; do
+            local res_ip="${resolver%%:*}"
+            if [[ -n "${res_ip}" ]]; then
+                echo "nameserver ${res_ip}" >> /etc/resolv.conf
+            fi
+        done
     fi
 
     # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
@@ -46,7 +51,7 @@ run_phase1_iam() {
 
         # Install security tooling, sudo, and auto-updater
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            sudo unattended-upgrades apt-listchanges bsdmainutils curl wget tar gawk
+            sudo unattended-upgrades apt-listchanges curl wget tar gawk
 
         # Configure unattended-upgrades
         local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"
@@ -61,20 +66,61 @@ EOF
 
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
         log_info "Ensuring EPEL repository is enabled on RHEL family..."
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
-        command -v crb >/dev/null 2>&1 && crb enable 2>/dev/null || dnf config-manager --set-enabled crb 2>/dev/null || true
+        if ! rpm -q epel-release &>/dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || \
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VERSION_ID%%.*}.noarch.rpm" 2>/dev/null || true
+        fi
+
+        if command -v crb >/dev/null 2>&1; then
+            crb enable 2>/dev/null || true
+        fi
+        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
+            dnf5 config-manager setopt crb.enabled=1 2>/dev/null || true
+        else
+            dnf config-manager --set-enabled crb 2>/dev/null || true
+        fi
 
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
             timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y upgrade --refresh
             timeout "${DNF_TIMEOUT_SEC}s" dnf5 -y install dnf5-plugin-automatic curl wget tar gawk sudo
-            systemctl enable --now "${AUTO_UPDATE_SERVICE}"
+            local auto_conf="/etc/dnf/automatic.conf"
+            if [[ ! -f "${auto_conf}" && -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" ]]; then
+                cp -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" "${auto_conf}" 2>/dev/null || true
+            fi
+            if [[ -f "${auto_conf}" ]]; then
+                backup_config_file "${auto_conf}"
+                sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
+                sed -i 's/^apply_updates[[:space:]]*=[[:space:]]*false/apply_updates = true/' "${auto_conf}" 2>/dev/null || true
+            else
+                backup_config_file "${auto_conf}"
+                cat << 'EOF' > "${auto_conf}"
+[commands]
+apply_updates = true
+download_updates = true
+upgrade_type = default
+EOF
+                chmod "${PERM_PUBLIC_CONFIG}" "${auto_conf}"
+            fi
+
+            if systemctl list-unit-files dnf5-automatic.timer &>/dev/null; then
+                systemctl enable --now dnf5-automatic.timer
+            else
+                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2>/dev/null || true
+            fi
         else
             timeout "${DNF_TIMEOUT_SEC}s" dnf -y upgrade --refresh
             timeout "${DNF_TIMEOUT_SEC}s" dnf -y install dnf-automatic curl wget tar gawk sudo
             local auto_conf="/etc/dnf/automatic.conf"
             backup_config_file "${auto_conf}"
             sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
-            systemctl enable --now "${AUTO_UPDATE_SERVICE}"
+
+            if systemctl list-unit-files dnf-automatic-install.timer &>/dev/null; then
+                systemctl enable --now dnf-automatic-install.timer
+            elif systemctl list-unit-files dnf-automatic.timer &>/dev/null; then
+                systemctl enable --now dnf-automatic.timer
+            else
+                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2>/dev/null || true
+            fi
         fi
     fi
     log_success "System packages updated and auto-security updates enabled."
@@ -155,7 +201,7 @@ EOF
         if systemctl list-unit-files systemd-timesyncd.service &>/dev/null; then
             systemctl enable --now systemd-timesyncd.service 2>/dev/null || true
         else
-            DEBIAN_FRONTEND=noninteractive apt-get install -y chrony
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y chrony
             systemctl enable --now chrony.service
         fi
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then

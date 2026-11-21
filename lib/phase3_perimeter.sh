@@ -70,6 +70,7 @@ run_phase3_perimeter() {
 
         # Add rate-limited custom SSH port
         firewall-cmd --permanent --zone=public --add-rich-rule="rule family='ipv4' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept"
+        firewall-cmd --permanent --zone=public --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2>/dev/null || true
 
         firewall-cmd --reload
         log_success "firewalld active with strict 3-port configuration."
@@ -87,7 +88,8 @@ run_phase3_perimeter() {
         if ! rpm -q epel-release &>/dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
         fi
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld
+        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2>/dev/null || \
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban
         local banaction="firewallcmd-rich-rules"
     fi
 

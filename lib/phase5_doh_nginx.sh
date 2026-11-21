@@ -21,7 +21,11 @@ run_phase5_doh_nginx() {
     log_info "Configuring Outgoing DNS-over-HTTPS (DoH) via dnscrypt-proxy..."
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy dnsutils nginx ssl-cert openssl
+        local dns_pkg="bind9-dnsutils"
+        if ! apt-cache show bind9-dnsutils &>/dev/null; then
+            dns_pkg="dnsutils"
+        fi
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy "${dns_pkg}" nginx ssl-cert openssl
     else
         if ! rpm -q epel-release &>/dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
@@ -50,7 +54,7 @@ run_phase5_doh_nginx() {
         -e "s|{{DOH_BOOTSTRAP_RESOLVERS}}|${bootstrap_formatted}|g" \
         "${dnscrypt_template}" > "${dnscrypt_conf}"
 
-    if [[ "${OS_FAMILY}" == "rhel" ]]; then
+    if [[ "${OS_FAMILY}" == "rhel" ]] || ! systemctl list-unit-files dnscrypt-proxy.socket &>/dev/null; then
         sed -i "s|^listen_addresses = \[\]|listen_addresses = ['${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}']|" "${dnscrypt_conf}"
     fi
 
@@ -90,8 +94,25 @@ EOF
         systemctl restart dnscrypt-proxy.socket 2>/dev/null || true
     fi
 
+    # Disable dnscrypt-proxy-resolvconf.service if present to prevent systemctl invoke errors
+    systemctl disable --now dnscrypt-proxy-resolvconf.service 2>/dev/null || true
+
     systemctl enable dnscrypt-proxy.service
     systemctl restart dnscrypt-proxy.service
+
+    # Prevent NetworkManager from overwriting /etc/resolv.conf on Debian/RHEL systems
+    if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        local nm_conf_dir="/etc/NetworkManager/conf.d"
+        local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
+        mkdir -p "${nm_conf_dir}"
+        backup_config_file "${nm_dns_conf}"
+        cat << 'EOF' > "${nm_dns_conf}"
+[main]
+dns=none
+EOF
+        chmod "${PERM_PUBLIC_CONFIG}" "${nm_dns_conf}"
+        systemctl reload NetworkManager 2>/dev/null || true
+    fi
 
     # Safely point /etc/resolv.conf to loopback DoH
     local resolv_conf="/etc/resolv.conf"
@@ -154,8 +175,25 @@ EOF
         firewall-cmd --permanent --policy=egress-dns-block --set-target=CONTINUE 2>/dev/null || true
         firewall-cmd --permanent --policy=egress-dns-block --add-ingress-zone=HOST 2>/dev/null || true
         firewall-cmd --permanent --policy=egress-dns-block --add-egress-zone=ANY 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
+
+        # Allow bootstrap resolvers for initial DoH TLS bootstrap
+        for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
+            local res_ip="${resolver%%:*}"
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2>/dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2>/dev/null || true
+        done
+
+        if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
+            log_info "Allowing firewalld exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2>/dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2>/dev/null || true
+        fi
+
+        # Drop all other outbound plaintext port 53 traffic to non-loopback destinations
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
         firewall-cmd --reload
         log_success "firewalld egress block applied via native policy."
     fi
@@ -296,6 +334,13 @@ EOF
         if command -v restorecon &>/dev/null; then
             restorecon -Rv /etc/ssl 2>/dev/null || true
         fi
+    fi
+
+    # Ensure ACME webroot directory exists with correct permissions
+    mkdir -p /var/www/html
+    chmod 755 /var/www/html
+    if [[ "${OS_FAMILY}" == "rhel" ]] && command -v restorecon &>/dev/null; then
+        restorecon -Rv /var/www/html 2>/dev/null || true
     fi
 
     # Deploy Sites
