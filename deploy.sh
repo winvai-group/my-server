@@ -110,8 +110,9 @@ ensure_remote_prerequisites() {
     if ! run_remote_ssh "command -v tar >/dev/null 2>&1"; then
         log_warn "Remote host is missing 'tar'. Attempting automated installation..."
         local install_tar_cmd=""
+        local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-            install_tar_cmd="echo '${SUDO_PASSWORD}' | sudo -S sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
             install_tar_cmd="sudo sh -c 'command -v dnf >/dev/null && dnf install -y tar || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
         else
@@ -134,7 +135,7 @@ setup_auth_wrapper() {
             echo ""
         fi
 
-        if [[ -z "${SUDO_PASSWORD:-}" && "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+        if [[ -z "${SUDO_PASSWORD:-}" ]]; then
             SUDO_PASSWORD="${INITIAL_PASSWORD}"
         fi
 
@@ -229,16 +230,40 @@ main() {
     fi
     log_success "Connection test successful."
 
-    if [[ "${DRY_RUN}" == "true" ]]; then
-        log_info "Dry-run requested. Verifying remote user and sudo capabilities..."
-        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-            run_remote_ssh "echo '${SUDO_PASSWORD}' | sudo -S id"
-        elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
-            run_remote_ssh "sudo id"
-        else
-            run_remote_ssh "id"
+    # Validate privilege escalation capability early before staging or deployment
+    if [[ "${INITIAL_USER}" != "root" ]]; then
+        log_info "Verifying remote privilege escalation for user '${INITIAL_USER}'..."
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
+            if ! run_remote_ssh "sudo -n true" 2>/dev/null; then
+                local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
+                local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
+                if [[ -n "${sudo_pass}" ]] && run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
+                    log_warn "Notice: Passwordless sudo failed, but sudo with password succeeded. Automatically adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_password'."
+                    INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+                    SUDO_PASSWORD="${sudo_pass}"
+                else
+                    log_fatal "Remote user '${INITIAL_USER}' requires a password for sudo, but INITIAL_PRIVILEGE_ESCALATION is set to 'sudo_nopasswd' and valid sudo credentials were not provided."
+                fi
+            fi
+        elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
+            local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
+            if [[ -z "${sudo_pass}" ]]; then
+                echo -n "Enter sudo password for ${INITIAL_USER}@${SERVER_IP}: "
+                read -s sudo_pass
+                echo ""
+                SUDO_PASSWORD="${sudo_pass}"
+            fi
+            local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
+            if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
+                log_fatal "Remote privilege escalation check failed: invalid sudo password for '${INITIAL_USER}' on ${SERVER_IP}."
+            fi
+            SUDO_PASSWORD="${sudo_pass}"
         fi
-        log_success "Remote privilege escalation dry run verified."
+        log_success "Remote privilege escalation verified."
+    fi
+
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        log_success "Remote dry run validation completed successfully."
         exit "${EXIT_SUCCESS}"
     fi
 
@@ -296,8 +321,9 @@ main() {
 
     local exec_cmd="trap 'rm -rf \"${remote_temp_dir}\"' EXIT; cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
 
+    local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
     if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-        exec_cmd="${exec_cmd} && echo '${SUDO_PASSWORD}' | sudo -S ./setup.sh ${setup_args}"
+        exec_cmd="${exec_cmd} && printf '%s\n' '${escaped_sudo_pass}' | sudo -S ./setup.sh ${setup_args}"
     elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
         exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
     else
