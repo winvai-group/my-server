@@ -66,7 +66,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `SSH_PORT`: Connection SSH port for repeat runs.
   - `INITIAL_USER`: Initial access username (`root`, `ubuntu`, `debian`, etc.).
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
-  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (passwordless sudo, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied.
+  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (passwordless sudo, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
   - `PRIMARY_DOMAIN`: Primary domain served by Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Internal backend reverse proxy address (default: `127.0.0.1`).

@@ -333,7 +333,7 @@ main() {
             TARGET_ADMIN_USER="${remote_non_root}"
             log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
         else
-            TARGET_ADMIN_USER="${TARGET_ADMIN_USER:-secadmin}"
+            TARGET_ADMIN_USER="secadmin"
             log_info "Single root user detected. TARGET_ADMIN_USER set to: ${TARGET_ADMIN_USER}"
         fi
     fi
