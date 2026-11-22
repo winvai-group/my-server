@@ -160,14 +160,27 @@ EOF
     # --------------------------------------------------------------------------
     # 2. Provision Admin User & Authorized SSH Public Key
     # --------------------------------------------------------------------------
+    resolve_target_admin_user
     log_info "Provisioning hardened administrator account: ${TARGET_ADMIN_USER}..."
 
     if ! id "${TARGET_ADMIN_USER}" &>/dev/null; then
-        log_info "Creating user ${TARGET_ADMIN_USER} with group ${ADMIN_GROUP}..."
+        log_info "Creating dedicated user ${TARGET_ADMIN_USER} with group ${ADMIN_GROUP}..."
         useradd -m -s /bin/bash -G "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
     else
         log_info "User ${TARGET_ADMIN_USER} already exists; ensuring membership in ${ADMIN_GROUP}..."
         usermod -aG "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
+    fi
+
+    # Apply root account security restrictions
+    log_info "Applying root security restrictions and environment baseline..."
+    if [[ -d "/root/.ssh" ]]; then
+        chmod "${PERM_SSH_DIR}" "/root/.ssh"
+        if [[ -f "/root/.ssh/authorized_keys" ]]; then
+            chmod "${PERM_AUTH_KEYS}" "/root/.ssh/authorized_keys"
+        fi
+    fi
+    if [[ -f "/root/.bashrc" ]] && ! grep -q "umask 027" "/root/.bashrc"; then
+        echo "umask 027" >> "/root/.bashrc"
     fi
 
     local user_home

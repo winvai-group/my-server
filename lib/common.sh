@@ -67,7 +67,7 @@ log_fatal() {
 init_backup_directory() {
     if [[ -z "${BACKUP_RUN_DIR}" ]]; then
         local timestamp
-        timestamp="$(date '+%Y%m%d-%H%M%S')"
+        timestamp="$(date '+%Y%m%d-%H%M%S.%3N')"
         BACKUP_RUN_DIR="${DEFAULT_BACKUP_BASE_DIR}/hardening-${timestamp}"
         mkdir -p "${BACKUP_RUN_DIR}"
         chmod "${PERM_BACKUP_DIR}" "${BACKUP_RUN_DIR}"
@@ -88,7 +88,7 @@ backup_config_file() {
     init_backup_directory
 
     local file_hash file_perm file_owner timestamp
-    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+    timestamp="$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     file_hash="$(sha256sum "${target_file}" | awk '{print $1}')"
     file_perm="$(stat -c '%a' "${target_file}")"
     file_owner="$(stat -c '%U:%G' "${target_file}")"
@@ -177,6 +177,39 @@ validate_port_number() {
     if (( port < MIN_VALID_PORT || port > MAX_VALID_PORT )); then
         log_fatal "${port_name} (${port}) must be between ${MIN_VALID_PORT} and ${MAX_VALID_PORT}."
     fi
+}
+
+# ------------------------------------------------------------------------------
+# Administrative User Resolution
+# ------------------------------------------------------------------------------
+resolve_target_admin_user() {
+    local non_root_users=()
+    local u uid
+
+    if [[ -f "/etc/passwd" ]]; then
+        while IFS=: read -r u _ uid _ _ _ _; do
+            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid != 65534 )); then
+                non_root_users+=("${u}")
+            fi
+        done < /etc/passwd
+    fi
+
+    if [[ "${#non_root_users[@]}" -eq 0 ]]; then
+        TARGET_ADMIN_USER="${TARGET_ADMIN_USER:-secadmin}"
+        log_info "Single root user detected. Designating administrator: ${TARGET_ADMIN_USER}"
+    else
+        # Non-root user(s) exist on the system
+        if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${INITIAL_USER}[[:space:]] ]]; then
+            TARGET_ADMIN_USER="${INITIAL_USER}"
+            log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
+        elif [[ -n "${TARGET_ADMIN_USER:-}" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${TARGET_ADMIN_USER}[[:space:]] ]]; then
+            log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
+        else
+            TARGET_ADMIN_USER="${non_root_users[0]}"
+            log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
+        fi
+    fi
+    export TARGET_ADMIN_USER
 }
 
 validate_config() {

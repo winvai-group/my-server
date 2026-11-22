@@ -1,5 +1,8 @@
 # Configuration files containing secrets or environment-specific values
 config/server.conf
+config/*/
+config/vmware-*
+config/adminvps*
 *.conf
 !config/server.conf.example
 

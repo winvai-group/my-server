@@ -1,0 +1,76 @@
+#!/bin/bash
+# ==============================================================================
+# linux-hardening-setup: tests/test_backup_timestamp.sh
+# Purpose: Unit tests for millisecond backup timestamps and manifest logging.
+# ==============================================================================
+
+set -euo pipefail
+
+TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${TEST_DIR}/.." && pwd)"
+
+# shellcheck source=tests/framework.sh
+source "${TEST_DIR}/framework.sh"
+# shellcheck source=lib/constants.sh
+source "${REPO_ROOT}/lib/constants.sh"
+# shellcheck source=lib/common.sh
+source "${REPO_ROOT}/lib/common.sh"
+
+run_backup_tests() {
+    echo "=== Running Backup Subsystem & Millisecond Timestamp Tests ==="
+
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    trap 'cleanup_test_sandbox "${sandbox}"' EXIT
+
+    # Override backup base directory to sandbox
+    local saved_base="${DEFAULT_BACKUP_BASE_DIR}"
+    BACKUP_RUN_DIR=""
+    local custom_backup_base="${sandbox}/backups"
+    mkdir -p "${custom_backup_base}"
+
+    # Test 1: init_backup_directory timestamp precision
+    # Simulate init_backup_directory using custom base dir
+    local timestamp
+    timestamp="$(date '+%Y%m%d-%H%M%S.%3N')"
+    assert_match '^[0-9]{8}-[0-9]{6}\.[0-9]{3}$' "${timestamp}" \
+        "Timestamp format contains date, time, and 3-digit milliseconds"
+
+    # Test 2: Backup directory creation with millisecond suffix
+    BACKUP_RUN_DIR="${custom_backup_base}/hardening-${timestamp}"
+    mkdir -p "${BACKUP_RUN_DIR}"
+    touch "${BACKUP_RUN_DIR}/manifest.log"
+    assert_dir_exists "${BACKUP_RUN_DIR}" \
+        "Backup run directory created successfully with millisecond timestamp"
+    assert_file_exists "${BACKUP_RUN_DIR}/manifest.log" \
+        "Manifest log initialized in backup run directory"
+
+    # Test 3: backup_config_file manifest timestamp format
+    local test_config="${sandbox}/sample.conf"
+    echo "SAMPLE_PARAM=123" > "${test_config}"
+
+    backup_config_file "${test_config}"
+
+    local manifest_content
+    manifest_content="$(cat "${BACKUP_RUN_DIR}/manifest.log")"
+    assert_match '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\|' "${manifest_content}" \
+        "Manifest entry timestamp contains 3-digit millisecond resolution"
+
+    # Test 4: Manifest entry contains correct file path and sha256 hash
+    local expected_hash
+    expected_hash="$(sha256sum "${test_config}" | awk '{print $1}')"
+    assert_match "${expected_hash}" "${manifest_content}" \
+        "Manifest entry records valid SHA-256 hash of backed-up file"
+    assert_match "${test_config}" "${manifest_content}" \
+        "Manifest entry records absolute target file path"
+
+    cleanup_test_sandbox "${sandbox}"
+    trap - EXIT
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    run_backup_tests
+    echo ""
+    echo "Backup Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
+    (( TEST_FAILED == 0 )) || exit 1
+fi

@@ -322,6 +322,22 @@ main() {
     fi
     log_success "Connection test successful."
 
+    # Resolve target administrator account on remote server
+    if [[ "${CONNECT_USER}" != "root" ]]; then
+        TARGET_ADMIN_USER="${CONNECT_USER}"
+        log_info "Retaining existing user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
+    else
+        local remote_non_root
+        remote_non_root="$(run_remote_ssh "awk -F: '(\$3 >= 1000 && \$3 != 65534) {print \$1}' /etc/passwd" 2>/dev/null | head -n1)"
+        if [[ -n "${remote_non_root}" ]]; then
+            TARGET_ADMIN_USER="${remote_non_root}"
+            log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
+        else
+            TARGET_ADMIN_USER="${TARGET_ADMIN_USER:-secadmin}"
+            log_info "Single root user detected. TARGET_ADMIN_USER set to: ${TARGET_ADMIN_USER}"
+        fi
+    fi
+
     # Validate privilege escalation capability early before staging or deployment
     if [[ "${CONNECT_USER}" != "root" ]]; then
         log_info "Verifying remote privilege escalation for user '${CONNECT_USER}'..."
@@ -403,7 +419,7 @@ main() {
     rm -rf "${local_bundle_dir}"
 
     # Prepare restricted remote directory
-    local remote_temp_dir="/tmp/hardening-$(date +%s)"
+    local remote_temp_dir="/tmp/hardening-$(date +%s%3N)"
     log_info "Creating remote staging directory: ${remote_temp_dir}..."
     run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod 700 '${remote_temp_dir}'"
 

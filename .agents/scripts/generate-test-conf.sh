@@ -89,16 +89,19 @@ if [[ -z "${OUTPUT_FILE}" ]]; then
 fi
 
 if [[ ${#OVERRIDES_MAP[@]} -gt 0 ]]; then
-    # Merge map into JSON
-    OVERRIDES_JSON="$(python3 -c "
+    # Merge map into JSON safely preserving spaces and empty values
+    kv_pairs=()
+    for k in "${!OVERRIDES_MAP[@]}"; do
+        kv_pairs+=("${k}" "${OVERRIDES_MAP[$k]}")
+    done
+    OVERRIDES_JSON="$(python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])
-entries = sys.argv[2:]
-for item in entries:
-    k, v = item.split('=', 1)
+args = sys.argv[2:]
+for k, v in zip(args[0::2], args[1::2]):
     data[k] = v
 print(json.dumps(data))
-" "${OVERRIDES_JSON}" $(for k in "${!OVERRIDES_MAP[@]}"; do echo "${k}=${OVERRIDES_MAP[$k]}"; done))"
+' "${OVERRIDES_JSON}" "${kv_pairs[@]}")"
 fi
 
 log_info "Rendering configuration from template: ${TEMPLATE_FILE}"

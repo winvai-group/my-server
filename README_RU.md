@@ -66,7 +66,7 @@ linux-hardening-setup/
   - `SSH_PORT`: Порт подключения SSH для повторных запусков.
   - `INITIAL_USER`: Пользователь для первичного подключения (`root`, `ubuntu`, `debian` и т.д.).
   - `INITIAL_AUTH_METHOD`: Метод аутентификации (`key`, `password`, `key_with_passphrase`).
-  - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root).
+  - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (sudo без пароля, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`).
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
   - `PRIMARY_DOMAIN`: Основной домен для Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Внутренний адрес бэкенда (по умолчанию `127.0.0.1`).
@@ -121,7 +121,7 @@ sudo ./setup.sh --verify
 sudo ./setup.sh --phase 2
 
 # Откат из атомарного бэкапа
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS
+sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 # Справка по опциям
 sudo ./setup.sh --help
@@ -150,13 +150,13 @@ sudo ./setup.sh --help
 ## 6. Подсистема атомарного резервного копирования и отката
 
 Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
-- Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS>/`.
+- Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (временная метка содержит миллисекунды).
 - Сохраняются полная структура каталогов, права и владельцы (`cp -a --parents`).
-- В каталоге бэкапа ведется журнал `manifest.log`.
+- В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд.
 
 ### Выполнение отката:
 ```bash
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS
+sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 ```
 
 ---

@@ -66,7 +66,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `SSH_PORT`: Connection SSH port for repeat runs.
   - `INITIAL_USER`: Initial access username (`root`, `ubuntu`, `debian`, etc.).
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
-  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account.
+  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (passwordless sudo, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
   - `PRIMARY_DOMAIN`: Primary domain served by Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Internal backend reverse proxy address (default: `127.0.0.1`).
@@ -121,7 +121,7 @@ sudo ./setup.sh --verify
 sudo ./setup.sh --phase 2
 
 # Restore from atomic backup
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS
+sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 # Show command help
 sudo ./setup.sh --help
@@ -151,13 +151,13 @@ sudo ./setup.sh --help
 
 Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
 
-- Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS>/`
+- Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (timestamp includes 3-digit millisecond resolution).
 - Full file hierarchy, permissions, and ownership are preserved with `cp -a --parents`.
-- Each run maintains an audit trail in `manifest.log`.
+- Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps.
 
 ### Performing a Rollback:
 ```bash
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS
+sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 ```
 
 ---

@@ -289,7 +289,7 @@ run_verification_suite() {
     echo "--- 10. Backup Manifest & Rollback Readiness ---"
 
     local latest_backup
-    latest_backup="$(find /var/backups/ -maxdepth 1 -type d -name 'hardening-*' 2>/dev/null | sort | tail -n1)"
+    latest_backup="$(find /var/backups/ -maxdepth 1 -type d -name 'hardening-*' 2>/dev/null | sort -V | tail -n1)"
 
     if [[ -n "${latest_backup}" && -f "${latest_backup}/manifest.log" ]]; then
         local file_count

@@ -111,6 +111,7 @@ main() {
 
     # 2. Load and validate configuration
     load_config "${CONFIG_FILE}"
+    resolve_target_admin_user
     validate_config
 
     # 3. Detect operating system
@@ -129,7 +130,7 @@ main() {
         log_info "================================================================="
         log_info "Configuration File     : ${CONFIG_FILE}"
         log_info "Target OS Detected     : ${OS_ID} (${OS_FAMILY})"
-        log_info "Admin User to Create   : ${TARGET_ADMIN_USER}"
+        log_info "Administrator User     : ${TARGET_ADMIN_USER}"
         log_info "Hardened SSH Port      : ${TARGET_SSH_PORT}"
         log_info "Hostname to Configure  : ${TARGET_HOSTNAME}"
         log_info "Web Primary Domain     : ${PRIMARY_DOMAIN}"
