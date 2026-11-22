@@ -2,6 +2,7 @@
 config/server.conf
 config/*/
 config/vmware-*
+config/vps-*
 config/adminvps*
 *.conf
 !config/server.conf.example
