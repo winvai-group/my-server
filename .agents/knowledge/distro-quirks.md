@@ -1,0 +1,47 @@
+# Linux Distribution Nuances & Hardening Quirks Knowledge Base
+
+This document serves as persistent operational memory for AI agents and human engineers.
+It records verified quirks, edge cases, package differences, and fixes discovered during
+testing across supported operating systems.
+
+---
+
+### [ubuntu-24.04] OpenSSH Socket Activation (`ssh.socket`)
+- **Recorded**: 2026-11-20
+- **Observed Nuance**: Ubuntu 22.10, 24.04 LTS, and 26.04 LTS utilize systemd socket activation for OpenSSH (`ssh.socket`) rather than a standalone `ssh.service` daemon. Modifying `/etc/ssh/sshd_config.d/99-hardening.conf` without updating or restarting `ssh.socket` results in SSH remaining bound to port 22 or failing to bind to `TARGET_SSH_PORT`.
+- **Applied Remediation**: Dynamically detect `systemctl is-active ssh.socket`. When custom `TARGET_SSH_PORT` is deployed, execute `systemctl daemon-reload && systemctl restart ssh.socket`. Verify with `ss -tulpn` that port 22 is closed and `TARGET_SSH_PORT` is active.
+
+---
+
+### [debian-12] Missing rsyslog in Minimal Cloud Images
+- **Recorded**: 2026-11-20
+- **Observed Nuance**: Debian 12 (Bookworm), Debian 13 (Trixie), and Ubuntu 24.04 minimal images do not install `rsyslog` by default. Fail2ban fails to start if configured with traditional file backend (`/var/log/auth.log`).
+- **Applied Remediation**: Install `python3-systemd` package and configure `backend = systemd` in `/etc/fail2ban/jail.local` so fail2ban monitors `journald` directly without requiring rsyslog.
+
+---
+
+### [debian-13] Deprecation of `bsdmainutils` Package
+- **Recorded**: 2026-11-21
+- **Observed Nuance**: In Debian 13 (Trixie), the legacy virtual package `bsdmainutils` has been completely removed from APT repositories, causing base package installation routines to exit with an error.
+- **Applied Remediation**: Removed `bsdmainutils` from base package dependencies. Detect `bind9-dnsutils` vs `dnsutils` dynamically for DNS diagnostic utilities (`dig`).
+
+---
+
+### [almalinux-10.2] DNF5 Core Transition & Plugin Names
+- **Recorded**: 2026-11-21
+- **Observed Nuance**: AlmaLinux 10 and Fedora 41+ use DNF5 as the default package manager. The automatic update package is renamed from `dnf-automatic` to `dnf5-plugin-automatic`, and the corresponding systemd timer unit is `dnf5-automatic.timer` instead of `dnf-automatic-install.timer`.
+- **Applied Remediation**: Dynamic package manager detection in `lib/detect_os.sh`. When `dnf5` is present, install `dnf5-plugin-automatic` and enable `dnf5-automatic.timer`.
+
+---
+
+### [centos-9-stream] Upstream Mirror Failures & Metalink Resolution
+- **Recorded**: 2026-11-21
+- **Observed Nuance**: Fresh CentOS Stream 9 installations may experience mirror resolution failure during initial package upgrades due to broken or outdated metalink responses (`mirrors.centos.org`).
+- **Applied Remediation**: In `lib/common.sh`, added fallback logic (`fix_centos_stream_mirrors`) that restores valid metalink definitions or switches to direct `mirror.stream.centos.org` baseurls if DNF returns mirror connectivity errors.
+
+---
+
+### [rhel-family] SELinux Mandatory Access Control for Custom Ports
+- **Recorded**: 2026-11-20
+- **Observed Nuance**: On RHEL, AlmaLinux, CentOS Stream, and Fedora with SELinux in Enforcing mode, changing the SSH port or running Nginx reverse proxy connections without proper SELinux port labeling causes silent connection rejections.
+- **Applied Remediation**: Install `policycoreutils-python-utils` and register `TARGET_SSH_PORT` with `semanage port -a -t ssh_port_t -p tcp "${TARGET_SSH_PORT}"` (or `-m` if already registered). Set `setsebool -P httpd_can_network_connect 1` for Nginx reverse proxying.

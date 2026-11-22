@@ -1,0 +1,21 @@
+#!/bin/bash
+# ==============================================================================
+# .agents/hooks/git-hooks/pre-push
+# Git pre-push hook enforcing Main Branch Gatekeeper (10 OS targets).
+# ==============================================================================
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+AGENTS_SCRIPTS="${REPO_ROOT}/.agents/scripts"
+
+# Read ref arguments passed to pre-push hook (local_ref local_sha remote_ref remote_sha)
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [[ "${remote_ref}" =~ refs/heads/main$ ]]; then
+        echo "=== [PRE-PUSH HOOK] Push to 'main' branch detected ==="
+        if [[ -x "${AGENTS_SCRIPTS}/gatekeeper-main.sh" ]]; then
+            "${AGENTS_SCRIPTS}/gatekeeper-main.sh" --branch main --commit "${local_sha}"
+        fi
+    fi
+done
+
+exit 0

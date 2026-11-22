@@ -1,0 +1,55 @@
+name: Bug Report
+description: Create a report to help improve linux-hardening-setup
+title: "[BUG]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting an issue! Please provide as much detail as possible.
+  - type: dropdown
+    id: target-os
+    attributes:
+      label: Target Operating System
+      description: Select the exact Linux distribution where the failure occurred.
+      options:
+        - Ubuntu 22.04 LTS
+        - Ubuntu 24.04 LTS
+        - Ubuntu 26.04 LTS
+        - Debian 11 (Bullseye)
+        - Debian 12 (Bookworm)
+        - Debian 13 (Trixie)
+        - AlmaLinux 9
+        - AlmaLinux 10.2
+        - CentOS Stream 9
+        - Fedora 45+
+        - Other (Specify in description)
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Affected Hardening Phase
+      options:
+        - Phase 1: Base Initialization & IAM
+        - Phase 2: OpenSSH Hardening
+        - Phase 3: Network Perimeter & Fail2ban
+        - Phase 4: Kernel Hardening (sysctl)
+        - Phase 5: Outgoing DoH DNS & Nginx
+        - Phase 6: Auditing & Backup
+        - deploy.sh remote orchestration
+        - lib/verify.sh verification suite
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description of the Problem
+      description: What went wrong? Include steps to reproduce and observed behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Log Output
+      description: Attach output from /var/log/server-hardening.log or console output (redact secrets).
+      render: shell

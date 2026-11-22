@@ -1,0 +1,11 @@
+# Ensure Unix line endings across all operating systems
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.conf text eol=lf
+*.example text eol=lf
+*.template text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

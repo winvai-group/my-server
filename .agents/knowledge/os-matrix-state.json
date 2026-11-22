@@ -1,0 +1,16 @@
+{
+  "last_updated": "2026-11-22T11:59:45Z",
+  "commit_sha": "",
+  "targets": {
+    "ubuntu-22.04": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Ubuntu 22.04 LTS" },
+    "ubuntu-24.04": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)" },
+    "ubuntu-26.04": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Ubuntu 26.04 LTS" },
+    "debian-11": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Debian 11 (Bullseye)" },
+    "debian-12": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Debian 12 (Bookworm - missing rsyslog)" },
+    "debian-13": { "family": "debian", "tested": false, "status": "PENDING", "last_run": null, "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)" },
+    "almalinux-9": { "family": "rhel", "tested": false, "status": "PENDING", "last_run": null, "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)" },
+    "almalinux-10.2": { "family": "rhel", "tested": false, "status": "PENDING", "last_run": null, "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)" },
+    "centos-9-stream": { "family": "rhel", "tested": false, "status": "PENDING", "last_run": null, "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)" },
+    "fedora-45": { "family": "rhel", "tested": false, "status": "PENDING", "last_run": null, "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)" }
+  }
+}
