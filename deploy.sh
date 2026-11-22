@@ -56,7 +56,7 @@ Examples:
   ./deploy.sh --dry-run
   ./deploy.sh --verify
   ./deploy.sh --phase 1
-  ./deploy.sh --rollback /var/backups/hardening-20261120-120000
+  ./deploy.sh --rollback /var/backups/hardening-20261120-120000.123
 EOF
 }
 
@@ -409,6 +409,15 @@ main() {
         } >> "${local_bundle_dir}/config/server.conf"
     fi
 
+    # Embed resolved TARGET_ADMIN_USER so remote setup.sh operates with exact verified account
+    if [[ -n "${TARGET_ADMIN_USER:-}" ]]; then
+        {
+            echo ""
+            echo "# Auto-embedded by deploy.sh from remote user resolution"
+            printf 'TARGET_ADMIN_USER="%s"\n' "${TARGET_ADMIN_USER}"
+        } >> "${local_bundle_dir}/config/server.conf"
+    fi
+
     local bundle_tar
     bundle_tar="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
     tar -czf "${bundle_tar}" \
@@ -419,7 +428,8 @@ main() {
     rm -rf "${local_bundle_dir}"
 
     # Prepare restricted remote directory
-    local remote_temp_dir="/tmp/hardening-$(date +%s%3N)"
+    local remote_temp_dir
+    remote_temp_dir="/tmp/hardening-$(date +%s%3N)"
     log_info "Creating remote staging directory: ${remote_temp_dir}..."
     run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod 700 '${remote_temp_dir}'"
 

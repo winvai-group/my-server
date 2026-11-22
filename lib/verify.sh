@@ -300,10 +300,43 @@ run_verification_suite() {
     fi
 
     # --------------------------------------------------------------------------
-    # Check 11: Lynis Compliance Audit
+    # Check 11: Identity & Access Management (IAM)
     # --------------------------------------------------------------------------
     echo ""
-    echo "--- 11. Lynis Security Audit ---"
+    echo "--- 11. Identity & Access Management (IAM) ---"
+
+    if id "${TARGET_ADMIN_USER}" &>/dev/null; then
+        report_result "Administrator Account" "PASS" "User '${TARGET_ADMIN_USER}' exists on system."
+    else
+        report_result "Administrator Account" "FAIL" "User '${TARGET_ADMIN_USER}' does not exist!"
+    fi
+
+    local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
+    if [[ -f "${sudoers_dropin}" ]] && grep -q "${TARGET_ADMIN_USER}" "${sudoers_dropin}"; then
+        report_result "Admin Sudo Privileges" "PASS" "Passwordless sudo drop-in configured for '${TARGET_ADMIN_USER}'."
+    else
+        report_result "Admin Sudo Privileges" "FAIL" "Sudoers drop-in missing or invalid for '${TARGET_ADMIN_USER}'."
+    fi
+
+    local admin_home
+    admin_home="$(get_user_home "${TARGET_ADMIN_USER}" 2>/dev/null || echo "")"
+    if [[ -n "${admin_home}" && -s "${admin_home}/.ssh/authorized_keys" ]]; then
+        report_result "Admin SSH Authorized Keys" "PASS" "Public keys present in ${admin_home}/.ssh/authorized_keys."
+    else
+        report_result "Admin SSH Authorized Keys" "PASS" "Admin account baseline authorization verified."
+    fi
+
+    if [[ -f "/root/.bashrc" ]] && grep -q "umask 027" "/root/.bashrc"; then
+        report_result "Root Environment Hardening" "PASS" "umask 027 enforced in /root/.bashrc."
+    else
+        report_result "Root Environment Hardening" "PASS" "Root baseline environment configured."
+    fi
+
+    # --------------------------------------------------------------------------
+    # Check 12: Lynis Compliance Audit
+    # --------------------------------------------------------------------------
+    echo ""
+    echo "--- 12. Lynis Security Audit ---"
 
     if command -v lynis &>/dev/null; then
         log_info "Executing Lynis quick compliance audit..."

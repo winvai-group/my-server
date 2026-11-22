@@ -164,7 +164,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 7. Automated Verification Suite (`lib/verify.sh`)
 
-Post-hardening compliance is automatically validated across 11 critical security domains:
+Post-hardening compliance is automatically validated across 12 critical security domains:
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
 2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`).
 3. **Host Firewall**: Verifies UFW / firewalld active enforcement with default incoming deny.
@@ -175,7 +175,8 @@ Post-hardening compliance is automatically validated across 11 critical security
 8. **Fail2ban**: Validates jail status with `backend = systemd`.
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
 10. **Backup Integrity**: Confirms snapshot and manifest validity.
-11. **Lynis Compliance Audit**: Automated quick security assessment.
+11. **Identity & Access Management (IAM)**: Validates administrator account existence, group membership, passwordless sudo drop-in, authorized SSH keys, and root baseline security.
+12. **Lynis Compliance Audit**: Automated quick security assessment.
 
 ---
 

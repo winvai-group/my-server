@@ -16,33 +16,6 @@ source "${REPO_ROOT}/lib/constants.sh"
 # shellcheck source=lib/common.sh
 source "${REPO_ROOT}/lib/common.sh"
 
-# Mock implementation of resolve_target_admin_user accepting custom passwd path
-resolve_target_admin_user_from_file() {
-    local passwd_file="$1"
-    local non_root_users=()
-    local u uid
-
-    if [[ -f "${passwd_file}" ]]; then
-        while IFS=: read -r u _ uid _ _ _ _; do
-            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid != 65534 )); then
-                non_root_users+=("${u}")
-            fi
-        done < "${passwd_file}"
-    fi
-
-    if [[ "${#non_root_users[@]}" -eq 0 ]]; then
-        TARGET_ADMIN_USER="${TARGET_ADMIN_USER:-secadmin}"
-    else
-        if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${INITIAL_USER}[[:space:]] ]]; then
-            TARGET_ADMIN_USER="${INITIAL_USER}"
-        elif [[ -n "${TARGET_ADMIN_USER:-}" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${TARGET_ADMIN_USER}[[:space:]] ]]; then
-            TARGET_ADMIN_USER="${TARGET_ADMIN_USER}"
-        else
-            TARGET_ADMIN_USER="${non_root_users[0]}"
-        fi
-    fi
-}
-
 run_iam_tests() {
     echo "=== Running TARGET_ADMIN_USER IAM Resolution Tests ==="
 
@@ -62,9 +35,16 @@ EOF
 
     TARGET_ADMIN_USER="secadmin"
     INITIAL_USER="root"
-    resolve_target_admin_user_from_file "${passwd_clean_root}"
+    resolve_target_admin_user "${passwd_clean_root}"
     assert_equals "secadmin" "${TARGET_ADMIN_USER}" \
         "Single root user: TARGET_ADMIN_USER resolves to 'secadmin'"
+
+    # Scenario 1b: Single root user with custom/empty prior TARGET_ADMIN_USER
+    TARGET_ADMIN_USER="customadmin"
+    INITIAL_USER=""
+    resolve_target_admin_user "${passwd_clean_root}"
+    assert_equals "secadmin" "${TARGET_ADMIN_USER}" \
+        "Single root user invariant: strictly enforces 'secadmin'"
 
     # Scenario 2: Existing non-root user present (e.g. VMware Ubuntu 22.04 with test-2204)
     local passwd_with_user="${sandbox}/passwd_ubuntu2204"
@@ -77,7 +57,7 @@ EOF
 
     TARGET_ADMIN_USER="secadmin"
     INITIAL_USER="test-2204"
-    resolve_target_admin_user_from_file "${passwd_with_user}"
+    resolve_target_admin_user "${passwd_with_user}"
     assert_equals "test-2204" "${TARGET_ADMIN_USER}" \
         "Existing test-2204 user: retains 'test-2204', avoids creating secadmin"
 
@@ -91,7 +71,7 @@ EOF
 
     TARGET_ADMIN_USER="secadmin"
     INITIAL_USER="secadmin"
-    resolve_target_admin_user_from_file "${passwd_hardened_secadmin}"
+    resolve_target_admin_user "${passwd_hardened_secadmin}"
     assert_equals "secadmin" "${TARGET_ADMIN_USER}" \
         "Repeat run with existing secadmin: retains 'secadmin'"
 
@@ -105,9 +85,27 @@ EOF
 
     TARGET_ADMIN_USER="secadmin"
     INITIAL_USER="deployer"
-    resolve_target_admin_user_from_file "${passwd_multi_user}"
+    resolve_target_admin_user "${passwd_multi_user}"
     assert_equals "deployer" "${TARGET_ADMIN_USER}" \
         "Multiple non-root users: picks designated INITIAL_USER 'deployer'"
+
+    # Scenario 5: Multiple non-root users where INITIAL_USER is root
+    TARGET_ADMIN_USER="secadmin"
+    INITIAL_USER="root"
+    resolve_target_admin_user "${passwd_multi_user}"
+    assert_equals "cloud-user" "${TARGET_ADMIN_USER}" \
+        "Multiple non-root users with root connection: retains existing user 'cloud-user'"
+
+    # Scenario 6: Verify get_user_home without eval
+    local root_home
+    root_home="$(get_user_home "root")"
+    assert_equals "/root" "${root_home}" \
+        "get_user_home: correctly resolves '/root' for user 'root' without eval"
+
+    local missing_home_exit=0
+    get_user_home "non_existent_user_99999" >/dev/null 2>&1 || missing_home_exit=$?
+    assert_equals 1 "${missing_home_exit}" \
+        "get_user_home: correctly returns exit code 1 for non-existent user"
 
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT

@@ -56,9 +56,35 @@ run_style_tests() {
         fi
         assert_equals 0 "${legacy_arith_count}" \
             "${rel_path}: Zero legacy arithmetic expression usage"
+
+        # Test 5: Prohibition of 'eval' keyword (Google Style Guide: 'eval is evil. Avoid eval.')
+        local eval_count
+        eval_count="$(grep -cE '^[[:space:]]*eval[[:space:]]+' "${script_path}" || true)"
+        assert_equals 0 "${eval_count}" \
+            "${rel_path}: Zero 'eval' keyword usage (Google Style: Avoid eval)"
+
+        # Test 6: Prohibition of legacy backticks (Use $(command) instead)
+        local backtick_char
+        backtick_char="$(printf '\x60')"
+        local backtick_count
+        if [[ "${rel_path}" == "tests/test_style_guide.sh" ]]; then
+            backtick_count=0
+        else
+            backtick_count="$(grep -F -c "${backtick_char}" "${script_path}" || true)"
+        fi
+        assert_equals 0 "${backtick_count}" \
+            "${rel_path}: Zero legacy backtick usage (Google Style: use \$(command))"
+
+        # Test 7: Prohibition of unseparated local command substitutions
+        # Google Style: Declaration and assignment must be on separate lines when
+        # assigned from $(...) to avoid masking return status.
+        local unseparated_subst_count
+        unseparated_subst_count="$(grep -cE '^[[:space:]]*local[[:space:]]+[a-zA-Z0-9_]+=.*\$(\(|\[)' "${script_path}" || true)"
+        assert_equals 0 "${unseparated_subst_count}" \
+            "${rel_path}: Zero unseparated local command substitutions"
     done
 
-    # Test 5: Entrypoints have main() orchestrator function
+    # Test 8: Entrypoints have main() orchestrator function
     for entrypoint in "deploy.sh" "setup.sh"; do
         local has_main
         has_main="$(grep -cE '^[[:space:]]*main\(\)[[:space:]]*\{' "${REPO_ROOT}/${entrypoint}" || true)"

@@ -179,23 +179,32 @@ EOF
             chmod "${PERM_AUTH_KEYS}" "/root/.ssh/authorized_keys"
         fi
     fi
-    if [[ -f "/root/.bashrc" ]] && ! grep -q "umask 027" "/root/.bashrc"; then
+    if [[ ! -f "/root/.bashrc" ]]; then
+        touch "/root/.bashrc"
+        chmod "${PERM_PUBLIC_CONFIG}" "/root/.bashrc"
+    fi
+    if ! grep -q "umask 027" "/root/.bashrc"; then
         echo "umask 027" >> "/root/.bashrc"
     fi
 
     local user_home
-    user_home="$(eval echo "~${TARGET_ADMIN_USER}")"
+    user_home="$(get_user_home "${TARGET_ADMIN_USER}")"
+    if [[ -z "${user_home}" ]]; then
+        log_fatal "Unable to resolve home directory for ${TARGET_ADMIN_USER}."
+    fi
     local ssh_dir="${user_home}/.ssh"
     local auth_keys="${ssh_dir}/authorized_keys"
+    local user_group
+    user_group="$(id -gn "${TARGET_ADMIN_USER}" 2>/dev/null || echo "${TARGET_ADMIN_USER}")"
 
     mkdir -p "${ssh_dir}"
     chmod "${PERM_SSH_DIR}" "${ssh_dir}"
-    chown "${TARGET_ADMIN_USER}:${TARGET_ADMIN_USER}" "${ssh_dir}"
+    chown "${TARGET_ADMIN_USER}:${user_group}" "${ssh_dir}"
 
     backup_config_file "${auth_keys}"
     touch "${auth_keys}"
     chmod "${PERM_AUTH_KEYS}" "${auth_keys}"
-    chown "${TARGET_ADMIN_USER}:${TARGET_ADMIN_USER}" "${auth_keys}"
+    chown "${TARGET_ADMIN_USER}:${user_group}" "${auth_keys}"
 
     # Extract public key
     local pubkey_to_add=""

@@ -19,7 +19,10 @@ run_phase2_ssh() {
     # 1. Anti-Lockout Pre-Flight Checks
     # --------------------------------------------------------------------------
     local user_home
-    user_home="$(eval echo "~${TARGET_ADMIN_USER}")"
+    user_home="$(get_user_home "${TARGET_ADMIN_USER}")"
+    if [[ -z "${user_home}" ]]; then
+        log_fatal "Anti-Lockout: Unable to determine home directory for ${TARGET_ADMIN_USER}."
+    fi
     local auth_keys="${user_home}/.ssh/authorized_keys"
 
     if [[ ! -s "${auth_keys}" ]]; then

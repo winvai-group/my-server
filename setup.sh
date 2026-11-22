@@ -52,7 +52,7 @@ Options:
 Examples:
   sudo ./setup.sh --config config/server.conf
   sudo ./setup.sh --dry-run
-  sudo ./setup.sh --rollback /var/backups/hardening-20261120-120000
+  sudo ./setup.sh --rollback /var/backups/hardening-20261120-120000.123
   sudo ./setup.sh --verify
 EOF
 }

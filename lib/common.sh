@@ -32,6 +32,18 @@ readonly COLOR_CYAN="\033[1;36m"
 # ------------------------------------------------------------------------------
 # Logging Helpers
 # ------------------------------------------------------------------------------
+#######################################
+# Formats and emits a log message with level, color, and timestamp.
+# Globals:
+#   COLOR_RESET (read)
+#   LOG_FILE (read)
+# Arguments:
+#   Log level string (e.g. INFO, WARN, ERROR, SUCCESS, FATAL)
+#   ANSI color code string
+#   Message text string(s)
+# Outputs:
+#   Colorized output to stdout, raw text appended to LOG_FILE if accessible
+#######################################
 log_message() {
     local level="$1"
     local color="$2"
@@ -56,19 +68,79 @@ log_warn()    { log_message "WARN"    "${COLOR_YELLOW}" "$@"; }
 log_error()   { log_message "ERROR"   "${COLOR_RED}"    "$@"; }
 log_success() { log_message "SUCCESS" "${COLOR_GREEN}"  "$@"; }
 
+#######################################
+# Emits a fatal error message and terminates script execution.
+# Globals:
+#   COLOR_RED (read)
+#   EXIT_ERR_EXEC (read)
+# Arguments:
+#   Fatal error message string(s)
+# Outputs:
+#   Error message to stdout/stderr and log file
+# Returns:
+#   Exits immediately with EXIT_ERR_EXEC
+#######################################
 log_fatal() {
     log_message "FATAL" "${COLOR_RED}" "$@"
     exit "${EXIT_ERR_EXEC}"
 }
 
 # ------------------------------------------------------------------------------
+# User Environment Helpers
+# ------------------------------------------------------------------------------
+#######################################
+# Resolves the absolute home directory for a system user without eval.
+# Globals:
+#   None
+# Arguments:
+#   Username (string)
+# Outputs:
+#   User home directory path to stdout
+# Returns:
+#   0 if resolved, 1 if user not found or error
+#######################################
+get_user_home() {
+    local target_user="$1"
+    local resolved_home=""
+
+    if command -v getent &>/dev/null; then
+        resolved_home="$(getent passwd "${target_user}" 2>/dev/null | cut -d: -f6)"
+    fi
+
+    if [[ -z "${resolved_home}" && -f "/etc/passwd" ]]; then
+        resolved_home="$(awk -v u="${target_user}" -F: '$1 == u { print $6 }' /etc/passwd)"
+    fi
+
+    if [[ -z "${resolved_home}" ]]; then
+        return 1
+    fi
+
+    echo "${resolved_home}"
+    return 0
+}
+
+# ------------------------------------------------------------------------------
 # Backup Subsystem
 # ------------------------------------------------------------------------------
+#######################################
+# Initializes the atomic backup directory with 3-digit millisecond precision.
+# Globals:
+#   BACKUP_RUN_DIR (read, modified)
+#   BACKUP_BASE_DIR (read optional)
+#   DEFAULT_BACKUP_BASE_DIR (read)
+#   PERM_BACKUP_DIR (read)
+#   PERM_SECURE_CONFIG (read)
+# Arguments:
+#   None
+# Outputs:
+#   Status message to log
+#######################################
 init_backup_directory() {
     if [[ -z "${BACKUP_RUN_DIR}" ]]; then
+        local base_dir="${BACKUP_BASE_DIR:-${DEFAULT_BACKUP_BASE_DIR}}"
         local timestamp
         timestamp="$(date '+%Y%m%d-%H%M%S.%3N')"
-        BACKUP_RUN_DIR="${DEFAULT_BACKUP_BASE_DIR}/hardening-${timestamp}"
+        BACKUP_RUN_DIR="${base_dir}/hardening-${timestamp}"
         mkdir -p "${BACKUP_RUN_DIR}"
         chmod "${PERM_BACKUP_DIR}" "${BACKUP_RUN_DIR}"
         touch "${BACKUP_RUN_DIR}/manifest.log"
@@ -77,6 +149,18 @@ init_backup_directory() {
     fi
 }
 
+#######################################
+# Takes an atomic snapshot of a system configuration file before modification.
+# Preserves directory hierarchy, file permissions, ownership, and SHA-256 hash.
+# Globals:
+#   BACKUP_RUN_DIR (read)
+# Arguments:
+#   Target absolute file path to backup
+# Outputs:
+#   Log message and manifest.log entry with millisecond precision
+# Returns:
+#   0 on success or if target does not exist
+#######################################
 backup_config_file() {
     local target_file="$1"
 
@@ -103,6 +187,15 @@ backup_config_file() {
     log_info "Backed up: ${target_file} -> ${BACKUP_RUN_DIR}${target_file}"
 }
 
+#######################################
+# Restores files from an atomic backup snapshot in reverse order (LIFO).
+# Globals:
+#   None
+# Arguments:
+#   Path to the backup directory snapshot containing manifest.log
+# Outputs:
+#   Rollback restoration logs
+#######################################
 restore_backup() {
     local backup_dir="$1"
     local manifest="${backup_dir}/manifest.log"
@@ -145,6 +238,15 @@ restore_backup() {
 # ------------------------------------------------------------------------------
 # Configuration Loading & Validation
 # ------------------------------------------------------------------------------
+#######################################
+# Loads and sources the specified configuration file, enforcing safe permissions.
+# Globals:
+#   PERM_SECURE_CONFIG (read)
+# Arguments:
+#   Path to configuration file (.conf)
+# Outputs:
+#   Log messages regarding config load status
+#######################################
 load_config() {
     local config_path="$1"
 
@@ -166,6 +268,17 @@ load_config() {
     log_info "Configuration loaded successfully from: ${config_path}"
 }
 
+#######################################
+# Validates whether a given port number is an integer within legal range (1-65535).
+# Globals:
+#   MIN_VALID_PORT (read)
+#   MAX_VALID_PORT (read)
+# Arguments:
+#   Port value (string or integer)
+#   Descriptive port name for error reporting
+# Returns:
+#   0 on valid port, aborts via log_fatal on error
+#######################################
 validate_port_number() {
     local port="$1"
     local port_name="$2"
@@ -182,20 +295,35 @@ validate_port_number() {
 # ------------------------------------------------------------------------------
 # Administrative User Resolution
 # ------------------------------------------------------------------------------
+#######################################
+# Dynamically resolves the TARGET_ADMIN_USER based on existing system accounts.
+# Enforces the invariant:
+# - If only root (UID 0) exists, strictly designates TARGET_ADMIN_USER="secadmin".
+# - If non-root accounts exist, preserves the existing username (designated INITIAL_USER
+#   or the first discovered non-root UID >= 1000).
+# Globals:
+#   TARGET_ADMIN_USER (read, modified, exported)
+#   INITIAL_USER (read optional)
+# Arguments:
+#   Optional path to passwd file (defaults to /etc/passwd for production)
+# Outputs:
+#   Log message indicating designated administrator
+#######################################
 resolve_target_admin_user() {
+    local passwd_file="${1:-/etc/passwd}"
     local non_root_users=()
     local u uid
 
-    if [[ -f "/etc/passwd" ]]; then
+    if [[ -f "${passwd_file}" ]]; then
         while IFS=: read -r u _ uid _ _ _ _; do
             if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid != 65534 )); then
                 non_root_users+=("${u}")
             fi
-        done < /etc/passwd
+        done < "${passwd_file}"
     fi
 
     if [[ "${#non_root_users[@]}" -eq 0 ]]; then
-        TARGET_ADMIN_USER="${TARGET_ADMIN_USER:-secadmin}"
+        TARGET_ADMIN_USER="secadmin"
         log_info "Single root user detected. Designating administrator: ${TARGET_ADMIN_USER}"
     else
         # Non-root user(s) exist on the system
@@ -212,6 +340,18 @@ resolve_target_admin_user() {
     export TARGET_ADMIN_USER
 }
 
+#######################################
+# Audits and validates configuration parameters loaded from server.conf.
+# Enforces anti-lockout invariants (valid SSH pubkey, valid port bounds, FQDN).
+# Globals:
+#   TARGET_ADMIN_USER, TARGET_SSH_PORT, INITIAL_SSH_PORT, SSH_PORT
+#   TARGET_ADMIN_SSH_PUBKEY, TARGET_ADMIN_SSH_PUBKEY_FILE
+#   TARGET_HOSTNAME, PRIMARY_DOMAIN, NGINX_BACKEND_PORT
+# Arguments:
+#   None
+# Returns:
+#   0 on success, aborts via log_fatal on validation violation
+#######################################
 validate_config() {
     log_info "Validating configuration settings..."
 
