@@ -140,8 +140,8 @@ run_verification_suite() {
     echo ""
     echo "--- 4. DoH Resolution & Plaintext Port 53 Block ---"
 
-    # Local DoH query must succeed
-    if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &>/dev/null; then
+    # Local DoH query must succeed (allows retry against upstream latency)
+    if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=2 +short &>/dev/null; then
         report_result "Local DoH Query" "PASS" "DNS query via local DoH proxy (@${LOOPBACK_IPV4}) succeeded."
     else
         report_result "Local DoH Query" "FAIL" "DNS query via local DoH proxy failed."

@@ -25,6 +25,7 @@ main() {
         "${TEST_DIR}/test_backup_timestamp.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
         "${TEST_DIR}/test_config_generator.sh"
+        "${TEST_DIR}/test_cli_flags.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
 

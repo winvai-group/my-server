@@ -60,20 +60,32 @@ run_phase3_perimeter() {
 
         systemctl enable --now firewalld
 
-        # Remove standard ssh service from public zone
-        firewall-cmd --permanent --zone=public --remove-service=ssh >/dev/null 2>&1 || true
-        firewall-cmd --permanent --zone=public --remove-port="${PORT_SSH_DEFAULT}/tcp" >/dev/null 2>&1 || true
+        local default_zone
+        default_zone="$(firewall-cmd --get-default-zone 2>/dev/null || echo "public")"
+        [[ -z "${default_zone}" ]] && default_zone="public"
+        log_info "Active firewalld default zone detected: ${default_zone}"
 
-        # Add HTTP and HTTPS
-        firewall-cmd --permanent --zone=public --add-port="${PORT_HTTP}/tcp"
-        firewall-cmd --permanent --zone=public --add-port="${PORT_HTTPS}/tcp"
+        local target_zones=("${default_zone}")
+        if [[ "${default_zone}" != "public" ]]; then
+            target_zones+=("public")
+        fi
 
-        # Add rate-limited custom SSH port
-        firewall-cmd --permanent --zone=public --add-rich-rule="rule family='ipv4' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept"
-        firewall-cmd --permanent --zone=public --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2>/dev/null || true
+        for z in "${target_zones[@]}"; do
+            # Remove standard ssh service from target zone
+            firewall-cmd --permanent --zone="${z}" --remove-service=ssh >/dev/null 2>&1 || true
+            firewall-cmd --permanent --zone="${z}" --remove-port="${PORT_SSH_DEFAULT}/tcp" >/dev/null 2>&1 || true
+
+            # Add HTTP and HTTPS
+            firewall-cmd --permanent --zone="${z}" --add-port="${PORT_HTTP}/tcp"
+            firewall-cmd --permanent --zone="${z}" --add-port="${PORT_HTTPS}/tcp"
+
+            # Add rate-limited custom SSH port
+            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv4' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept"
+            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2>/dev/null || true
+        done
 
         firewall-cmd --reload
-        log_success "firewalld active with strict 3-port configuration."
+        log_success "firewalld active with strict 3-port configuration across zones: ${target_zones[*]}."
     fi
 
     # --------------------------------------------------------------------------

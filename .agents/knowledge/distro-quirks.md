@@ -45,3 +45,17 @@ testing across supported operating systems.
 - **Recorded**: 2026-11-20
 - **Observed Nuance**: On RHEL, AlmaLinux, CentOS Stream, and Fedora with SELinux in Enforcing mode, changing the SSH port or running Nginx reverse proxy connections without proper SELinux port labeling causes silent connection rejections.
 - **Applied Remediation**: Install `policycoreutils-python-utils` and register `TARGET_SSH_PORT` with `semanage port -a -t ssh_port_t -p tcp "${TARGET_SSH_PORT}"` (or `-m` if already registered). Set `setsebool -P httpd_can_network_connect 1` for Nginx reverse proxying.
+---
+
+### [fedora-45] Active firewalld Default Zone 'FedoraServer'
+- **Recorded**: 2026-11-22 17:14:47 UTC
+- **Observed Nuance**: On Fedora Server editions, the default active firewalld zone is 'FedoraServer' rather than 'public'. Adding port or rich-rules strictly to the 'public' zone leaves the active network interface unfiltered or closed on the custom SSH port.
+- **Applied Remediation**: Dynamically query 'firewall-cmd --get-default-zone' and apply custom SSH and web ports to both the active default zone and 'public'.
+
+---
+
+### [centos-9-stream] OpenSSH Client Keepalive Drops During Heavy DNF Upgrades
+- **Recorded**: 2026-11-22 17:14:55 UTC
+- **Observed Nuance**: On single-vCPU cloud VPS instances, extensive DNF upgrade transactions (800+ packages) can cause high disk I/O and CPU contention, delaying SSH keepalive responses and causing premature client disconnects under standard ServerAliveInterval/CountMax.
+- **Applied Remediation**: Increased ServerAliveInterval to 30s and ServerAliveCountMax to 20 with ControlPersist=300s in deploy.sh.
+

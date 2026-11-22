@@ -43,7 +43,7 @@ readonly PERM_EXEC_SCRIPT="750"
 readonly PERM_SUDOERS_FILE="440"
 
 # Timeouts & Retry Limits (in seconds unless stated)
-readonly DIG_TIMEOUT_SEC=2
+readonly DIG_TIMEOUT_SEC=5
 readonly CONNECT_TIMEOUT_SEC=7
 readonly SSH_COMMAND_TIMEOUT_SEC=15
 readonly DEPLOY_EXECUTION_TIMEOUT_SEC=1200

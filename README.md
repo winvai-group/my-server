@@ -100,6 +100,15 @@ Execute from an operator workstation targeting a remote server:
 # Dry run simulation (no remote execution)
 ./deploy.sh --config config/server.conf --dry-run
 
+# Run automated verification suite remotely
+./deploy.sh --config config/server.conf --verify
+
+# Execute single phase remotely (e.g. Phase 2 SSH only)
+./deploy.sh --config config/server.conf --phase 2
+
+# Restore remote server from atomic backup
+./deploy.sh --config config/server.conf --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+
 # Show command help
 ./deploy.sh --help
 ```
@@ -136,6 +145,8 @@ sudo ./setup.sh --help
 | `deploy.sh` | `--config <path>` | Path to external `server.conf` configuration file |
 | `deploy.sh` | `--local` | Execute setup directly on local server without SSH transport |
 | `deploy.sh` | `--dry-run` | Validate configuration without executing remote deployment |
+| `deploy.sh` | `--verify` | Run automated compliance verification test suite on target server |
+| `deploy.sh` | `--phase <1-6>` | Execute a single hardening phase remotely |
 | `deploy.sh` | `--rollback <dir>`| Rollback changes using remote backup snapshot directory |
 | `deploy.sh` | `--help` | Display usage instructions and available flags |
 | `setup.sh` | `--config <path>` | Path to external `server.conf` configuration file |
@@ -144,6 +155,9 @@ sudo ./setup.sh --help
 | `setup.sh` | `--phase <1-6>` | Run a single hardening phase |
 | `setup.sh` | `--rollback <dir>`| Restore modified configuration files from backup directory |
 | `setup.sh` | `--help` | Display usage instructions and options |
+
+> [!NOTE]
+> Options `--phase`, `--verify`, and `--rollback` are mutually exclusive.
 
 ---
 
@@ -180,10 +194,11 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 ---
 
-## 8. Verified Test Matrix (Real VMware Targets)
+## 8. Verified Test Matrix (Live Targets)
 
-| Target Hostname | Target OS | Kernel | SSH Mechanism | Nginx Version | Verification Score |
+| Target Node | Target OS | Kernel | SSH Mechanism | Firewall & MAC | Verification Score |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `test-u2204ser64b` | Ubuntu 22.04.5 LTS | 5.15.0-203-generic | `ssh.service` | 1.18.0 (USN-9159-1 Patched) | **26/26 Passed (100%)** |
-| `test-u2404ser64b` | Ubuntu 24.04.5 LTS | 6.8.0-149-generic | `ssh.socket` (Socket Activation) | 1.24.0 (USN-9159-1 Patched) | **26/26 Passed (100%)** |
-| `test-u2604ser64b` | Ubuntu 26.04.1 LTS | 7.0.0-43-generic | `ssh.socket` (Socket Activation) | 1.28.3 (USN-9159-1 Patched) | **26/26 Passed (100%)** |
+| `vmware-ubuntu-22.04` | Ubuntu 22.04.5 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vmware-ubuntu-24.04` | Ubuntu 24.04.5 LTS | Linux 6.8+ | `ssh.socket` (Socket Activation) | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vmware-fedora-45` | Fedora 45 (Rawhide/Server) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+| `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |

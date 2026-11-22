@@ -100,6 +100,15 @@ nano config/server.conf
 # Режим сухой проверки (dry-run)
 ./deploy.sh --config config/server.conf --dry-run
 
+# Удаленный запуск верификационных тестов
+./deploy.sh --config config/server.conf --verify
+
+# Выполнение отдельной фазы удаленно (например, фаза 2 SSH)
+./deploy.sh --config config/server.conf --phase 2
+
+# Восстановление удаленного сервера из резервной копии
+./deploy.sh --config config/server.conf --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+
 # Справка по опциям
 ./deploy.sh --help
 ```
@@ -136,6 +145,8 @@ sudo ./setup.sh --help
 | `deploy.sh` | `--config <путь>` | Путь к внешнему конфигурационному файлу `server.conf` |
 | `deploy.sh` | `--local` | Выполнить установку локально без сетевого SSH-транспорта |
 | `deploy.sh` | `--dry-run` | Проверить параметры без внесения изменений на сервере |
+| `deploy.sh` | `--verify` | Запуск верификационного набора тестов на целевом сервере |
+| `deploy.sh` | `--phase <1-6>` | Выполнение только одной указанной фазы удаленно |
 | `deploy.sh` | `--rollback <дир>`| Выполнить откат на удаленном сервере из каталога бэкапа |
 | `deploy.sh` | `--help` | Показать справку по доступным параметрам |
 | `setup.sh` | `--config <путь>` | Путь к внешнему конфигурационному файлу `server.conf` |
@@ -144,6 +155,9 @@ sudo ./setup.sh --help
 | `setup.sh` | `--phase <1-6>` | Выполнение только одной указанной фазы |
 | `setup.sh` | `--rollback <дир>`| Восстановление измененных файлов из резервной копии |
 | `setup.sh` | `--help` | Показать справку по доступным параметрам |
+
+> [!NOTE]
+> Параметры `--phase`, `--verify` и `--rollback` являются взаимоисключающими.
 
 ---
 
@@ -176,3 +190,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 10. **Целостность бэкапа**: Проверка архива и `manifest.log`.
 11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы sudo/wheel, файла sudoers, ключей SSH и ограничений root.
 12. **Аудит соответствия Lynis**: Быстрая проверка безопасности.
+
+---
+
+## 8. Проверенная матрица стендов (Живые стенды)
+
+| Целевой узел | ОС | Ядро | Служба SSH | Фаервол и MAC | Результат верификации |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `vmware-ubuntu-22.04` | Ubuntu 22.04.5 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vmware-ubuntu-24.04` | Ubuntu 24.04.5 LTS | Linux 6.8+ | `ssh.socket` (Socket Activation) | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vmware-fedora-45` | Fedora 45 (Rawhide/Server) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+| `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |

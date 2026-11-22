@@ -64,6 +64,11 @@ parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --config)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --config requires a valid file path argument."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 CONFIG_FILE="$2"
                 shift 2
                 ;;
@@ -80,10 +85,25 @@ parse_arguments() {
                 shift
                 ;;
             --phase)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --phase requires a phase number (1-6)."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
+                if [[ ! "$2" =~ ^[1-6]$ ]]; then
+                    log_error "Invalid phase '$2'. Phase must be an integer between 1 and 6."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 TARGET_PHASE="$2"
                 shift 2
                 ;;
             --rollback)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --rollback requires a backup directory argument."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 ROLLBACK_DIR="$2"
                 shift 2
                 ;;
@@ -98,6 +118,17 @@ parse_arguments() {
                 ;;
         esac
     done
+
+    # Validate mutually exclusive action flags
+    local action_count=0
+    [[ -n "${TARGET_PHASE}" ]] && action_count=$((action_count + 1))
+    [[ "${RUN_VERIFY_ONLY}" == "true" ]] && action_count=$((action_count + 1))
+    [[ -n "${ROLLBACK_DIR}" ]] && action_count=$((action_count + 1))
+    if (( action_count > 1 )); then
+        log_error "Options --phase, --verify, and --rollback are mutually exclusive."
+        print_usage
+        exit "${EXIT_ERR_ARGS}"
+    fi
 }
 
 validate_prerequisites() {
@@ -169,12 +200,12 @@ run_remote_ssh() {
     local ssh_opts=(
         -p "${active_port}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
-        -o "ServerAliveInterval=15"
-        -o "ServerAliveCountMax=4"
+        -o "ServerAliveInterval=30"
+        -o "ServerAliveCountMax=20"
         -o "StrictHostKeyChecking=accept-new"
         -o "ControlMaster=auto"
         -o "ControlPath=${CM_SOCK}"
-        -o "ControlPersist=180s"
+        -o "ControlPersist=300s"
     )
 
     if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
@@ -211,8 +242,8 @@ run_remote_scp() {
     local scp_opts=(
         -P "${active_port}"
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
-        -o "ServerAliveInterval=15"
-        -o "ServerAliveCountMax=4"
+        -o "ServerAliveInterval=30"
+        -o "ServerAliveCountMax=20"
         -o "StrictHostKeyChecking=accept-new"
         -o "ControlPath=${CM_SOCK}"
     )
@@ -442,7 +473,7 @@ main() {
     log_info "Extracting bundle and executing setup.sh remotely..."
     local setup_args="--config config/server.conf"
     if [[ "${RUN_VERIFY_ONLY}" == "true" ]]; then
-        setup_args="--verify"
+        setup_args="--config config/server.conf --verify"
     elif [[ -n "${TARGET_PHASE}" ]]; then
         setup_args="--config config/server.conf --phase ${TARGET_PHASE}"
     elif [[ -n "${ROLLBACK_DIR}" ]]; then

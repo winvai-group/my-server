@@ -61,6 +61,11 @@ parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --config)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --config requires a valid file path argument."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 CONFIG_FILE="$2"
                 shift 2
                 ;;
@@ -69,6 +74,11 @@ parse_arguments() {
                 shift
                 ;;
             --rollback)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --rollback requires a backup directory argument."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 ROLLBACK_DIR="$2"
                 shift 2
                 ;;
@@ -77,6 +87,16 @@ parse_arguments() {
                 shift
                 ;;
             --phase)
+                if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                    log_error "Option --phase requires a phase number (1-6)."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
+                if [[ ! "$2" =~ ^[1-6]$ ]]; then
+                    log_error "Invalid phase '$2'. Phase must be an integer between 1 and 6."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 TARGET_PHASE="$2"
                 shift 2
                 ;;
@@ -91,6 +111,17 @@ parse_arguments() {
                 ;;
         esac
     done
+
+    # Validate mutually exclusive action flags
+    local action_count=0
+    (( TARGET_PHASE != 0 )) && action_count=$((action_count + 1))
+    [[ "${RUN_VERIFY_ONLY}" == "true" ]] && action_count=$((action_count + 1))
+    [[ -n "${ROLLBACK_DIR}" ]] && action_count=$((action_count + 1))
+    if (( action_count > 1 )); then
+        log_error "Options --phase, --verify, and --rollback are mutually exclusive."
+        print_usage
+        exit "${EXIT_ERR_ARGS}"
+    fi
 }
 
 check_root_privilege() {
@@ -136,7 +167,11 @@ main() {
         log_info "Web Primary Domain     : ${PRIMARY_DOMAIN}"
         log_info "DoH Upstream Servers   : ${DOH_UPSTREAM_SERVERS}"
         log_info "Backup Repository      : ${RESTIC_REPOSITORY}"
-        log_info "Execution Plan         : Phases 1 through 6 will be executed."
+        if (( TARGET_PHASE == 0 )); then
+            log_info "Execution Plan         : Phases 1 through 6 will be executed."
+        else
+            log_info "Execution Plan         : Phase ${TARGET_PHASE} will be executed."
+        fi
         log_success "Dry run validation completed. No system changes were applied."
         exit "${EXIT_SUCCESS}"
     fi
