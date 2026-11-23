@@ -32,7 +32,7 @@ cmd = args.get('CommandLine', '')
 # Check if command is pushing to main or updating main branch
 if re.search(r'\bgit\s+push\b.*\bmain\b', cmd):
     # Run gatekeeper
-    res = subprocess.run([gatekeeper_script, '--branch', 'main'], capture_output=True, text=True)
+    res = subprocess.run([gatekeeper_script, '--branch', 'main'], cwd=repo_root, capture_output=True, text=True)
     if res.returncode != 0:
         decision = {
             'decision': 'deny',
