@@ -21,7 +21,9 @@ run_phase6_audit() {
     log_info "Configuring auditd kernel auditing subsystem..."
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y auditd audispd-plugins
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" auditd audispd-plugins
     else
         timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y audit
     fi
@@ -74,7 +76,9 @@ run_phase6_audit() {
     log_info "Ensuring Lynis compliance audit scanner is available..."
     if ! command -v lynis &>/dev/null; then
         if [[ "${OS_FAMILY}" == "debian" ]]; then
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y lynis 2>/dev/null || true
+            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" lynis 2>/dev/null || true
         else
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y lynis 2>/dev/null || true
         fi
@@ -93,7 +97,9 @@ run_phase6_audit() {
 
     if ! command -v restic &>/dev/null; then
         if [[ "${OS_FAMILY}" == "debian" ]]; then
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y restic
+            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" restic
         else
             if ! rpm -q epel-release &>/dev/null; then
                 timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
@@ -132,6 +138,12 @@ run_phase6_audit() {
     systemctl enable restic-backup.timer
     systemctl start restic-backup.timer
     log_success "Restic backup script and daily systemd timer configured."
+
+    # Re-enable and start unattended-upgrades and background update timers after package operations complete
+    if [[ "${OS_FAMILY}" == "debian" ]]; then
+        systemctl enable --now unattended-upgrades.service 2>/dev/null || true
+        systemctl start apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+    fi
 
     log_success "Phase 6 Auditing, Logging, and Backup setup complete."
 }

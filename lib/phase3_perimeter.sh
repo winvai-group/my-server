@@ -22,7 +22,9 @@ run_phase3_perimeter() {
         log_info "Configuring UFW (Uncomplicated Firewall backed by nftables)..."
 
         if ! command -v ufw &>/dev/null; then
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y ufw
+            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" ufw
         fi
 
         # Reset / default policy
@@ -94,7 +96,9 @@ run_phase3_perimeter() {
     log_info "Configuring Fail2ban with systemd journald backend..."
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y fail2ban python3-systemd
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" fail2ban python3-systemd
         local banaction="ufw"
     else
         ensure_functional_dns

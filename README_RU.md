@@ -35,9 +35,9 @@ linux-hardening-setup/
 │   └── server.conf               # Активная конфигурация (в .gitignore)
 ├── lib/
 │   ├── constants.sh              # Именованные константы и протоколы (Zero Magic Numbers)
-│   ├── common.sh                 # Общие утилиты, атомарный бэкап, откат, валидация конфигурации
+│   ├── common.sh                 # Общие утилиты, атомарный бэкап, откат, валидация конфигурации, ожидание apt lock
 │   ├── detect_os.sh              # Автоопределение ОС и учет специфики дистрибутивов
-│   ├── phase1_iam.sh             # Фаза 1: Базовые обновления, IAM, SSH-ключи, NTP, часовой пояс, hostname
+│   ├── phase1_iam.sh             # Фаза 1: Базовые обновления, изоляция unattended-upgrades, IAM, SSH-ключи, NTP, часовой пояс, hostname
 │   ├── phase2_ssh.sh             # Фаза 2: Харденинг OpenSSH, drop-in конфигурации, активация по сокету, SELinux
 │   ├── phase3_perimeter.sh       # Фаза 3: Строгий межсетевой экран на 3 порта (80, 443, кастомный SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter

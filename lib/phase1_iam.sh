@@ -37,6 +37,12 @@ run_phase1_iam() {
         export NEEDRESTART_MODE=a
         export NEEDRESTART_SUSPEND=1
 
+        # Prevent background update services from locking dpkg during installation
+        systemctl stop unattended-upgrades.service apt-daily.service apt-daily.timer apt-daily-upgrade.service apt-daily-upgrade.timer 2>/dev/null || true
+
+        # Wait for any active background apt locks to release
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+
         # Prevent daemon restarts (specifically sshd) from killing remote deployment sessions during package upgrades
         local policy_rc="/usr/sbin/policy-rc.d"
         local created_policy=false
@@ -50,12 +56,14 @@ EOF
         fi
 
         DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
-        timeout "${APT_TIMEOUT_SEC}s" apt-get update -y
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y upgrade \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+        timeout "${APT_TIMEOUT_SEC}s" apt-get -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" update -y
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
+            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade
 
         # Install security tooling, sudo, and auto-updater
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
             sudo unattended-upgrades apt-listchanges curl wget tar gawk
 
         if [[ "${created_policy}" == "true" ]]; then
@@ -71,7 +79,7 @@ APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 EOF
         chmod "${PERM_PUBLIC_CONFIG}" "${auto_upgrades_file}"
-        systemctl enable --now unattended-upgrades.service
+        systemctl enable unattended-upgrades.service 2>/dev/null || true
 
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
         # Ensure working DNS and repository mirrors
@@ -270,10 +278,12 @@ EOF
     timedatectl set-timezone "${TARGET_TIMEZONE}"
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
-        if systemctl list-unit-files systemd-timesyncd.service &>/dev/null; then
+        if systemctl list-unit-files systemd-timesyncd.service 2>/dev/null | grep -qw "systemd-timesyncd.service"; then
             systemctl enable --now systemd-timesyncd.service 2>/dev/null || true
         else
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y chrony
+            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" chrony
             systemctl enable --now chrony.service
         fi
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then

@@ -595,3 +595,59 @@ EOF
         fi
     fi
 }
+
+#######################################
+# Waits for package manager locks (/var/lib/dpkg/lock-frontend, etc.) to release
+# on Debian/Ubuntu systems, preventing collisions with background apt/unattended-upgrades.
+# Globals:
+#   OS_FAMILY (read)
+#   APT_LOCK_TIMEOUT_SEC (read)
+# Arguments:
+#   Optional max wait seconds (default: ${APT_LOCK_TIMEOUT_SEC:-60})
+# Outputs:
+#   Log notices if waiting
+# Returns:
+#   0 on success
+#######################################
+wait_for_apt_lock() {
+    if [[ "${OS_FAMILY:-}" != "debian" ]]; then
+        return 0
+    fi
+
+    local max_wait="${1:-${APT_LOCK_TIMEOUT_SEC:-60}}"
+    local waited=0
+    local sleep_step=2
+
+    while true; do
+        local lock_held=false
+
+        if pgrep -f "(apt-get|dpkg|unattended-upgrade|apt\.systemd\.daily)" >/dev/null 2>&1; then
+            lock_held=true
+        elif command -v fuser >/dev/null 2>&1; then
+            if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1; then
+                lock_held=true
+            fi
+        fi
+
+        if [[ "${lock_held}" == "false" ]]; then
+            break
+        fi
+
+        if (( waited >= max_wait )); then
+            log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Stopping background update services..."
+            systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+            pkill -9 -f "unattended-upgrade" 2>/dev/null || true
+            sleep 1
+            break
+        fi
+
+        if (( waited == 0 )); then
+            log_info "Package manager lock held by background process (e.g. unattended-upgrades). Waiting..."
+        fi
+
+        sleep "${sleep_step}"
+        waited=$((waited + sleep_step))
+    done
+
+    DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
+}

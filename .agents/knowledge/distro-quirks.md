@@ -80,3 +80,10 @@ testing across supported operating systems.
 - **Recorded**: 2026-11-22 20:20:00 UTC
 - **Observed Nuance**: In Debian 12 (Bookworm), upgrading openssh-server package invokes invoke-rc.d ssh restart which stops ssh.service and terminates active SSH sessions in its cgroup. Additionally, GNU coreutils 9.1 cp -a --parents /etc/... fails with "cp: 'etc': No such file or directory" when run from any working directory other than root (/). Furthermore, dnscrypt-proxy was dropped from Debian 12 official repositories.
 - **Applied Remediation**: Temporarily establish /usr/sbin/policy-rc.d returning 101 during Phase 1 APT upgrades so daemons are not restarted mid-run, replace cp -a --parents with explicit mkdir -p and cp -a in lib/common.sh, and provide automated upstream release download fallback for dnscrypt-proxy in lib/phase5_doh_nginx.sh.
+
+---
+
+### [ubuntu-26.04] APT lock contention during Phase 1 NTP package installation (unattended-upgrades / apt-daily lock-frontend collision)
+- **Recorded**: 2026-11-23 07:34:00 UTC
+- **Observed Nuance**: Enabling unattended-upgrades with `--now` during Phase 1 or starting setup while apt-daily timers run causes background `apt-get` processes (e.g. PID holding `/var/lib/dpkg/lock-frontend`) to collide with subsequent package installations (e.g. `chrony` during NTP setup), terminating with "E: Could not get lock /var/lib/dpkg/lock-frontend".
+- **Applied Remediation**: Temporarily stop `unattended-upgrades.service`, `apt-daily.service`, `apt-daily.timer`, and `apt-daily-upgrade.timer` during setup; enable `unattended-upgrades.service` without `--now` in Phase 1 (starting it at the end of Phase 6); add `wait_for_apt_lock` in `lib/common.sh`; and append `-o DPkg::Lock::Timeout=60` to all `apt-get` invocations.

@@ -21,13 +21,17 @@ run_phase5_doh_nginx() {
     log_info "Configuring Outgoing DNS-over-HTTPS (DoH) via dnscrypt-proxy..."
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
         local dns_pkg="bind9-dnsutils"
         if ! apt-cache show bind9-dnsutils &>/dev/null; then
             dns_pkg="dnsutils"
         fi
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y "${dns_pkg}" nginx ssl-cert openssl
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
         if apt-cache show dnscrypt-proxy &>/dev/null; then
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy
+            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" dnscrypt-proxy
         fi
     else
         ensure_functional_dns
