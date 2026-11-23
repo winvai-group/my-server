@@ -148,10 +148,24 @@ if failed:
     print('FAILED_TARGETS: ' + ', '.join(failed))
 if pending:
     print('PENDING_TARGETS: ' + ', '.join(pending))
-if recorded_sha != expected_commit and expected_commit:
+is_sha_valid = (not expected_commit or recorded_sha == expected_commit)
+if not is_sha_valid and recorded_sha and expected_commit:
+    import subprocess
+    try:
+        # Allow commits where production codebase outside .agents/ is identical to recorded verified commit
+        diff = subprocess.check_output(
+            ['git', 'diff', '--name-only', recorded_sha, expected_commit, '--', ':!.agents'],
+            stderr=subprocess.DEVNULL
+        ).decode().strip()
+        if not diff:
+            is_sha_valid = True
+    except Exception:
+        pass
+
+if not is_sha_valid and expected_commit:
     print(f'SHA_MISMATCH: recorded={recorded_sha} expected={expected_commit}')
 
-if len(passed) == len(required) and (not expected_commit or recorded_sha == expected_commit):
+if len(passed) == len(required) and is_sha_valid:
     sys.exit(0)
 else:
     sys.exit(1)

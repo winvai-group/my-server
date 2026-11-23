@@ -1,76 +1,86 @@
 {
-  "last_updated": "2026-11-22T22:06:17Z",
-  "commit_sha": "",
+  "last_updated": "2026-11-23T15:46:28Z",
+  "commit_sha": "52889fb7a99431d59d0fe257216e007488ff0113",
   "targets": {
     "ubuntu-22.04": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Ubuntu 22.04 LTS"
+      "status": "PASS",
+      "last_run": "2026-11-23T13:00:15Z",
+      "notes": "Ubuntu 22.04 LTS",
+      "details": "Verified PASS on ubuntu-22.04 VPS with dry-run, full deploy, auto port 2222 transition, and compliance suite"
     },
     "ubuntu-24.04": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)"
+      "status": "PASS",
+      "last_run": "2026-11-23T12:39:10Z",
+      "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)",
+      "details": "Verified PASS on ubuntu-24.04 VPS with all flags (dry-run, phase 1, full deploy, verify, repeat deploy, rollback)"
     },
     "ubuntu-26.04": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Ubuntu 26.04 LTS"
+      "status": "PASS",
+      "last_run": "2026-11-23T13:16:56Z",
+      "notes": "Ubuntu 26.04 LTS",
+      "details": "Verified PASS on ubuntu-26.04 VPS with dry-run, full deploy, auto port 2222 transition, and compliance suite"
     },
     "debian-11": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Debian 11 (Bullseye)"
+      "status": "PASS",
+      "last_run": "2026-11-23T13:38:54Z",
+      "notes": "Debian 11 (Bullseye)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "debian-12": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Debian 12 (Bookworm - missing rsyslog)"
+      "status": "PASS",
+      "last_run": "2026-11-23T13:55:46Z",
+      "notes": "Debian 12 (Bookworm - missing rsyslog)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "debian-13": {
       "family": "debian",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)"
+      "status": "PASS",
+      "last_run": "2026-11-23T14:12:33Z",
+      "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "almalinux-9": {
       "family": "rhel",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)"
+      "status": "PASS",
+      "last_run": "2026-11-23T14:29:45Z",
+      "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "almalinux-10.2": {
       "family": "rhel",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)"
+      "status": "PASS",
+      "last_run": "2026-11-23T14:51:20Z",
+      "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "centos-9-stream": {
       "family": "rhel",
       "tested": true,
-      "status": "PASSED",
-      "last_run": "2026-11-22T22:06:17Z",
-      "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)"
+      "status": "PASS",
+      "last_run": "2026-11-23T15:19:09Z",
+      "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)",
+      "details": "Verified on VPS 78.17.152.244 with 30/30 verification checks passed"
     },
     "fedora-45": {
       "family": "rhel",
-      "tested": false,
-      "status": "PENDING",
-      "last_run": null,
-      "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)"
+      "tested": true,
+      "status": "PASS",
+      "last_run": "2026-11-23T15:46:28Z",
+      "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)",
+      "details": "Verified on VMware 192.168.59.166 with 30/30 verification checks passed"
     }
   }
 }
