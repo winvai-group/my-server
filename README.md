@@ -35,9 +35,9 @@ linux-hardening-setup/
 │   └── server.conf               # Active configuration (git-ignored)
 ├── lib/
 │   ├── constants.sh              # Named constants & protocols (Zero Magic Numbers)
-│   ├── common.sh                 # Shared helpers, atomic backup, rollback, config validator, apt lock wait
+│   ├── common.sh                 # Shared helpers, atomic backup, rollback, config validator, swap & apt lock wait
 │   ├── detect_os.sh              # OS auto-detection & distro nuance handlers
-│   ├── phase1_iam.sh             # Phase 1: Base updates, unattended-upgrades isolation, IAM, SSH key, NTP, timezone, hostname
+│   ├── phase1_iam.sh             # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, timezone, hostname
 │   ├── phase2_ssh.sh             # Phase 2: OpenSSH hardening, drop-ins, socket activation, SELinux
 │   ├── phase3_perimeter.sh       # Phase 3: Strict 3-port firewall (80, 443, custom SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter

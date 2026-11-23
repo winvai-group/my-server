@@ -651,3 +651,61 @@ wait_for_apt_lock() {
 
     DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
 }
+
+#######################################
+# Evaluates available RAM and swap space, automatically creating an emergency
+# swapfile if system RAM < MEM_LOW_THRESHOLD_MB (3 GB) and swap < SWAP_MIN_THRESHOLD_MB (512 MB).
+# Globals:
+#   MEM_LOW_THRESHOLD_MB (read)
+#   SWAP_MIN_THRESHOLD_MB (read)
+#   SWAP_AUTO_SIZE_MB (read)
+#   PERM_SWAP_FILE (read)
+# Arguments:
+#   None
+# Outputs:
+#   Log notices
+# Returns:
+#   0 on success
+#######################################
+ensure_sufficient_swap() {
+    local mem_total_kb
+    mem_total_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo "0")"
+    local swap_total_kb
+    swap_total_kb="$(awk '/SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo "0")"
+
+    local mem_total_mb
+    mem_total_mb=$((mem_total_kb / 1024))
+    local swap_total_mb
+    swap_total_mb=$((swap_total_kb / 1024))
+
+    if (( mem_total_mb < MEM_LOW_THRESHOLD_MB && swap_total_mb < SWAP_MIN_THRESHOLD_MB )); then
+        local swap_file="/swapfile"
+        log_info "Low system memory detected (${mem_total_mb} MB) with minimal swap (${swap_total_mb} MB)."
+        if [[ -f "${swap_file}" ]] && swapon --show=NAME 2>/dev/null | grep -qw "${swap_file}"; then
+            log_info "Existing swapfile ${swap_file} is already active."
+            return 0
+        fi
+
+        log_info "Creating automated ${SWAP_AUTO_SIZE_MB} MB swapfile at ${swap_file} to ensure package operations stability..."
+        if command -v fallocate &>/dev/null; then
+            fallocate -l "${SWAP_AUTO_SIZE_MB}M" "${swap_file}" 2>/dev/null || \
+                dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none
+        else
+            dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none
+        fi
+
+        chmod "${PERM_SWAP_FILE}" "${swap_file}"
+        mkswap "${swap_file}" >/dev/null 2>&1
+        swapon "${swap_file}" 2>/dev/null || true
+
+        # Persist in /etc/fstab if not already present
+        local fstab_file="/etc/fstab"
+        if [[ -f "${fstab_file}" ]] && ! grep -q "^${swap_file} " "${fstab_file}"; then
+            backup_config_file "${fstab_file}"
+            echo "${swap_file} none swap sw 0 0" >> "${fstab_file}"
+            log_info "Appended ${swap_file} mount entry to ${fstab_file}."
+        fi
+
+        log_success "Automated ${SWAP_AUTO_SIZE_MB} MB swapfile successfully provisioned and enabled."
+    fi
+}

@@ -42,6 +42,7 @@ readonly PERM_PUBLIC_CONFIG="644"
 readonly PERM_BACKUP_DIR="700"
 readonly PERM_EXEC_SCRIPT="750"
 readonly PERM_SUDOERS_FILE="440"
+readonly PERM_SWAP_FILE="600"
 
 # Timeouts & Retry Limits (in seconds unless stated)
 readonly DIG_TIMEOUT_SEC=5
@@ -52,9 +53,15 @@ readonly DEPLOY_EXECUTION_TIMEOUT_SEC=1200
 readonly APT_TIMEOUT_SEC=900
 readonly APT_LOCK_TIMEOUT_SEC=60
 readonly DNF_TIMEOUT_SEC=900
+readonly CLOUD_INIT_TIMEOUT_SEC=120
 readonly SERVICE_TIMEOUT_SEC=15
 readonly SLEEP_STEP_SEC=1
 readonly MAX_SERVICE_WAIT_ATTEMPTS=10
+
+# System Resource Thresholds & Memory Safeguards
+readonly MEM_LOW_THRESHOLD_MB=3072
+readonly SWAP_MIN_THRESHOLD_MB=512
+readonly SWAP_AUTO_SIZE_MB=2048
 
 # Firewall & Brute-Force Rate Limits
 readonly FW_SSH_RATE_LIMIT="6/minute"

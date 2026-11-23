@@ -18,6 +18,9 @@ run_phase1_iam() {
     # Ensure baseline DNS resolution is fully functional prior to package operations
     ensure_functional_dns
 
+    # Ensure sufficient swap is available to prevent OOM termination during heavy package operations
+    ensure_sufficient_swap
+
     # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
     if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
         if firewall-cmd --get-policies 2>/dev/null | grep -qw "egress-dns-block"; then
@@ -85,6 +88,14 @@ EOF
         # Ensure working DNS and repository mirrors
         ensure_functional_dns
         fix_centos_stream_mirrors
+
+        # Wait for cloud-init if active to avoid lock collisions or service restarts
+        if command -v cloud-init &>/dev/null; then
+            log_info "Checking cloud-init completion status..."
+            timeout "${CLOUD_INIT_TIMEOUT_SEC}s" cloud-init status --wait 2>/dev/null || true
+            log_success "cloud-init status check completed."
+        fi
+        systemctl stop packagekit 2>/dev/null || true
 
         log_info "Ensuring EPEL repository is enabled on RHEL family..."
         if ! rpm -q epel-release &>/dev/null; then
