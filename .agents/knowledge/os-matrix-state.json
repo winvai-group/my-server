@@ -1,12 +1,12 @@
 {
-  "last_updated": "2026-11-23T20:15:56Z",
-  "commit_sha": "49da8bb2055cd33eaa123768167cf574d085015b",
+  "last_updated": "2026-11-23T21:25:53Z",
+  "commit_sha": "9efbb1912e797d421946521cba33340440dbaa7d",
   "targets": {
     "ubuntu-22.04": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:45Z",
+      "last_run": "2026-11-23T21:25:41Z",
       "notes": "Ubuntu 22.04 LTS",
       "details": "Containerized smoke dry-run passed in ubuntu:22.04"
     },
@@ -14,7 +14,7 @@
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:46Z",
+      "last_run": "2026-11-23T21:25:42Z",
       "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)",
       "details": "Containerized smoke dry-run passed in ubuntu:24.04"
     },
@@ -22,7 +22,7 @@
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:47Z",
+      "last_run": "2026-11-23T21:25:44Z",
       "notes": "Ubuntu 26.04 LTS",
       "details": "Containerized smoke dry-run passed in ubuntu:rolling"
     },
@@ -30,7 +30,7 @@
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:48Z",
+      "last_run": "2026-11-23T21:25:45Z",
       "notes": "Debian 11 (Bullseye)",
       "details": "Containerized smoke dry-run passed in debian:11-slim"
     },
@@ -38,7 +38,7 @@
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:49Z",
+      "last_run": "2026-11-23T21:25:46Z",
       "notes": "Debian 12 (Bookworm - missing rsyslog)",
       "details": "Containerized smoke dry-run passed in debian:12-slim"
     },
@@ -46,7 +46,7 @@
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:50Z",
+      "last_run": "2026-11-23T21:25:47Z",
       "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)",
       "details": "Containerized smoke dry-run passed in debian:testing-slim"
     },
@@ -54,7 +54,7 @@
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:52Z",
+      "last_run": "2026-11-23T21:25:48Z",
       "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)",
       "details": "Containerized smoke dry-run passed in almalinux:9"
     },
@@ -62,7 +62,7 @@
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:53Z",
+      "last_run": "2026-11-23T21:25:50Z",
       "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)",
       "details": "Containerized smoke dry-run passed in almalinux:10-kitten"
     },
@@ -70,7 +70,7 @@
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:55Z",
+      "last_run": "2026-11-23T21:25:52Z",
       "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)",
       "details": "Containerized smoke dry-run passed in quay.io/centos/centos:stream9"
     },
@@ -78,7 +78,7 @@
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T20:15:56Z",
+      "last_run": "2026-11-23T21:25:53Z",
       "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)",
       "details": "Containerized smoke dry-run passed in fedora:latest"
     }
