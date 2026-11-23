@@ -178,6 +178,16 @@ test_valid_dry_run_flags() {
     local output code
     local example_conf="${REPO_ROOT}/config/server.conf.example"
 
+    # Ensure test environment has an SSH public key for server.conf.example validation
+    local dummy_key_created=false
+    if [[ ! -f "${HOME}/.ssh/id_ed25519.pub" ]]; then
+        mkdir -p "${HOME}/.ssh"
+        chmod 700 "${HOME}/.ssh"
+        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
+        chmod 644 "${HOME}/.ssh/id_ed25519.pub"
+        dummy_key_created=true
+    fi
+
     # setup.sh --config <example> --dry-run
     code=0
     output="$("${REPO_ROOT}/setup.sh" --config "${example_conf}" --dry-run 2>&1)" || code=$?
@@ -198,6 +208,10 @@ test_valid_dry_run_flags() {
     output="$("${REPO_ROOT}/deploy.sh" --local --config "${example_conf}" --dry-run 2>&1)" || code=$?
     assert_equals "0" "${code}" "deploy.sh --local --dry-run exits with code 0"
     assert_match "DRY RUN SIMULATION" "${output}" "deploy.sh delegates dry run to setup.sh"
+
+    if [[ "${dummy_key_created}" == true ]]; then
+        rm -f "${HOME}/.ssh/id_ed25519.pub"
+    fi
 }
 
 test_agent_scripts_cli_flags() {

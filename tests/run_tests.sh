@@ -29,6 +29,22 @@ main() {
         "${TEST_DIR}/test_style_guide.sh"
     )
 
+    # Ensure test environment has an SSH public key for tests executing dry-run validation
+    local dummy_key_created=false
+    if [[ ! -f "${HOME}/.ssh/id_ed25519.pub" ]]; then
+        mkdir -p "${HOME}/.ssh"
+        chmod 700 "${HOME}/.ssh"
+        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
+        chmod 644 "${HOME}/.ssh/id_ed25519.pub"
+        dummy_key_created=true
+    fi
+    cleanup_test_ssh_key() {
+        if [[ "${dummy_key_created}" == true ]]; then
+            rm -f "${HOME}/.ssh/id_ed25519.pub"
+        fi
+    }
+    trap cleanup_test_ssh_key EXIT
+
     local total_modules="${#test_modules[@]}"
     local passed_modules=0
     local failed_modules=0

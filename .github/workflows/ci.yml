@@ -47,6 +47,13 @@ jobs:
         run: |
           shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
 
+      - name: Setup Test SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > ~/.ssh/id_ed25519.pub
+          chmod 644 ~/.ssh/id_ed25519.pub
+
       - name: Run Automated Test Suite (tests/run_tests.sh)
         run: |
           tests/run_tests.sh
