@@ -156,7 +156,7 @@ if not is_sha_valid and recorded_sha and expected_commit:
         # Allow commits where executable hardening codebase is identical to recorded verified commit
         diff = subprocess.check_output(
             ['git', '-C', repo_root, 'diff', '--name-only', recorded_sha, expected_commit, '--',
-             'deploy.sh', 'setup.sh', 'lib/', 'templates/', 'config/server.conf.example'],
+             'deploy.sh', 'setup.sh', 'lib/', 'templates/', 'tests/', 'config/server.conf.example'],
             stderr=subprocess.DEVNULL
         ).decode().strip()
         if not diff:

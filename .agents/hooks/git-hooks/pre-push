@@ -10,8 +10,15 @@ AGENTS_SCRIPTS="${REPO_ROOT}/.agents/scripts"
 
 # Read ref arguments passed to pre-push hook (local_ref local_sha remote_ref remote_sha)
 while read -r _local_ref local_sha remote_ref remote_sha; do
-    if [[ "${remote_ref}" =~ refs/heads/main$ ]]; then
+    if [[ "${remote_ref}" == "refs/heads/main" ]]; then
         echo "=== [PRE-PUSH HOOK] Push to 'main' branch detected ==="
+
+        # Strictly block branch deletion of 'main'
+        if [[ -z "${local_sha}" || "${local_sha}" =~ ^0+$ || "${local_sha}" == "(delete)" ]]; then
+            echo "=== [PRE-PUSH HOOK ERROR] Deletion of 'main' branch is strictly prohibited! ===" >&2
+            echo "Production safety violation: 'main' is immutable and cannot be deleted." >&2
+            exit 1
+        fi
 
         # Strictly block force-pushing to 'main'
         if [[ -n "${remote_sha}" && "${remote_sha}" != "0000000000000000000000000000000000000000" ]]; then

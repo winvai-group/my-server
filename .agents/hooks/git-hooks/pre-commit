@@ -22,10 +22,16 @@ if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
     exit 1
 fi
 
-# 1. Validate Bash Syntax across all scripts
-if find "${REPO_ROOT}" -name "*.sh" -not -path "*/.git/*" -exec bash -n {} + 2>/dev/null; then
-    :
-else
+# 1. Validate Bash Syntax across all scripts and hooks
+if ! find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -name "*.sample" -exec bash -c '
+    status=0
+    for file; do
+        if ! bash -n "${file}"; then
+            status=1
+        fi
+    done
+    exit "${status}"
+' _ {} +; then
     echo "=== [PRE-COMMIT HOOK ERROR] Bash syntax validation (bash -n) failed! ===" >&2
     exit 1
 fi

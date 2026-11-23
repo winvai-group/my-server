@@ -26,8 +26,8 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
    .agents/hooks/install-git-hooks.sh
 
    # Syntax validation & static analysis
-   find . -name "*.sh" -not -path "*/.git/*" -exec bash -n {} +
-   shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh
+   find . \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -name "*.sample" -exec bash -c 'for f; do bash -n "$f" || exit 1; done' _ {} +
+   shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
 
    # Automated unit tests (138/138 checks)
    tests/run_tests.sh

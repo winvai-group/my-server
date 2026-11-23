@@ -54,7 +54,7 @@ All official releases follow strict Semantic Versioning (`vMAJOR.MINOR.PATCH`):
    ```bash
    .agents/scripts/release-version.sh --bump <major|minor|patch>
    ```
-   *Atomically updates `VERSION`, injects changes into `CHANGELOG.md`, and stages the commit in Git index.*
+   *Atomically updates `VERSION`, injects changes into `CHANGELOG.md`, stages, and commits the release preparation in Git.*
 4. **Automated GitHub Release Action**:
    - Monitored by `.github/workflows/release.yml`.
    - Automatically triggered whenever an annotated tag `v*.*.*` is pushed to GitHub.

@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install ShellCheck & Dependencies
         run: |
@@ -22,11 +24,19 @@ jobs:
 
       - name: Validate Bash Syntax (bash -n)
         run: |
-          find . -name "*.sh" -not -path "./.git/*" -exec bash -n {} +
+          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -name "*.sample" -exec bash -c '
+              status=0
+              for file; do
+                  if ! bash -n "${file}"; then
+                      status=1
+                  fi
+              done
+              exit "${status}"
+          ' _ {} +
 
       - name: Run ShellCheck
         run: |
-          shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh
+          shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
 
       - name: Run Automated Test Suite (tests/run_tests.sh)
         run: |

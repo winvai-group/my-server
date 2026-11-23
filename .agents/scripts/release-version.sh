@@ -136,23 +136,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial production release with cross-distro hardening and verification.
 EOF
     else
-        # Prepend new version entry
-        TMP_CL="$(mktemp)"
-        cat <<EOF > "${TMP_CL}"
-## [${NEW_VER}] - ${DATE_STR}
-### Summary
-- Automated release update to version ${NEW_VER}.
+        python3 -c "
+import sys, re
+cl_path, new_ver, date_str = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(cl_path, 'r', encoding='utf-8') as f:
+    content = f.read()
 
-EOF
-        sed -i "/# Changelog/r ${TMP_CL}" "${CHANGELOG_FILE}" || true
-        rm -f "${TMP_CL}"
+new_header = f'## [{new_ver}] - {date_str}'
+new_body = f'### Summary\n- Automated release update to version {new_ver}.\n'
+
+if '## [Unreleased]' in content:
+    pattern = r'(## \[Unreleased\][^\n]*\n)'
+    replacement = rf'\1\n{new_header}\n{new_body}\n'
+    updated = re.sub(pattern, replacement, content, count=1)
+elif re.search(r'\n##\s+', content):
+    pattern = r'(\n##\s+)'
+    replacement = rf'\n{new_header}\n{new_body}\1'
+    updated = re.sub(pattern, replacement, content, count=1)
+else:
+    updated = content + f'\n\n{new_header}\n{new_body}\n'
+
+with open(cl_path, 'w', encoding='utf-8') as f:
+    f.write(updated)
+" "${CHANGELOG_FILE}" "${NEW_VER}" "${DATE_STR}"
     fi
     log_success "Updated ${CHANGELOG_FILE}"
 
-    # Stage updated release files if inside git repository
+    # Stage and commit updated release files if inside git repository
     if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
         git -C "${REPO_ROOT}" add "${VERSION_FILE}" "${CHANGELOG_FILE}"
         log_success "Staged ${VERSION_FILE} and ${CHANGELOG_FILE} in git index"
+        if ! git -C "${REPO_ROOT}" diff --cached --quiet; then
+            git -C "${REPO_ROOT}" commit -m "chore(release): bump version to ${NEW_VER}"
+            log_success "Committed release preparation changes for v${NEW_VER}"
+        fi
     fi
 fi
 
