@@ -72,7 +72,8 @@ fi
 configure_main_protection() {
     local endpoint="repos/${REPO_SLUG}/branches/main/protection"
     local payload
-    payload="$(cat << 'EOF'
+    payload="$(
+        cat << 'EOF'
 {
   "required_status_checks": {
     "strict": true,
@@ -123,7 +124,8 @@ EOF
 configure_develop_protection() {
     local endpoint="repos/${REPO_SLUG}/branches/develop/protection"
     local payload
-    payload="$(cat << 'EOF'
+    payload="$(
+        cat << 'EOF'
 {
   "required_status_checks": {
     "strict": true,
