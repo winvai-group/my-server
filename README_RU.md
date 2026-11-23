@@ -207,3 +207,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
 | `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
 | `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+
+---
+
+## 9. Непрерывная интеграция и контроль качества (CI)
+
+Репозиторий строго соблюдает стандарты непрерывной интеграции и качества кода:
+- **Проверка синтаксиса Bash**: Валидация через `bash -n` по всем shell-скриптам проекта.
+- **Соответствие ShellCheck**: Статический анализ с нулевым количеством предупреждений (`shellcheck -x -e SC1090,SC1091`).
+- **Инвариант отсутствия магических чисел**: Проверка через `.agents/scripts/audit-magic-numbers.sh`.
+- **Синхронизация документации**: Автоматический аудит через `.agents/scripts/audit-doc-sync.sh`.
+- **Гейткипер ветки main**: Верификация матрицы 10 обязательных дистрибутивов Linux.

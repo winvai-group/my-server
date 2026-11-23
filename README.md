@@ -208,3 +208,14 @@ Post-hardening compliance is automatically validated across 12 critical security
 | `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
 | `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
 | `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+
+---
+
+## 9. Continuous Integration & Code Quality
+
+The repository enforces strict continuous integration standards:
+- **Bash Syntax Validation**: Verified via `bash -n` across all shell scripts.
+- **ShellCheck Compliance**: Static analysis verified with zero warnings (`shellcheck -x -e SC1090,SC1091`).
+- **Zero Magic Numbers Invariant**: Audited via `.agents/scripts/audit-magic-numbers.sh`.
+- **Documentation Synchronization**: Audited via `.agents/scripts/audit-doc-sync.sh`.
+- **Main Branch Gatekeeper**: Cross-distro verification across 10 mandatory Linux OS targets.

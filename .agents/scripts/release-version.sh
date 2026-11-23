@@ -38,7 +38,7 @@ EOF
 
 get_current_version() {
     if [[ -f "${VERSION_FILE}" ]]; then
-        cat "${VERSION_FILE}" | tr -d '[:space:]'
+        tr -d '[:space:]' < "${VERSION_FILE}"
     else
         echo "1.0.0"
     fi

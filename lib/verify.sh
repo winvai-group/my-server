@@ -6,6 +6,7 @@
 
 # Include guard
 if [[ -n "${_LINUX_HARDENING_VERIFY_LOADED:-}" ]]; then
+    # shellcheck disable=SC2317
     return 0 2>/dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_VERIFY_LOADED=1

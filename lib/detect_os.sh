@@ -3,6 +3,7 @@
 # linux-hardening-setup: lib/detect_os.sh
 # Purpose: Auto-detect operating system, release family, package and service managers.
 # ==============================================================================
+# shellcheck disable=SC2034,SC2317
 
 # Include guard
 if [[ -n "${_LINUX_HARDENING_DETECT_OS_LOADED:-}" ]]; then

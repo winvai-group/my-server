@@ -142,7 +142,7 @@ main() {
 
     # 2. Load and validate configuration
     load_config "${CONFIG_FILE}"
-    resolve_target_admin_user
+    resolve_target_admin_user "/etc/passwd"
     validate_config
 
     # 3. Detect operating system

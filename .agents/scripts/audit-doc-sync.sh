@@ -13,7 +13,6 @@ source "${SCRIPT_DIR}/lib/common.sh"
 REPO_ROOT="$(get_repo_root)"
 DOC_EN="${REPO_ROOT}/README.md"
 DOC_RU="${REPO_ROOT}/README_RU.md"
-CONF_EXAMPLE="${REPO_ROOT}/config/server.conf.example"
 
 VIOLATIONS=0
 

@@ -197,7 +197,7 @@ EOF
     # --------------------------------------------------------------------------
     # 2. Provision Admin User & Authorized SSH Public Key
     # --------------------------------------------------------------------------
-    resolve_target_admin_user
+    resolve_target_admin_user "/etc/passwd"
     log_info "Provisioning hardened administrator account: ${TARGET_ADMIN_USER}..."
 
     if ! id "${TARGET_ADMIN_USER}" &>/dev/null; then

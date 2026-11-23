@@ -6,6 +6,7 @@
 
 # Include guard
 if [[ -n "${_LINUX_HARDENING_COMMON_LOADED:-}" ]]; then
+    # shellcheck disable=SC2317
     return 0 2>/dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_COMMON_LOADED=1
@@ -26,7 +27,6 @@ readonly COLOR_RESET="\033[0m"
 readonly COLOR_RED="\033[1;31m"
 readonly COLOR_GREEN="\033[1;32m"
 readonly COLOR_YELLOW="\033[1;33m"
-readonly COLOR_BLUE="\033[1;34m"
 readonly COLOR_CYAN="\033[1;36m"
 
 # ------------------------------------------------------------------------------
@@ -210,7 +210,7 @@ restore_backup() {
     log_warn "Starting rollback from backup snapshot: ${backup_dir}"
 
     # Read manifest in reverse order (LIFO)
-    tac "${manifest}" | while IFS='|' read -r ts orig_hash orig_perm orig_owner orig_file; do
+    tac "${manifest}" | while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
         local backup_source="${backup_dir}${orig_file}"
 
         if [[ -f "${backup_source}" || -d "${backup_source}" ]]; then
@@ -546,6 +546,8 @@ enable_centos_stream_direct_mirrors() {
     if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
         log_info "Configuring direct mirror.stream.centos.org baseurl for CentOS Stream repositories..."
         local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
+        # Literal $stream and $basearch must not be expanded by bash
+        # shellcheck disable=SC2016
         for rf in "${repo_files[@]}"; do
             [[ -f "${rf}" ]] || continue
             backup_config_file "${rf}"

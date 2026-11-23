@@ -130,7 +130,8 @@ EOF
 
     # Ensure privilege separation directory exists for sshd syntax check (Ubuntu 24.04 socket activation nuance)
     if [[ ! -d /run/sshd ]]; then
-        mkdir -p -m "${PERM_CONFIG_DIR}" /run/sshd
+        mkdir -p /run/sshd
+        chmod "${PERM_CONFIG_DIR}" /run/sshd
     fi
 
     # Validate sshd configuration syntax

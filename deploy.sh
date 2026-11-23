@@ -188,7 +188,7 @@ setup_auth_wrapper() {
         local active_user="${CONNECT_USER:-${INITIAL_USER}}"
         if [[ -z "${INITIAL_PASSWORD:-}" ]]; then
             echo -n "Enter initial SSH password for ${active_user}@${SERVER_IP}: "
-            read -s INITIAL_PASSWORD
+            read -r -s INITIAL_PASSWORD
             echo ""
         fi
 
@@ -462,7 +462,7 @@ main() {
                     INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
                 else
                     echo -n "Enter sudo password for ${CONNECT_USER}@${SERVER_IP}: "
-                    read -s sudo_pass
+                    read -r -s sudo_pass
                     echo ""
                     SUDO_PASSWORD="${sudo_pass}"
                 fi
@@ -493,7 +493,7 @@ main() {
 
     # Create temporary bundle tarball on local machine
     log_info "Creating deployment bundle..."
-    local local_bundle local_bundle_dir
+    local local_bundle_dir
     local_bundle_dir="$(mktemp -d /tmp/hardening-build.XXXXXX)"
     cp -a "${DEPLOY_ROOT_DIR}/." "${local_bundle_dir}/"
     cp -a "${CONFIG_FILE}" "${local_bundle_dir}/config/server.conf"

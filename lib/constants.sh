@@ -3,6 +3,7 @@
 # linux-hardening-setup: lib/constants.sh
 # Purpose: Protocol, system, and baseline constants (Zero Magic Numbers Policy).
 # ==============================================================================
+# shellcheck disable=SC2034,SC2317
 
 # Include guard to allow safe multiple sourcing
 if [[ -n "${_LINUX_HARDENING_CONSTANTS_LOADED:-}" ]]; then
