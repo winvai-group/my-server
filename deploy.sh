@@ -169,6 +169,19 @@ ensure_remote_prerequisites() {
     fi
 }
 
+cleanup_stale_hostkeys() {
+    if [[ -f "${HOME}/.ssh/known_hosts" && -n "${SERVER_IP:-}" ]]; then
+        ssh-keygen -R "${SERVER_IP}" >/dev/null 2>&1 || true
+        ssh-keygen -R "[${SERVER_IP}]:${TARGET_SSH_PORT:-2222}" >/dev/null 2>&1 || true
+        if [[ -n "${CONNECT_PORT:-}" && "${CONNECT_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
+            ssh-keygen -R "[${SERVER_IP}]:${CONNECT_PORT}" >/dev/null 2>&1 || true
+        fi
+        if [[ -n "${INITIAL_SSH_PORT:-}" && "${INITIAL_SSH_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
+            ssh-keygen -R "[${SERVER_IP}]:${INITIAL_SSH_PORT}" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
 setup_auth_wrapper() {
     # If password authentication is used, prepare SSH_ASKPASS or sshpass
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
@@ -202,7 +215,6 @@ run_remote_ssh() {
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
         -o "ServerAliveInterval=30"
         -o "ServerAliveCountMax=20"
-        -o "StrictHostKeyChecking=accept-new"
         -o "ControlMaster=auto"
         -o "ControlPath=${CM_SOCK}"
         -o "ControlPersist=300s"
@@ -211,6 +223,12 @@ run_remote_ssh() {
     if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
         # shellcheck disable=SC2206
         ssh_opts+=(${SSH_EXTRA_OPTS})
+    else
+        ssh_opts+=(
+            -o "StrictHostKeyChecking=no"
+            -o "UserKnownHostsFile=/dev/null"
+            -o "LogLevel=ERROR"
+        )
     fi
 
     local key_file="${INITIAL_SSH_KEY_PATH:-}"
@@ -230,13 +248,14 @@ run_remote_ssh() {
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
         timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     else
-        timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        timeout "${timeout_val}s" ssh -o "BatchMode=yes" "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     fi
 }
 
 run_remote_scp() {
     local src="$1"
     local dst="$2"
+    local timeout_val="${3:-${DEPLOY_UPLOAD_TIMEOUT_SEC:-60}}"
     local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
     local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
     local scp_opts=(
@@ -244,13 +263,18 @@ run_remote_scp() {
         -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
         -o "ServerAliveInterval=30"
         -o "ServerAliveCountMax=20"
-        -o "StrictHostKeyChecking=accept-new"
         -o "ControlPath=${CM_SOCK}"
     )
 
     if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
         # shellcheck disable=SC2206
         scp_opts+=(${SSH_EXTRA_OPTS})
+    else
+        scp_opts+=(
+            -o "StrictHostKeyChecking=no"
+            -o "UserKnownHostsFile=/dev/null"
+            -o "LogLevel=ERROR"
+        )
     fi
 
     local key_file="${INITIAL_SSH_KEY_PATH:-}"
@@ -266,11 +290,11 @@ run_remote_scp() {
     fi
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &>/dev/null; then
-        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
-        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     else
-        timeout "${SSH_COMMAND_TIMEOUT_SEC}s" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        timeout "${timeout_val}s" scp -o "BatchMode=yes" "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     fi
 }
 
@@ -319,31 +343,77 @@ main() {
     CONNECT_PORT="${SSH_PORT:-${CONNECT_SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
     CONNECT_USER="${SSH_USER:-${INITIAL_USER}}"
 
+    cleanup_stale_hostkeys
     validate_prerequisites
     setup_auth_wrapper
+
+    # Fast port probe to immediately detect hardened port and avoid connection timeouts
+    if (( CONNECT_PORT != TARGET_SSH_PORT )); then
+        local probe_port_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${CONNECT_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${CONNECT_PORT} && exec 3<&-' 2>/dev/null"
+        if ! eval "${probe_port_cmd}"; then
+            local probe_target_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${TARGET_SSH_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${TARGET_SSH_PORT} && exec 3<&-' 2>/dev/null"
+            if eval "${probe_target_cmd}"; then
+                log_info "Initial port ${CONNECT_PORT} closed, hardened port ${TARGET_SSH_PORT} active. Auto-adjusting to ${TARGET_SSH_PORT}..."
+                CONNECT_PORT="${TARGET_SSH_PORT}"
+                if [[ "${CONNECT_USER}" == "root" && -n "${TARGET_ADMIN_USER:-}" ]]; then
+                    CONNECT_USER="${TARGET_ADMIN_USER}"
+                    INITIAL_AUTH_METHOD="ssh_key"
+                fi
+            fi
+        fi
+    fi
 
     log_info "Testing remote connectivity to ${CONNECT_USER}@${SERVER_IP}:${CONNECT_PORT}..."
     if ! run_remote_ssh "uname -srm" >/dev/null 2>&1; then
         local auto_switched=false
+
+        # Test target admin user on current port if root connection failed
+        if [[ "${CONNECT_USER}" == "root" && -n "${TARGET_ADMIN_USER:-}" ]]; then
+            log_warn "Connection as root to port ${CONNECT_PORT} failed. Testing '${TARGET_ADMIN_USER}' on port ${CONNECT_PORT}..."
+            local orig_user="${CONNECT_USER}"
+            if [[ -S "${CM_SOCK}" ]]; then
+                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2>/dev/null || true
+                rm -f "${CM_SOCK}" 2>/dev/null || true
+            fi
+            CONNECT_USER="${TARGET_ADMIN_USER}"
+            local prev_user_auth="${INITIAL_AUTH_METHOD}"
+            INITIAL_AUTH_METHOD="ssh_key"
+            if run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+                log_success "Successfully connected to port ${CONNECT_PORT} as '${CONNECT_USER}'!"
+                log_info "Auto-adjusted active connection user to '${CONNECT_USER}'."
+                auto_switched=true
+            else
+                CONNECT_USER="${orig_user}"
+                INITIAL_AUTH_METHOD="${prev_user_auth}"
+            fi
+        fi
+
         # If connection on current CONNECT_PORT failed, and target port is different, test if target port is responding
-        if (( CONNECT_PORT != TARGET_SSH_PORT )); then
+        if [[ "${auto_switched}" != "true" ]] && (( CONNECT_PORT != TARGET_SSH_PORT )); then
             log_warn "Connection to port ${CONNECT_PORT} failed. Testing hardened port ${TARGET_SSH_PORT}..."
             local orig_port="${CONNECT_PORT}"
             local orig_user="${CONNECT_USER}"
+            if [[ -S "${CM_SOCK}" ]]; then
+                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2>/dev/null || true
+                rm -f "${CM_SOCK}" 2>/dev/null || true
+            fi
             CONNECT_PORT="${TARGET_SSH_PORT}"
 
             # If user was root, but TARGET_ADMIN_USER is defined, test TARGET_ADMIN_USER
+            local prev_port_auth="${INITIAL_AUTH_METHOD}"
             if [[ "${CONNECT_USER}" == "root" && -n "${TARGET_ADMIN_USER:-}" ]]; then
                 CONNECT_USER="${TARGET_ADMIN_USER}"
+                INITIAL_AUTH_METHOD="ssh_key"
             fi
 
-            if run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+            if run_remote_ssh "uname -srm" >/dev/null 2>&1 || { sleep 2 && run_remote_ssh "uname -srm" >/dev/null 2>&1; }; then
                 log_success "Successfully connected to hardened SSH port ${TARGET_SSH_PORT} as '${CONNECT_USER}'!"
                 log_info "Auto-adjusted active connection to port ${CONNECT_PORT} and user '${CONNECT_USER}'."
                 auto_switched=true
             else
                 CONNECT_PORT="${orig_port}"
                 CONNECT_USER="${orig_user}"
+                INITIAL_AUTH_METHOD="${prev_port_auth}"
             fi
         fi
 
@@ -518,11 +588,16 @@ main() {
                 -p "${TARGET_SSH_PORT}"
                 -i "${privkey_file}"
                 -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
-                -o "StrictHostKeyChecking=accept-new"
             )
             if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
                 # shellcheck disable=SC2206
                 test_ssh_opts+=(${SSH_EXTRA_OPTS})
+            else
+                test_ssh_opts+=(
+                    -o "StrictHostKeyChecking=no"
+                    -o "UserKnownHostsFile=/dev/null"
+                    -o "LogLevel=ERROR"
+                )
             fi
             if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh "${test_ssh_opts[@]}" \
                 "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then

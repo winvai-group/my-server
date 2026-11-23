@@ -33,8 +33,22 @@ run_phase1_iam() {
     log_info "Updating system packages and enabling unattended security updates..."
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
+        fix_debian_archived_mirrors
         export NEEDRESTART_MODE=a
         export NEEDRESTART_SUSPEND=1
+
+        # Prevent daemon restarts (specifically sshd) from killing remote deployment sessions during package upgrades
+        local policy_rc="/usr/sbin/policy-rc.d"
+        local created_policy=false
+        if [[ ! -f "${policy_rc}" ]]; then
+            cat << 'EOF' > "${policy_rc}"
+#!/bin/sh
+exit 101
+EOF
+            chmod +x "${policy_rc}"
+            created_policy=true
+        fi
+
         DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
         timeout "${APT_TIMEOUT_SEC}s" apt-get update -y
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y upgrade \
@@ -43,6 +57,10 @@ run_phase1_iam() {
         # Install security tooling, sudo, and auto-updater
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
             sudo unattended-upgrades apt-listchanges curl wget tar gawk
+
+        if [[ "${created_policy}" == "true" ]]; then
+            rm -f "${policy_rc}"
+        fi
 
         # Configure unattended-upgrades
         local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"

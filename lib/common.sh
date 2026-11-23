@@ -178,7 +178,10 @@ backup_config_file() {
     file_owner="$(stat -c '%U:%G' "${target_file}")"
 
     # Copy preserving full path hierarchy and metadata
-    cp -a --parents "${target_file}" "${BACKUP_RUN_DIR}/"
+    local backup_target_dir
+    backup_target_dir="${BACKUP_RUN_DIR}$(dirname "${target_file}")"
+    mkdir -p "${backup_target_dir}"
+    cp -a "${target_file}" "${BACKUP_RUN_DIR}${target_file}"
 
     # Append to manifest log
     echo "${timestamp}|${file_hash}|${file_perm}|${file_owner}|${target_file}" \
@@ -559,5 +562,36 @@ enable_centos_stream_direct_mirrors() {
             restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
         fi
         log_success "Direct upstream mirror URLs applied to CentOS Stream repos."
+    fi
+}
+
+#######################################
+# Configures archive.debian.org mirror fallback for EOL Debian releases (e.g. Debian 11 Bullseye).
+# Globals:
+#   OS_ID (read)
+#   OS_VERSION_ID (read)
+#   PERM_PUBLIC_CONFIG (read)
+# Arguments:
+#   None
+# Outputs:
+#   Log notices
+# Returns:
+#   0 on success
+#######################################
+fix_debian_archived_mirrors() {
+    if [[ "${OS_ID:-}" == "debian" && "${OS_VERSION_ID:-}" == "11"* ]]; then
+        local sources_file="/etc/apt/sources.list"
+        local apt_conf="/etc/apt/apt.conf.d/99no-check-valid-until"
+        if [[ -f "${sources_file}" ]] && grep -q "security.debian.org" "${sources_file}" 2>/dev/null; then
+            log_info "Debian 11 EOL archive migration: redirecting repositories to archive.debian.org..."
+            backup_config_file "${sources_file}"
+            cat << 'EOF' > "${sources_file}"
+deb http://archive.debian.org/debian bullseye main contrib non-free
+deb http://archive.debian.org/debian-security bullseye-security main contrib non-free
+EOF
+            chmod "${PERM_PUBLIC_CONFIG}" "${sources_file}"
+            echo 'Acquire::Check-Valid-Until "false";' > "${apt_conf}"
+            chmod "${PERM_PUBLIC_CONFIG}" "${apt_conf}"
+        fi
     fi
 }

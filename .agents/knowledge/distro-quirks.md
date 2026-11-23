@@ -59,3 +59,24 @@ testing across supported operating systems.
 - **Observed Nuance**: On single-vCPU cloud VPS instances, extensive DNF upgrade transactions (800+ packages) can cause high disk I/O and CPU contention, delaying SSH keepalive responses and causing premature client disconnects under standard ServerAliveInterval/CountMax.
 - **Applied Remediation**: Increased ServerAliveInterval to 30s and ServerAliveCountMax to 20 with ControlPersist=300s in deploy.sh.
 
+---
+
+### [ubuntu-24.04] Missing privilege separation directory /run/sshd during sshd syntax validation
+- **Recorded**: 2026-11-22 18:27:20 UTC
+- **Observed Nuance**: Under Ubuntu 24.04 with systemd socket activation, /run/sshd is not pre-created until ssh.service starts. Calling 'sshd -t' fails with 'Missing privilege separation directory: /run/sshd'.
+- **Applied Remediation**: Ensure /run/sshd exists with directory permissions (PERM_CONFIG_DIR=755) prior to invoking 'sshd -t'.
+
+
+---
+
+### [debian-11] Repository 404 Not Found on security.debian.org (EOL Archive Migration)
+- **Recorded**: 2026-11-22 19:49:15 UTC
+- **Observed Nuance**: Debian 11 (Bullseye) packages have transitioned from security.debian.org to archive.debian.org. Invoking apt-get upgrade against default sources yields 404 Not Found for bullseye-security pool packages.
+- **Applied Remediation**: Added fix_debian_archived_mirrors in lib/common.sh to automatically redirect bullseye repositories to archive.debian.org and disable expired Valid-Until checks via Acquire::Check-Valid-Until "false".
+
+---
+
+### [debian-12] OpenSSH Service Severing Remote Sessions & Coreutils cp Bug & dnscrypt-proxy Missing
+- **Recorded**: 2026-11-22 20:20:00 UTC
+- **Observed Nuance**: In Debian 12 (Bookworm), upgrading openssh-server package invokes invoke-rc.d ssh restart which stops ssh.service and terminates active SSH sessions in its cgroup. Additionally, GNU coreutils 9.1 cp -a --parents /etc/... fails with "cp: 'etc': No such file or directory" when run from any working directory other than root (/). Furthermore, dnscrypt-proxy was dropped from Debian 12 official repositories.
+- **Applied Remediation**: Temporarily establish /usr/sbin/policy-rc.d returning 101 during Phase 1 APT upgrades so daemons are not restarted mid-run, replace cp -a --parents with explicit mkdir -p and cp -a in lib/common.sh, and provide automated upstream release download fallback for dnscrypt-proxy in lib/phase5_doh_nginx.sh.

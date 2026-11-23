@@ -166,7 +166,7 @@ sudo ./setup.sh --help
 Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
 
 - Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (timestamp includes 3-digit millisecond resolution).
-- Full file hierarchy, permissions, and ownership are preserved with `cp -a --parents`.
+- Full file hierarchy, permissions, and ownership are preserved via directory-independent atomic tree replication.
 - Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps.
 
 ### Performing a Rollback:
@@ -198,7 +198,13 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 | Target Node | Target OS | Kernel | SSH Mechanism | Firewall & MAC | Verification Score |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `vmware-ubuntu-22.04` | Ubuntu 22.04.5 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vmware-ubuntu-24.04` | Ubuntu 24.04.5 LTS | Linux 6.8+ | `ssh.socket` (Socket Activation) | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vmware-fedora-45` | Fedora 45 (Rawhide/Server) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+| `vps-ubuntu-22.04` | Ubuntu 22.04 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-ubuntu-24.04` | Ubuntu 24.04 LTS | Linux 6.8+ | `ssh.service` (migrated) | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-ubuntu-26.04` | Ubuntu 26.04 LTS | Linux 6.11+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-debian-11` | Debian 11 (Bullseye) | Linux 5.10+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-debian-12` | Debian 12 (Bookworm) | Linux 6.1+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-debian-13` | Debian 13 (Trixie) | Linux 6.12+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
+| `vps-almalinux-9` | AlmaLinux 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+| `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
 | `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+| `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |

@@ -128,6 +128,11 @@ EOF
 
     chmod "${PERM_PUBLIC_CONFIG}" "${ssh_dropin}"
 
+    # Ensure privilege separation directory exists for sshd syntax check (Ubuntu 24.04 socket activation nuance)
+    if [[ ! -d /run/sshd ]]; then
+        mkdir -p -m "${PERM_CONFIG_DIR}" /run/sshd
+    fi
+
     # Validate sshd configuration syntax
     log_info "Validating OpenSSH configuration syntax..."
     if ! sshd -t; then
@@ -150,25 +155,12 @@ EOF
     # 4. Service / Socket Activation Transition
     # --------------------------------------------------------------------------
     if [[ "${SSH_SOCKET_ACTIVATION}" == "true" ]]; then
-        log_info "Configuring systemd socket activation override for ssh.socket..."
-        local socket_dropin_dir="/etc/systemd/system/ssh.socket.d"
-        local socket_override="${socket_dropin_dir}/listen.conf"
-
-        mkdir -p "${socket_dropin_dir}"
-        backup_config_file "${socket_override}"
-
-        cat << EOF > "${socket_override}"
-# linux-hardening-setup: SSH Socket Activation Port Override
-[Socket]
-ListenStream=
-ListenStream=0.0.0.0:${TARGET_SSH_PORT}
-ListenStream=[::]:${TARGET_SSH_PORT}
-EOF
-        chmod "${PERM_PUBLIC_CONFIG}" "${socket_override}"
-
-        log_info "Reloading systemd daemon and restarting ssh.socket..."
+        log_info "Migrating from ssh.socket activation to standard ssh.service on hardened port ${TARGET_SSH_PORT}..."
+        systemctl stop ssh.socket 2>/dev/null || true
+        systemctl disable ssh.socket 2>/dev/null || true
         systemctl daemon-reload
-        systemctl restart ssh.socket
+        systemctl enable --now "${SSH_SERVICE_NAME}"
+        systemctl restart "${SSH_SERVICE_NAME}"
     else
         log_info "Restarting OpenSSH service (${SSH_SERVICE_NAME})..."
         systemctl daemon-reload

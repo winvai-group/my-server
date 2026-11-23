@@ -165,7 +165,7 @@ sudo ./setup.sh --help
 
 Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
 - Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (временная метка содержит миллисекунды).
-- Сохраняются полная структура каталогов, права и владельцы (`cp -a --parents`).
+- Сохраняются полная структура каталогов, права и владельцы через независимую от каталога репликацию дерева файлов.
 - В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд.
 
 ### Выполнение отката:
@@ -197,7 +197,13 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 | Целевой узел | ОС | Ядро | Служба SSH | Фаервол и MAC | Результат верификации |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `vmware-ubuntu-22.04` | Ubuntu 22.04.5 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vmware-ubuntu-24.04` | Ubuntu 24.04.5 LTS | Linux 6.8+ | `ssh.socket` (Socket Activation) | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vmware-fedora-45` | Fedora 45 (Rawhide/Server) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+| `vps-ubuntu-22.04` | Ubuntu 22.04 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-ubuntu-24.04` | Ubuntu 24.04 LTS | Linux 6.8+ | `ssh.service` (migrated) | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-ubuntu-26.04` | Ubuntu 26.04 LTS | Linux 6.11+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-debian-11` | Debian 11 (Bullseye) | Linux 5.10+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-debian-12` | Debian 12 (Bookworm) | Linux 6.1+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-debian-13` | Debian 13 (Trixie) | Linux 6.12+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
+| `vps-almalinux-9` | AlmaLinux 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+| `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
 | `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+| `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |

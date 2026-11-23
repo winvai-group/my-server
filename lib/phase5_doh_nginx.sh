@@ -25,7 +25,10 @@ run_phase5_doh_nginx() {
         if ! apt-cache show bind9-dnsutils &>/dev/null; then
             dns_pkg="dnsutils"
         fi
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy "${dns_pkg}" nginx ssl-cert openssl
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y "${dns_pkg}" nginx ssl-cert openssl
+        if apt-cache show dnscrypt-proxy &>/dev/null; then
+            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y dnscrypt-proxy
+        fi
     else
         ensure_functional_dns
         fix_centos_stream_mirrors
@@ -43,6 +46,53 @@ run_phase5_doh_nginx() {
                 timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
             fi
         fi
+    fi
+
+    # Upstream binary installation fallback if package is absent in current distro repositories (e.g. Debian 12 Bookworm)
+    if ! command -v dnscrypt-proxy &>/dev/null; then
+        log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
+        local tmp_doh_dir="/tmp/dnscrypt-install-$$"
+        mkdir -p "${tmp_doh_dir}"
+        local arch="x86_64"
+        case "$(uname -m)" in
+            x86_64|amd64) arch="x86_64" ;;
+            aarch64|arm64) arch="arm64" ;;
+            armv7l|armhf) arch="arm" ;;
+            i386|i686) arch="i386" ;;
+        esac
+        local doh_tar="dnscrypt-proxy-linux_${arch}-${DNSCRYPT_UPSTREAM_VERSION}.tar.gz"
+        local doh_url="https://github.com/DNSCrypt/dnscrypt-proxy/releases/download/${DNSCRYPT_UPSTREAM_VERSION}/${doh_tar}"
+        if curl -sSL -f "${doh_url}" -o "${tmp_doh_dir}/${doh_tar}"; then
+            tar -xzf "${tmp_doh_dir}/${doh_tar}" -C "${tmp_doh_dir}"
+            mkdir -p /usr/local/bin /usr/sbin /etc/dnscrypt-proxy
+            cp -f "${tmp_doh_dir}/linux-${arch}/dnscrypt-proxy" /usr/local/bin/dnscrypt-proxy
+            chmod "${PERM_EXEC_SCRIPT}" /usr/local/bin/dnscrypt-proxy
+            ln -sf /usr/local/bin/dnscrypt-proxy /usr/sbin/dnscrypt-proxy
+
+            if [[ ! -f /etc/systemd/system/dnscrypt-proxy.service ]]; then
+                cat << 'EOF' > /etc/systemd/system/dnscrypt-proxy.service
+[Unit]
+Description=Encrypted/authenticated DNS proxy
+Documentation=https://github.com/DNSCrypt/dnscrypt-proxy/wiki
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dnscrypt-proxy -config /etc/dnscrypt-proxy/dnscrypt-proxy.toml
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+                chmod "${PERM_PUBLIC_CONFIG}" /etc/systemd/system/dnscrypt-proxy.service
+                systemctl daemon-reload
+            fi
+        else
+            log_fatal "Failed to download upstream dnscrypt-proxy release from ${doh_url}"
+        fi
+        rm -rf "${tmp_doh_dir}"
     fi
 
     local dnscrypt_conf="/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
