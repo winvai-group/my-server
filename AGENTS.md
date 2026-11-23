@@ -35,3 +35,11 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 ## 6. Continuous Agent Evolution & Persistent Memory
 - Record all observed OS quirks and edge cases in `.agents/knowledge/distro-quirks.md`.
 - Updater tool: `.agents/scripts/update-agent-memory.sh`.
+
+## 7. Dual-Branch Strategy & Release Governance
+- Strict branch separation: `develop` for integration/pre-release and `main` for immutable production.
+- Zero direct commits or force-pushes permitted on `main`.
+- Merging into `main` is strictly gated by the 10-OS Gatekeeper.
+- Semantic Versioning 2.0.0 (`vMAJOR.MINOR.PATCH`) and annotated release tags.
+- Automated GitHub release distribution with SHA-256 checksums.
+- Rule definition: [.agents/rules/08-dual-branch-workflow.md](.agents/rules/08-dual-branch-workflow.md).

@@ -28,6 +28,10 @@ jobs:
         run: |
           shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh
 
+      - name: Run Automated Test Suite (tests/run_tests.sh)
+        run: |
+          tests/run_tests.sh
+
       - name: Audit Zero Magic Numbers
         run: |
           .agents/scripts/audit-magic-numbers.sh
@@ -44,3 +48,8 @@ jobs:
         run: |
           .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set SERVER_IP=10.0.0.1
           rm -f /tmp/ci-test.conf
+
+      - name: Verify Main Branch Gatekeeper (10 OS Targets)
+        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+        run: |
+          .agents/scripts/gatekeeper-main.sh --branch main

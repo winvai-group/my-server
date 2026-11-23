@@ -9,9 +9,19 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 AGENTS_SCRIPTS="${REPO_ROOT}/.agents/scripts"
 
 # Read ref arguments passed to pre-push hook (local_ref local_sha remote_ref remote_sha)
-while read -r local_ref local_sha remote_ref remote_sha; do
+while read -r _local_ref local_sha remote_ref remote_sha; do
     if [[ "${remote_ref}" =~ refs/heads/main$ ]]; then
         echo "=== [PRE-PUSH HOOK] Push to 'main' branch detected ==="
+
+        # Strictly block force-pushing to 'main'
+        if [[ -n "${remote_sha}" && "${remote_sha}" != "0000000000000000000000000000000000000000" ]]; then
+            if ! git merge-base --is-ancestor "${remote_sha}" "${local_sha}" 2>/dev/null; then
+                echo "=== [PRE-PUSH HOOK ERROR] Force-pushing to 'main' is strictly prohibited! ===" >&2
+                echo "Production safety violation: 'main' history must remain strictly append-only." >&2
+                exit 1
+            fi
+        fi
+
         if [[ -x "${AGENTS_SCRIPTS}/gatekeeper-main.sh" ]]; then
             "${AGENTS_SCRIPTS}/gatekeeper-main.sh" --branch main --commit "${local_sha}"
         fi

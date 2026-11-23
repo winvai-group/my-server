@@ -19,18 +19,51 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build Distribution Bundle
+      - name: Build Distribution Bundle & SHA-256 Checksums
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          ARCHIVE_NAME="linux-hardening-setup-${VERSION}.tar.gz"
-          tar --exclude="./.git" --exclude="./config/server.conf" -czf "${ARCHIVE_NAME}" .
-          echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "${GITHUB_ENV}"
+          ARCHIVE_VERSIONED="linux-hardening-setup-${VERSION}.tar.gz"
+          ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
+          tar --exclude="./.git" --exclude="./config/server.conf" -czf "${ARCHIVE_VERSIONED}" .
+          cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
+          sha256sum "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}" > SHA256SUMS
+          echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}" >> "${GITHUB_ENV}"
+          echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}" >> "${GITHUB_ENV}"
 
-      - name: Create Release
+      - name: Extract Release Notes from CHANGELOG.md
+        id: release_notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES_FILE="/tmp/release_notes_${VERSION}.md"
+          python3 -c "
+import sys, re
+ver = sys.argv[1]
+notes_file = sys.argv[2]
+try:
+    with open('CHANGELOG.md', 'r', encoding='utf-8') as f:
+        content = f.read()
+    pattern = rf'## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=\n## \[|\Z)'
+    match = re.search(pattern, content, re.DOTALL)
+    if match:
+        notes = match.group(1).strip()
+    else:
+        notes = f'Production release {ver}'
+    with open(notes_file, 'w', encoding='utf-8') as f:
+        f.write(notes + '\n')
+except Exception:
+    with open(notes_file, 'w', encoding='utf-8') as f:
+        f.write(f'Production release {ver}\n')
+" "${VERSION}" "${NOTES_FILE}"
+          echo "NOTES_FILE=${NOTES_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Release ${{ github.ref_name }}"
-          body_path: CHANGELOG.md
-          files: ${{ env.ARCHIVE_NAME }}
+          body_path: ${{ env.NOTES_FILE }}
+          files: |
+            ${{ env.ARCHIVE_VERSIONED }}
+            ${{ env.ARCHIVE_CANONICAL }}
+            SHA256SUMS
           draft: false
           prerelease: false

@@ -148,6 +148,12 @@ EOF
         rm -f "${TMP_CL}"
     fi
     log_success "Updated ${CHANGELOG_FILE}"
+
+    # Stage updated release files if inside git repository
+    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
+        git -C "${REPO_ROOT}" add "${VERSION_FILE}" "${CHANGELOG_FILE}"
+        log_success "Staged ${VERSION_FILE} and ${CHANGELOG_FILE} in git index"
+    fi
 fi
 
 if [[ "${CREATE_TAG}" == true ]]; then

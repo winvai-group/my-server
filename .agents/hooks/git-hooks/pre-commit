@@ -10,17 +10,37 @@ AGENTS_SCRIPTS="${REPO_ROOT}/.agents/scripts"
 
 echo "=== [PRE-COMMIT HOOK] Enforcing Production Quality Gates ==="
 
-# 1. Zero Magic Numbers & Operational Literals
+# 0. Branch Governance: Direct commits to 'main' are strictly prohibited
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
+    echo "=== [PRE-COMMIT HOOK ERROR] Direct commits to 'main' branch are strictly prohibited! ===" >&2
+    echo "Rule violation: 'main' is canonical, immutable, and production-only." >&2
+    echo "Standard workflow:" >&2
+    echo "  1. Create a feature/bugfix branch from 'develop' (e.g. feat/*, fix/*)." >&2
+    echo "  2. Pass local quality audits and merge into 'develop'." >&2
+    echo "  3. Verify all 10 OS matrix targets and promote 'develop' to 'main' via fast-forward merge." >&2
+    exit 1
+fi
+
+# 1. Validate Bash Syntax across all scripts
+if find "${REPO_ROOT}" -name "*.sh" -not -path "*/.git/*" -exec bash -n {} + 2>/dev/null; then
+    :
+else
+    echo "=== [PRE-COMMIT HOOK ERROR] Bash syntax validation (bash -n) failed! ===" >&2
+    exit 1
+fi
+
+# 2. Zero Magic Numbers & Operational Literals
 if [[ -x "${AGENTS_SCRIPTS}/audit-magic-numbers.sh" ]]; then
     "${AGENTS_SCRIPTS}/audit-magic-numbers.sh"
 fi
 
-# 2. Documentation Synchronization (README.md & README_RU.md)
+# 3. Documentation Synchronization (README.md & README_RU.md)
 if [[ -x "${AGENTS_SCRIPTS}/audit-doc-sync.sh" ]]; then
     "${AGENTS_SCRIPTS}/audit-doc-sync.sh"
 fi
 
-# 3. GitHub Readiness Standards
+# 4. GitHub Readiness Standards
 if [[ -x "${AGENTS_SCRIPTS}/audit-github.sh" ]]; then
     "${AGENTS_SCRIPTS}/audit-github.sh"
 fi

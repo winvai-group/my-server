@@ -9,17 +9,36 @@ This suite secures production Linux infrastructure. All contributions must adher
 3. **Mandatory Documentation Sync**: Any code or CLI change requires immediate synchronization in both `README.md` (English) and `README_RU.md` (Russian).
 4. **Main Branch Gatekeeper**: Code targeting `main` must pass tests on all 10 designated OS targets.
 
-## Development Workflow
-1. Fork and create a topic branch from `develop`.
-2. Follow modular decomposition standards: keep individual modules cohesive and below ~300 lines.
-3. Run local quality audits:
+## Development & Branching Workflow (Dual-Branch Model)
+
+The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
+
+1. **Branching Model**:
+   - `develop`: Integration and feature development line.
+   - `main`: Canonical, immutable production source. Direct commits and force-pushes are strictly blocked.
+   - Feature branches: `feat/<feature-name>` branched from `develop`.
+   - Bugfix branches: `fix/<fix-name>` branched from `develop`.
+   - Production hotfixes: `hotfix/<fix-name>` branched from `main`.
+
+2. **Local Pre-Commit Verification**:
+   Before committing, install hooks and run the quality suite:
    ```bash
+   .agents/hooks/install-git-hooks.sh
+
+   # Syntax validation & static analysis
+   find . -name "*.sh" -not -path "*/.git/*" -exec bash -n {} +
+   shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh
+
+   # Automated unit tests (138/138 checks)
+   tests/run_tests.sh
+
+   # Quality invariants
    .agents/scripts/audit-magic-numbers.sh
    .agents/scripts/audit-doc-sync.sh
    .agents/scripts/audit-github.sh
    ```
-4. Install local Git pre-commit hooks:
-   ```bash
-   .agents/hooks/install-git-hooks.sh
-   ```
-5. Submit a pull request targeting the `develop` branch.
+
+3. **Submitting Changes**:
+   - Stage synchronized documentation (`README.md` and `README_RU.md`) whenever flags, variables, or behavior change.
+   - Submit a pull request targeting `develop`.
+   - Merges into `main` are reserved exclusively for validated releases cleared by `.agents/scripts/gatekeeper-main.sh` across all 10 supported OS targets.

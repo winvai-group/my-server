@@ -212,9 +212,51 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 9. Непрерывная интеграция и контроль качества (CI)
 
-Репозиторий строго соблюдает стандарты непрерывной интеграции и качества кода:
+Репозиторий строго соблюдает стандарты автоматизированного контроля качества:
 - **Проверка синтаксиса Bash**: Валидация через `bash -n` по всем shell-скриптам проекта.
 - **Соответствие ShellCheck**: Статический анализ с нулевым количеством предупреждений (`shellcheck -x -e SC1090,SC1091`).
+- **Автоматизированный набор тестов**: 138/138 проверок успешно пройдены (`tests/run_tests.sh`).
 - **Инвариант отсутствия магических чисел**: Проверка через `.agents/scripts/audit-magic-numbers.sh`.
 - **Синхронизация документации**: Автоматический аудит через `.agents/scripts/audit-doc-sync.sh`.
-- **Гейткипер ветки main**: Верификация матрицы 10 обязательных дистрибутивов Linux.
+- **Стандарты публикации на GitHub**: Проверка через `.agents/scripts/audit-github.sh`.
+- **Гейткипер ветки main**: Верификация матрицы 10 обязательных дистрибутивов Linux (`.agents/scripts/gatekeeper-main.sh`).
+
+---
+
+## 10. Стратегия двух веток и управление релизами
+
+```mermaid
+flowchart TD
+    subgraph Development ["Разработка и поставка функционала"]
+        F1["feat/* (Ветка фичи)"] --> PR1["PR в develop"]
+        B1["fix/* (Ветка исправления)"] --> PR1
+        PR1 --> CI1["CI контроль качества<br/>• bash -n<br/>• ShellCheck (0 предупреждений)<br/>• Модульные тесты (138/138 PASS)<br/>• Аудит магических чисел<br/>• Аудит синхронизации документации"]
+        CI1 --> DEV["Ветка develop<br/>(Интеграция / Pre-Release)"]
+    end
+
+    subgraph ReleasePromotion ["Управление релизами и промоушен"]
+        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон матрицы ОС (10/10 PASS)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
+        REL_PREP --> PR2["Fast-Forward / Release PR в main"]
+        PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh<br/>• Проверка os-matrix-state.json"]
+        GATE --> MAIN["Ветка main<br/>(Неизменяемый production-источник)"]
+    end
+
+    subgraph Distribution ["Дистрибуция и релизы"]
+        MAIN --> TAG["Аннотированный Git-тег<br/>(vMAJOR.MINOR.PATCH)"]
+        TAG --> GH_REL["GitHub Actions Release Workflow<br/>• Сборка архива дистрибутива<br/>• Расчет контрольных сумм SHA-256<br/>• Публикация релиза на GitHub"]
+    end
+```
+
+### Архитектура ветвления
+- **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция новых функций и исправлений. Разработчики создают ветки от `develop` (`feat/*`, `fix/*`). Слияние в `develop` требует прохождения полного набора CI-проверок.
+- **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления требуют статуса 10/10 PASS по всем 10 поддерживаемым дистрибутивам через `.agents/scripts/gatekeeper-main.sh`.
+
+### Семантическое версионирование и GitHub Releases
+- Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
+- Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
+- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: собирает архив `linux-hardening-setup.tar.gz`, вычисляет контрольные суммы `SHA-256` в `SHA256SUMS` и публикует релиз на GitHub.
+
+### Стандартные операционные процедуры (SOP)
+- **SOP-1: Поставка фич**: Ответвление от `develop` -> реализация -> валидация (`shellcheck`, `tests/run_tests.sh`, аудиты) -> слияние в `develop`.
+- **SOP-2: Промоушен релиза**: Проверка матрицы 10 ОС (`gatekeeper-main.sh --summary`) -> повышение версии (`release-version.sh --bump <type>`) -> fast-forward слияние в `main` -> проверка гейткипера (`gatekeeper-main.sh --branch main`) -> пуш тега (`git push origin vX.Y.Z`).
+- **SOP-3: Продакшн хотфикс**: Ответвление от `main` (`hotfix/*`) -> исправление -> запись прохождения матрицы -> бамп патч-версии -> слияние в `main` и тег -> бэкпорт в `develop`.

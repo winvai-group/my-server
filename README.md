@@ -211,11 +211,53 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 ---
 
-## 9. Continuous Integration & Code Quality
+## 9. Continuous Integration & Quality Gates
 
-The repository enforces strict continuous integration standards:
+The repository enforces automated continuous integration quality gates across both branches:
 - **Bash Syntax Validation**: Verified via `bash -n` across all shell scripts.
 - **ShellCheck Compliance**: Static analysis verified with zero warnings (`shellcheck -x -e SC1090,SC1091`).
+- **Automated Test Suite**: 138/138 unit tests verified clean (`tests/run_tests.sh`).
 - **Zero Magic Numbers Invariant**: Audited via `.agents/scripts/audit-magic-numbers.sh`.
 - **Documentation Synchronization**: Audited via `.agents/scripts/audit-doc-sync.sh`.
-- **Main Branch Gatekeeper**: Cross-distro verification across 10 mandatory Linux OS targets.
+- **GitHub Production Standards**: Audited via `.agents/scripts/audit-github.sh`.
+- **Main Branch Gatekeeper**: Cross-distro verification across 10 mandatory Linux OS targets (`.agents/scripts/gatekeeper-main.sh`).
+
+---
+
+## 10. Dual-Branch Strategy & Release Governance
+
+```mermaid
+flowchart TD
+    subgraph Development ["Active Development & Feature Delivery"]
+        F1["feat/* (Feature Branch)"] --> PR1["PR to develop"]
+        B1["fix/* (Bugfix Branch)"] --> PR1
+        PR1 --> CI1["CI Quality Gate<br/>• bash -n<br/>• ShellCheck (0 warnings)<br/>• Unit Tests (138/138 PASS)<br/>• Zero Magic Numbers Audit<br/>• Documentation Sync Audit"]
+        CI1 --> DEV["develop Branch<br/>(Integration / Pre-Release)"]
+    end
+
+    subgraph ReleasePromotion ["Release Promotion & Governance"]
+        DEV --> REL_PREP["Release Preparation<br/>1. Run OS Matrix (10/10 PASS)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
+        REL_PREP --> PR2["Fast-Forward / Release PR to main"]
+        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh<br/>• os-matrix-state.json verified"]
+        GATE --> MAIN["main Branch<br/>(Production Immutable Source)"]
+    end
+
+    subgraph Distribution ["Distribution & Releases"]
+        MAIN --> TAG["Annotated Git Tag<br/>(vMAJOR.MINOR.PATCH)"]
+        TAG --> GH_REL["GitHub Actions Release Workflow<br/>• Build Tarball Distribution<br/>• Compute SHA-256 Checksums<br/>• Publish GitHub Release"]
+    end
+```
+
+### Branching Architecture
+- **`develop` Branch (Integration Line)**: Continuous integration for features and fixes. Developers branch off `develop` (`feat/*`, `fix/*`). Merges into `develop` require passing the full CI quality gate.
+- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Updates require 10/10 PASS status across all 10 OS targets via `.agents/scripts/gatekeeper-main.sh`.
+
+### Semantic Versioning & GitHub Releases
+- Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
+- Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
+- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: packages `linux-hardening-setup.tar.gz`, calculates `SHA-256` checksums into `SHA256SUMS`, and publishes the GitHub Release.
+
+### Standard Operating Procedures (SOP)
+- **SOP-1: Feature Delivery**: Branch from `develop` -> implement -> validate (`shellcheck`, `tests/run_tests.sh`, audits) -> merge into `develop`.
+- **SOP-2: Release Promotion**: Verify 10-OS Matrix (`gatekeeper-main.sh --summary`) -> bump version (`release-version.sh --bump <type>`) -> fast-forward merge into `main` -> verify Gatekeeper (`gatekeeper-main.sh --branch main`) -> push tag (`git push origin vX.Y.Z`).
+- **SOP-3: Production Hotfix**: Branch from `main` (`hotfix/*`) -> apply fix -> record matrix clearance -> bump patch -> merge into `main` & tag -> backport to `develop`.
