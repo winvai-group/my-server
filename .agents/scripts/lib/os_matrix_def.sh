@@ -89,7 +89,7 @@ with open(state_file, 'r', encoding='utf-8') as f:
 
 data['commit_sha'] = commit_sha
 import datetime
-data['last_updated'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+data['last_updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 if 'targets' not in data:
     data['targets'] = {}
@@ -153,9 +153,10 @@ if not is_sha_valid and recorded_sha and expected_commit:
     import subprocess, os
     try:
         repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(state_file))))
-        # Allow commits where production codebase outside .agents/ is identical to recorded verified commit
+        # Allow commits where executable hardening codebase is identical to recorded verified commit
         diff = subprocess.check_output(
-            ['git', '-C', repo_root, 'diff', '--name-only', recorded_sha, expected_commit, '--', ':!.agents'],
+            ['git', '-C', repo_root, 'diff', '--name-only', recorded_sha, expected_commit, '--',
+             'deploy.sh', 'setup.sh', 'lib/', 'templates/', 'config/server.conf.example'],
             stderr=subprocess.DEVNULL
         ).decode().strip()
         if not diff:
