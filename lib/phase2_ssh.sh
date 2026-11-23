@@ -33,16 +33,16 @@ run_phase2_ssh() {
     # 2. SELinux Registration (RHEL / Fedora Family)
     # --------------------------------------------------------------------------
     if [[ "${OS_FAMILY}" == "rhel" ]]; then
-        if command -v getenforce &>/dev/null && [[ "$(getenforce)" != "Disabled" ]]; then
+        if command -v getenforce &> /dev/null && [[ "$(getenforce)" != "Disabled" ]]; then
             log_info "SELinux active. Registering SSH port ${TARGET_SSH_PORT} in policy..."
-            if ! command -v semanage &>/dev/null; then
+            if ! command -v semanage &> /dev/null; then
                 timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y policycoreutils-python-utils
             fi
 
             # Check if port is already assigned to ssh_port_t
-            if semanage port -l | grep -E "^ssh_port_t\s+tcp\s+.*(\b${TARGET_SSH_PORT}\b)" &>/dev/null; then
+            if semanage port -l | grep -E "^ssh_port_t\s+tcp\s+.*(\b${TARGET_SSH_PORT}\b)" &> /dev/null; then
                 log_info "Port ${TARGET_SSH_PORT} is already assigned to ssh_port_t."
-            elif semanage port -l | grep -E "\btcp\s+.*(\b${TARGET_SSH_PORT}\b)" &>/dev/null; then
+            elif semanage port -l | grep -E "\btcp\s+.*(\b${TARGET_SSH_PORT}\b)" &> /dev/null; then
                 log_warn "Port ${TARGET_SSH_PORT} assigned to another type. Modifying to ssh_port_t..."
                 semanage port -m -t ssh_port_t -p tcp "${TARGET_SSH_PORT}"
             else
@@ -79,17 +79,17 @@ run_phase2_ssh() {
     fi
 
     # Neutralize conflicting active directives in main config to avoid overriding drop-in
-    sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${main_sshd_config}" 2>/dev/null || true
-    sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${main_sshd_config}" 2>/dev/null || true
-    sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${main_sshd_config}" 2>/dev/null || true
+    sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${main_sshd_config}" 2> /dev/null || true
+    sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${main_sshd_config}" 2> /dev/null || true
+    sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${main_sshd_config}" 2> /dev/null || true
 
     # Clean conflicting directives in other drop-ins (e.g. 50-cloud-init.conf)
     for other_conf in /etc/ssh/sshd_config.d/*.conf; do
         if [[ -f "${other_conf}" && "${other_conf}" != "${ssh_dropin}" ]]; then
             backup_config_file "${other_conf}"
-            sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${other_conf}" 2>/dev/null || true
-            sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${other_conf}" 2>/dev/null || true
-            sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${other_conf}" 2>/dev/null || true
+            sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes/PasswordAuthentication no/' "${other_conf}" 2> /dev/null || true
+            sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes/PermitRootLogin no/' "${other_conf}" 2> /dev/null || true
+            sed -i -E 's/^[[:space:]]*Port[[:space:]]+[0-9]+/#Port overridden by 99-hardening.conf/' "${other_conf}" 2> /dev/null || true
         fi
     done
 
@@ -144,12 +144,12 @@ EOF
     log_success "OpenSSH syntax validated with 'sshd -t'."
 
     # Open TARGET_SSH_PORT in firewall BEFORE restarting SSH (Anti-Lockout Invariant)
-    if command -v ufw &>/dev/null && ufw status | grep -qi "active"; then
+    if command -v ufw &> /dev/null && ufw status | grep -qi "active"; then
         log_info "Pre-opening port ${TARGET_SSH_PORT} in UFW prior to SSH service reload..."
-        ufw allow "${TARGET_SSH_PORT}/tcp" comment "Pre-open for SSH port migration" 2>/dev/null || true
-    elif command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
+        ufw allow "${TARGET_SSH_PORT}/tcp" comment "Pre-open for SSH port migration" 2> /dev/null || true
+    elif command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
         log_info "Pre-opening port ${TARGET_SSH_PORT} in firewalld prior to SSH service reload..."
-        firewall-cmd --add-port="${TARGET_SSH_PORT}/tcp" 2>/dev/null || true
+        firewall-cmd --add-port="${TARGET_SSH_PORT}/tcp" 2> /dev/null || true
     fi
 
     # --------------------------------------------------------------------------
@@ -157,8 +157,8 @@ EOF
     # --------------------------------------------------------------------------
     if [[ "${SSH_SOCKET_ACTIVATION}" == "true" ]]; then
         log_info "Migrating from ssh.socket activation to standard ssh.service on hardened port ${TARGET_SSH_PORT}..."
-        systemctl stop ssh.socket 2>/dev/null || true
-        systemctl disable ssh.socket 2>/dev/null || true
+        systemctl stop ssh.socket 2> /dev/null || true
+        systemctl disable ssh.socket 2> /dev/null || true
         systemctl daemon-reload
         systemctl enable --now "${SSH_SERVICE_NAME}"
         systemctl restart "${SSH_SERVICE_NAME}"
@@ -174,15 +174,15 @@ EOF
     sleep "${SLEEP_STEP_SEC}"
     log_info "Verifying listening sockets for SSH..."
 
-    if ! ss -tulpn | grep -E ":${TARGET_SSH_PORT}\b" &>/dev/null; then
+    if ! ss -tulpn | grep -E ":${TARGET_SSH_PORT}\b" &> /dev/null; then
         log_fatal "Verification Failed: SSH is NOT listening on target port ${TARGET_SSH_PORT}!"
     fi
 
-    if ss -tulpn | grep -E ":${PORT_SSH_DEFAULT}\b" &>/dev/null; then
+    if ss -tulpn | grep -E ":${PORT_SSH_DEFAULT}\b" &> /dev/null; then
         log_warn "Legacy SSH port ${PORT_SSH_DEFAULT} is still listening! Investigating socket vs service..."
         # In case both socket and service were active, ensure service is reloaded
-        systemctl stop ssh.service 2>/dev/null || true
-        systemctl restart ssh.socket 2>/dev/null || true
+        systemctl stop ssh.service 2> /dev/null || true
+        systemctl restart ssh.socket 2> /dev/null || true
     fi
 
     log_success "OpenSSH hardened: Listening on port ${TARGET_SSH_PORT} (legacy port ${PORT_SSH_DEFAULT} disabled)."

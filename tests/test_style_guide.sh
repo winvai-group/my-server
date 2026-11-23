@@ -16,9 +16,9 @@ run_style_tests() {
     echo "=== Running Google Shell Style Guide Compliance Tests ==="
 
     local script_list=()
-    mapfile -t script_list < <(cd "${REPO_ROOT}" && find . -maxdepth 3 -name "*.sh" -not -path "./.*/*" | sed 's|^\./||' | sort)
+    mapfile -t script_list < <(cd "${REPO_ROOT}" && find . -maxdepth 3 -name "*.sh" -not -path "./.*/*" -not -path "./coverage/*" | sed 's|^\./||' | sort)
 
-    if (( ${#script_list[@]} > 0 )); then
+    if ((${#script_list[@]} > 0)); then
         log_test_pass "Discovered ${#script_list[@]} shell scripts in workspace to validate"
     else
         log_test_fail "Discovered shell scripts in workspace to validate" "No scripts found"
@@ -35,7 +35,7 @@ run_style_tests() {
 
         # Test 2: Bash syntax validation
         local syntax_status=0
-        bash -n "${script_path}" >/dev/null 2>&1 || syntax_status=$?
+        bash -n "${script_path}" > /dev/null 2>&1 || syntax_status=$?
         assert_equals 0 "${syntax_status}" \
             "${rel_path}: Bash syntax validation (bash -n) passed"
 
@@ -78,6 +78,7 @@ run_style_tests() {
         # Test 7: Prohibition of unseparated local command substitutions
         # Google Style: Declaration and assignment must be on separate lines when
         # assigned from $(...) to avoid masking return status.
+        # shellcheck disable=SC2016
         local unseparated_subst_count
         unseparated_subst_count="$(grep -cE '^[[:space:]]*local[[:space:]]+[a-zA-Z0-9_]+=.*\$(\(|\[)' "${script_path}" || true)"
         assert_equals 0 "${unseparated_subst_count}" \
@@ -102,5 +103,5 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     run_style_tests
     echo ""
     echo "Style Guide Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
-    (( TEST_FAILED == 0 )) || exit 1
+    ((TEST_FAILED == 0)) || exit 1
 fi

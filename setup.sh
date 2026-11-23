@@ -100,7 +100,7 @@ parse_arguments() {
                 TARGET_PHASE="$2"
                 shift 2
                 ;;
-            -h|--help)
+            -h | --help)
                 print_usage
                 exit "${EXIT_SUCCESS}"
                 ;;
@@ -114,10 +114,10 @@ parse_arguments() {
 
     # Validate mutually exclusive action flags
     local action_count=0
-    (( TARGET_PHASE != 0 )) && action_count=$((action_count + 1))
+    ((TARGET_PHASE != 0)) && action_count=$((action_count + 1))
     [[ "${RUN_VERIFY_ONLY}" == "true" ]] && action_count=$((action_count + 1))
     [[ -n "${ROLLBACK_DIR}" ]] && action_count=$((action_count + 1))
-    if (( action_count > 1 )); then
+    if ((action_count > 1)); then
         log_error "Options --phase, --verify, and --rollback are mutually exclusive."
         print_usage
         exit "${EXIT_ERR_ARGS}"
@@ -125,7 +125,7 @@ parse_arguments() {
 }
 
 check_root_privilege() {
-    if (( EUID != 0 )); then
+    if ((EUID != 0)); then
         log_fatal "Root privilege required. Please execute this script with sudo or as root."
     fi
 }
@@ -167,7 +167,7 @@ main() {
         log_info "Web Primary Domain     : ${PRIMARY_DOMAIN}"
         log_info "DoH Upstream Servers   : ${DOH_UPSTREAM_SERVERS}"
         log_info "Backup Repository      : ${RESTIC_REPOSITORY}"
-        if (( TARGET_PHASE == 0 )); then
+        if ((TARGET_PHASE == 0)); then
             log_info "Execution Plan         : Phases 1 through 6 will be executed."
         else
             log_info "Execution Plan         : Phase ${TARGET_PHASE} will be executed."
@@ -183,32 +183,32 @@ main() {
     init_backup_directory
 
     # 7. Execute Phases
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 1 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 1)); then
         run_phase1_iam
     fi
 
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 2 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 2)); then
         run_phase2_ssh
     fi
 
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 3 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 3)); then
         run_phase3_perimeter
     fi
 
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 4 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 4)); then
         run_phase4_kernel
     fi
 
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 5 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 5)); then
         run_phase5_doh_nginx
     fi
 
-    if (( TARGET_PHASE == 0 || TARGET_PHASE == 6 )); then
+    if ((TARGET_PHASE == 0 || TARGET_PHASE == 6)); then
         run_phase6_audit
     fi
 
     # 8. Run Automated Verification Suite (if full execution)
-    if (( TARGET_PHASE == 0 )); then
+    if ((TARGET_PHASE == 0)); then
         log_info "Running post-hardening compliance verification..."
         run_verification_suite
         log_success "Linux Hardening & Setup completed successfully!"

@@ -68,28 +68,14 @@ for distro in "${REQUIRED_DISTRO_NAMES[@]}"; do
 done
 
 # 4. Check Key Configuration Variables from server.conf.example
-KEY_CONF_VARS=(
-    "SERVER_IP"
-    "TARGET_SSH_PORT"
-    "TARGET_ADMIN_USER"
-    "PRIMARY_DOMAIN"
-    "NGINX_BACKEND_PORT"
-    "DOH_UPSTREAM_SERVERS"
-)
-
-for var_name in "${KEY_CONF_VARS[@]}"; do
-    if ! grep -q "${var_name}" "${DOC_EN}"; then
-        log_warn "README.md does not document key config variable: ${var_name}"
+if [[ -x "${SCRIPT_DIR}/sync-docs.sh" ]]; then
+    if ! "${SCRIPT_DIR}/sync-docs.sh" --check; then
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
-    if ! grep -q "${var_name}" "${DOC_RU}"; then
-        log_warn "README_RU.md does not document key config variable: ${var_name}"
-        VIOLATIONS=$((VIOLATIONS + 1))
-    fi
-done
+fi
 
 # 5. Git Pre-Commit Sync Invariant Check (if in a git repository)
-if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
     # Check if code files are staged/modified while docs are untouched
     code_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'lib/*.sh' 'deploy.sh' 'setup.sh' 'templates/*' || true)"
     doc_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'README.md' 'README_RU.md' || true)"

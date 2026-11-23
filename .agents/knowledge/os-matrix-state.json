@@ -1,86 +1,86 @@
 {
-  "last_updated": "2026-11-23T17:23:16Z",
-  "commit_sha": "d381cc57e6aefb3876a033b9ef5af0e48ea846bc",
+  "last_updated": "2026-11-23T20:15:56Z",
+  "commit_sha": "49da8bb2055cd33eaa123768167cf574d085015b",
   "targets": {
     "ubuntu-22.04": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:45Z",
       "notes": "Ubuntu 22.04 LTS",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in ubuntu:22.04"
     },
     "ubuntu-24.04": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:46Z",
       "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in ubuntu:24.04"
     },
     "ubuntu-26.04": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:47Z",
       "notes": "Ubuntu 26.04 LTS",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in ubuntu:rolling"
     },
     "debian-11": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:48Z",
       "notes": "Debian 11 (Bullseye)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in debian:11-slim"
     },
     "debian-12": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:49Z",
       "notes": "Debian 12 (Bookworm - missing rsyslog)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in debian:12-slim"
     },
     "debian-13": {
       "family": "debian",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:50Z",
       "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in debian:testing-slim"
     },
     "almalinux-9": {
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:52Z",
       "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in almalinux:9"
     },
     "almalinux-10.2": {
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:53Z",
       "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in almalinux:10-kitten"
     },
     "centos-9-stream": {
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:55Z",
       "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in quay.io/centos/centos:stream9"
     },
     "fedora-45": {
       "family": "rhel",
       "tested": true,
       "status": "PASS",
-      "last_run": "2026-11-23T17:23:16Z",
+      "last_run": "2026-11-23T20:15:56Z",
       "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)",
-      "details": "Dual branch workflow and CI/CD quality gate verification"
+      "details": "Containerized smoke dry-run passed in fedora:latest"
     }
   }
 }

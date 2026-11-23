@@ -19,7 +19,8 @@ EXPLICIT_VERSION=""
 CREATE_TAG=false
 
 usage() {
-    cat <<EOF
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
 Usage: $0 [OPTIONS]
 
 Options:
@@ -33,7 +34,7 @@ Examples:
   $0 --bump patch --tag
   $0 --set 1.2.0 --tag
 EOF
-    exit "${EXIT_CODE_INVALID_ARGS}"
+    exit "${exit_code}"
 }
 
 get_current_version() {
@@ -81,28 +82,28 @@ bump_semver() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -b|--bump)
+        -b | --bump)
             BUMP_TYPE="$2"
             shift 2
             ;;
-        -s|--set)
+        -s | --set)
             EXPLICIT_VERSION="$2"
             shift 2
             ;;
-        -t|--tag)
+        -t | --tag)
             CREATE_TAG=true
             shift 1
             ;;
-        -c|--current)
+        -c | --current)
             get_current_version
             exit "${EXIT_CODE_SUCCESS}"
             ;;
-        -h|--help)
-            usage
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
             ;;
         *)
             log_error "Unknown option: $1"
-            usage
+            usage "${EXIT_CODE_INVALID_ARGS}"
             ;;
     esac
 done
@@ -125,7 +126,7 @@ if [[ "${NEW_VER}" != "${CURRENT_VER}" || ! -f "${VERSION_FILE}" ]]; then
     # Update CHANGELOG.md
     DATE_STR="$(date -u +'%Y-%m-%d')"
     if [[ ! -f "${CHANGELOG_FILE}" ]]; then
-        cat <<EOF > "${CHANGELOG_FILE}"
+        cat << EOF > "${CHANGELOG_FILE}"
 # Changelog
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
@@ -163,7 +164,7 @@ with open(cl_path, 'w', encoding='utf-8') as f:
     log_success "Updated ${CHANGELOG_FILE}"
 
     # Stage and commit updated release files if inside git repository
-    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
+    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
         git -C "${REPO_ROOT}" add "${VERSION_FILE}" "${CHANGELOG_FILE}"
         log_success "Staged ${VERSION_FILE} and ${CHANGELOG_FILE} in git index"
         if ! git -C "${REPO_ROOT}" diff --cached --quiet; then
@@ -176,7 +177,7 @@ fi
 if [[ "${CREATE_TAG}" == true ]]; then
     TAG_NAME="v${NEW_VER}"
     log_info "Creating Git release tag: ${TAG_NAME}"
-    if git -C "${REPO_ROOT}" tag -l | grep -q "^${TAG_NAME}$"; then
+    if [[ -n "$(git -C "${REPO_ROOT}" tag -l "${TAG_NAME}")" ]]; then
         log_warn "Git tag ${TAG_NAME} already exists."
     else
         git -C "${REPO_ROOT}" tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"

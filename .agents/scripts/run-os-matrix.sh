@@ -19,7 +19,8 @@ RECORD_DETAILS=""
 DRY_RUN=false
 
 usage() {
-    cat <<EOF
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
 Usage: $0 [OPTIONS]
 
 Options:
@@ -34,47 +35,47 @@ Supported OS Targets:
   Debian/Ubuntu: ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, debian-11, debian-12, debian-13
   RHEL/Fedora:   almalinux-9, almalinux-10.2, centos-9-stream, fedora-45
 EOF
-    exit "${EXIT_CODE_INVALID_ARGS}"
+    exit "${exit_code}"
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -t|--target)
+        -t | --target)
             TARGET_OS="$2"
             shift 2
             ;;
-        -r|--record)
+        -r | --record)
             RECORD_STATUS="$2"
             shift 2
             ;;
-        -d|--details)
+        -d | --details)
             RECORD_DETAILS="$2"
             shift 2
             ;;
-        -n|--dry-run)
+        -n | --dry-run)
             DRY_RUN=true
             shift 1
             ;;
-        -l|--list)
+        -l | --list)
             echo "Required OS Targets:"
             for t in "${REQUIRED_OS_TARGETS[@]}"; do
                 echo " - ${t}"
             done
             exit "${EXIT_CODE_SUCCESS}"
             ;;
-        -h|--help)
-            usage
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
             ;;
         *)
             log_error "Unknown option: $1"
-            usage
+            usage "${EXIT_CODE_INVALID_ARGS}"
             ;;
     esac
 done
 
 init_matrix_state_if_missing
 
-CURRENT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo "working-tree")"
+CURRENT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2> /dev/null || echo "working-tree")"
 
 # Record manual or orchestrated result directly
 if [[ -n "${TARGET_OS}" && -n "${RECORD_STATUS}" ]]; then

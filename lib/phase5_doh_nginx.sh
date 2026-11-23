@@ -23,12 +23,12 @@ run_phase5_doh_nginx() {
     if [[ "${OS_FAMILY}" == "debian" ]]; then
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
         local dns_pkg="bind9-dnsutils"
-        if ! apt-cache show bind9-dnsutils &>/dev/null; then
+        if ! apt-cache show bind9-dnsutils &> /dev/null; then
             dns_pkg="dnsutils"
         fi
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
             -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
-        if apt-cache show dnscrypt-proxy &>/dev/null; then
+        if apt-cache show dnscrypt-proxy &> /dev/null; then
             wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
             DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
                 -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" dnscrypt-proxy
@@ -36,33 +36,33 @@ run_phase5_doh_nginx() {
     else
         ensure_functional_dns
         fix_centos_stream_mirrors
-        if ! rpm -q epel-release &>/dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+        if ! rpm -q epel-release &> /dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null || true
         fi
         if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
             log_warn "Initial installation failed. Re-validating DNS and retrying dnscrypt-proxy and dependencies..."
             ensure_functional_dns
             fix_centos_stream_mirrors
-            "${PACKAGE_MANAGER}" clean expire-cache 2>/dev/null || true
+            "${PACKAGE_MANAGER}" clean expire-cache 2> /dev/null || true
             if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
                 enable_centos_stream_direct_mirrors
-                "${PACKAGE_MANAGER}" clean all 2>/dev/null || true
+                "${PACKAGE_MANAGER}" clean all 2> /dev/null || true
                 timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
             fi
         fi
     fi
 
     # Upstream binary installation fallback if package is absent in current distro repositories (e.g. Debian 12 Bookworm)
-    if ! command -v dnscrypt-proxy &>/dev/null; then
+    if ! command -v dnscrypt-proxy &> /dev/null; then
         log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
         local tmp_doh_dir="/tmp/dnscrypt-install-$$"
         mkdir -p "${tmp_doh_dir}"
         local arch="x86_64"
         case "$(uname -m)" in
-            x86_64|amd64) arch="x86_64" ;;
-            aarch64|arm64) arch="arm64" ;;
-            armv7l|armhf) arch="arm" ;;
-            i386|i686) arch="i386" ;;
+            x86_64 | amd64) arch="x86_64" ;;
+            aarch64 | arm64) arch="arm64" ;;
+            armv7l | armhf) arch="arm" ;;
+            i386 | i686) arch="i386" ;;
         esac
         local doh_tar="dnscrypt-proxy-linux_${arch}-${DNSCRYPT_UPSTREAM_VERSION}.tar.gz"
         local doh_url="https://github.com/DNSCrypt/dnscrypt-proxy/releases/download/${DNSCRYPT_UPSTREAM_VERSION}/${doh_tar}"
@@ -120,14 +120,14 @@ EOF
         -e "s|{{DOH_BOOTSTRAP_RESOLVERS}}|${bootstrap_formatted}|g" \
         "${dnscrypt_template}" > "${dnscrypt_conf}"
 
-    if [[ "${OS_FAMILY}" == "rhel" ]] || ! systemctl list-unit-files dnscrypt-proxy.socket &>/dev/null; then
+    if [[ "${OS_FAMILY}" == "rhel" ]] || ! systemctl list-unit-files dnscrypt-proxy.socket &> /dev/null; then
         sed -i "s|^listen_addresses = \[\]|listen_addresses = ['${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}']|" "${dnscrypt_conf}"
     fi
 
     chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_conf}"
 
     # Clean integration with systemd-resolved
-    if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+    if systemctl is-active --quiet systemd-resolved 2> /dev/null; then
         log_info "Configuring systemd-resolved stub listener to avoid port 53 collision..."
         local resolved_dropin_dir="/etc/systemd/resolved.conf.d"
         local resolved_dropin="${resolved_dropin_dir}/99-hardening.conf"
@@ -145,7 +145,7 @@ EOF
     fi
 
     # Configure socket override if dnscrypt-proxy.socket exists (Debian/Ubuntu socket activation)
-    if systemctl list-unit-files dnscrypt-proxy.socket &>/dev/null; then
+    if systemctl list-unit-files dnscrypt-proxy.socket &> /dev/null; then
         local dnscrypt_socket_dropin="/etc/systemd/system/dnscrypt-proxy.socket.d/override.conf"
         mkdir -p "/etc/systemd/system/dnscrypt-proxy.socket.d"
         cat << EOF > "${dnscrypt_socket_dropin}"
@@ -157,17 +157,17 @@ ListenDatagram=${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}
 EOF
         chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_socket_dropin}"
         systemctl daemon-reload
-        systemctl restart dnscrypt-proxy.socket 2>/dev/null || true
+        systemctl restart dnscrypt-proxy.socket 2> /dev/null || true
     fi
 
     # Disable dnscrypt-proxy-resolvconf.service if present to prevent systemctl invoke errors
-    systemctl disable --now dnscrypt-proxy-resolvconf.service 2>/dev/null || true
+    systemctl disable --now dnscrypt-proxy-resolvconf.service 2> /dev/null || true
 
     systemctl enable dnscrypt-proxy.service
     systemctl restart dnscrypt-proxy.service
 
     # Prevent NetworkManager from overwriting /etc/resolv.conf on Debian/RHEL systems
-    if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+    if systemctl is-active --quiet NetworkManager 2> /dev/null; then
         local nm_conf_dir="/etc/NetworkManager/conf.d"
         local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
         mkdir -p "${nm_conf_dir}"
@@ -177,7 +177,7 @@ EOF
 dns=none
 EOF
         chmod "${PERM_PUBLIC_CONFIG}" "${nm_dns_conf}"
-        systemctl reload NetworkManager 2>/dev/null || true
+        systemctl reload NetworkManager 2> /dev/null || true
     fi
 
     # Safely point /etc/resolv.conf to loopback DoH
@@ -194,8 +194,8 @@ EOF
     # Wait for DoH resolver to initialize
     log_info "Verifying local DoH resolution on ${LOOPBACK_IPV4} prior to egress block..."
     local doh_ok=false
-    for ((i=1; i<=MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
-        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &>/dev/null; then
+    for ((i = 1; i <= MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
+        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
             doh_ok=true
             break
         fi
@@ -220,14 +220,14 @@ EOF
         # Allow bootstrap resolvers for initial DoH TLS bootstrap
         for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
             local res_ip="${resolver%%:*}"
-            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2>/dev/null || true
-            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2>/dev/null || true
+            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
+            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
         done
 
         if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
             log_info "Allowing exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2>/dev/null || true
-            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2>/dev/null || true
+            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2> /dev/null || true
+            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2> /dev/null || true
         fi
 
         ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
@@ -237,29 +237,29 @@ EOF
 
     elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
         log_info "Configuring firewalld egress policy to block outbound plaintext DNS..."
-        firewall-cmd --permanent --new-policy=egress-dns-block 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --set-target=CONTINUE 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-ingress-zone=HOST 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-egress-zone=ANY 2>/dev/null || true
+        firewall-cmd --permanent --new-policy=egress-dns-block 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --set-target=CONTINUE 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-ingress-zone=HOST 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-egress-zone=ANY 2> /dev/null || true
 
         # Allow bootstrap resolvers for initial DoH TLS bootstrap
         for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
             local res_ip="${resolver%%:*}"
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2>/dev/null || true
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2>/dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2> /dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2> /dev/null || true
         done
 
         if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
             log_info "Allowing firewalld exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2>/dev/null || true
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2>/dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2> /dev/null || true
+            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2> /dev/null || true
         fi
 
         # Drop all other outbound plaintext port 53 traffic to non-loopback destinations
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2>/dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2>/dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2> /dev/null || true
+        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2> /dev/null || true
         firewall-cmd --reload
         log_success "firewalld egress block applied via native policy."
     fi
@@ -270,15 +270,15 @@ EOF
     log_info "Verifying Mandatory Access Control (MAC) and hardening /dev/shm..."
 
     if [[ "${MAC_TOOL}" == "apparmor" ]]; then
-        if command -v aa-status &>/dev/null; then
-            log_info "AppArmor profiles active: $(aa-status --profiled 2>/dev/null || echo 'active')"
+        if command -v aa-status &> /dev/null; then
+            log_info "AppArmor profiles active: $(aa-status --profiled 2> /dev/null || echo 'active')"
         fi
     elif [[ "${MAC_TOOL}" == "selinux" ]]; then
         if [[ -f /etc/selinux/config ]]; then
             backup_config_file "/etc/selinux/config"
-            sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config 2>/dev/null || true
+            sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config 2> /dev/null || true
         fi
-        if command -v sestatus &>/dev/null; then
+        if command -v sestatus &> /dev/null; then
             log_info "SELinux status: $(sestatus | grep 'SELinux status' | awk '{print $3}')"
         fi
     fi
@@ -292,7 +292,7 @@ EOF
     else
         sed -i -E 's|^[[:space:]]*tmpfs[[:space:]]+/dev/shm.*|tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0|' "${fstab}"
     fi
-    mount -o remount,nodev,nosuid,noexec /dev/shm 2>/dev/null || true
+    mount -o remount,nodev,nosuid,noexec /dev/shm 2> /dev/null || true
     log_success "/dev/shm hardened with nodev, nosuid, noexec."
 
     # Inspect /tmp
@@ -307,19 +307,19 @@ EOF
     log_info "Configuring hardened Nginx reverse proxy..."
 
     if [[ "${OS_FAMILY}" == "rhel" ]]; then
-        setsebool -P httpd_can_network_connect 1 2>/dev/null || true
+        setsebool -P httpd_can_network_connect 1 2> /dev/null || true
     fi
 
     # Clean default directives from main nginx.conf and tune worker capacity (CVE-2026-123633)
     local main_nginx_conf="/etc/nginx/nginx.conf"
     if [[ -f "${main_nginx_conf}" ]]; then
         backup_config_file "${main_nginx_conf}"
-        sed -i -E 's/^[[:space:]]*server_tokens[[:space:]]+/#server_tokens /' "${main_nginx_conf}" 2>/dev/null || true
-        sed -i -E 's/^[[:space:]]*ssl_protocols[[:space:]]+/#ssl_protocols /' "${main_nginx_conf}" 2>/dev/null || true
-        sed -i -E 's/^[[:space:]]*ssl_prefer_server_ciphers[[:space:]]+/#ssl_prefer_server_ciphers /' "${main_nginx_conf}" 2>/dev/null || true
-        sed -i -E 's/^[[:space:]]*keepalive_timeout[[:space:]]+/#keepalive_timeout /' "${main_nginx_conf}" 2>/dev/null || true
-        sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2>/dev/null || true
-        sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2>/dev/null || true
+        sed -i -E 's/^[[:space:]]*server_tokens[[:space:]]+/#server_tokens /' "${main_nginx_conf}" 2> /dev/null || true
+        sed -i -E 's/^[[:space:]]*ssl_protocols[[:space:]]+/#ssl_protocols /' "${main_nginx_conf}" 2> /dev/null || true
+        sed -i -E 's/^[[:space:]]*ssl_prefer_server_ciphers[[:space:]]+/#ssl_prefer_server_ciphers /' "${main_nginx_conf}" 2> /dev/null || true
+        sed -i -E 's/^[[:space:]]*keepalive_timeout[[:space:]]+/#keepalive_timeout /' "${main_nginx_conf}" 2> /dev/null || true
+        sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2> /dev/null || true
+        sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2> /dev/null || true
         # In RHEL/CentOS, safely comment out default inline server block inside nginx.conf
         local nginx_tmp
         nginx_tmp="$(mktemp "${main_nginx_conf}.XXXXXX")"
@@ -394,19 +394,19 @@ EOF
         log_info "Generating temporary self-signed TLS certificate for ${PRIMARY_DOMAIN}..."
         openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
             -keyout "${ssl_key_path}" -out "${ssl_cert_path}" \
-            -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" >/dev/null 2>&1
+            -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" > /dev/null 2>&1
         chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
         chmod "${PERM_PUBLIC_CONFIG}" "${ssl_cert_path}"
-        if command -v restorecon &>/dev/null; then
-            restorecon -Rv /etc/ssl 2>/dev/null || true
+        if command -v restorecon &> /dev/null; then
+            restorecon -Rv /etc/ssl 2> /dev/null || true
         fi
     fi
 
     # Ensure ACME webroot directory exists with correct permissions
     mkdir -p /var/www/html
     chmod 755 /var/www/html
-    if [[ "${OS_FAMILY}" == "rhel" ]] && command -v restorecon &>/dev/null; then
-        restorecon -Rv /var/www/html 2>/dev/null || true
+    if [[ "${OS_FAMILY}" == "rhel" ]] && command -v restorecon &> /dev/null; then
+        restorecon -Rv /var/www/html 2> /dev/null || true
     fi
 
     # Deploy Sites
@@ -417,7 +417,7 @@ EOF
         # Debian/Ubuntu layout
         site_http_target="/etc/nginx/sites-available/hardening-http.conf"
         site_https_target="/etc/nginx/sites-available/hardening-https.conf"
-        rm -f /etc/nginx/sites-enabled/default 2>/dev/null || true
+        rm -f /etc/nginx/sites-enabled/default 2> /dev/null || true
     fi
 
     backup_config_file "${site_http_target}"
@@ -435,8 +435,8 @@ EOF
     nginx_patch="${nginx_patch:-0}"
 
     local catchall_ssl_block
-    if [[ -n "${nginx_major}" && -n "${nginx_minor}" ]] && \
-       (( nginx_major > 1 || ( nginx_major == 1 && nginx_minor >= 20 ) || ( nginx_major == 1 && nginx_minor == 19 && nginx_patch >= 4 ) )); then
+    if [[ -n "${nginx_major}" && -n "${nginx_minor}" ]] \
+        && ((nginx_major > 1 || (nginx_major == 1 && nginx_minor >= 20) || (nginx_major == 1 && nginx_minor == 19 && nginx_patch >= 4))); then
         catchall_ssl_block="    ssl_reject_handshake on;"
     else
         log_info "Nginx version ${nginx_ver:-unknown} (< 1.19.4) detected: configuring certificate fallback with return 444."
@@ -482,7 +482,7 @@ EOF
     log_info "Testing Nginx syntax..."
     if ! nginx -t; then
         log_error "Nginx syntax test failed!"
-        rm -f "${nginx_hardening_conf}" "${site_http_target}" "${site_https_target}" "${headers_snippet}" 2>/dev/null || true
+        rm -f "${nginx_hardening_conf}" "${site_http_target}" "${site_https_target}" "${headers_snippet}" 2> /dev/null || true
         restore_backup "${BACKUP_RUN_DIR}"
         log_fatal "Aborting due to Nginx syntax error."
     fi

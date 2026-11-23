@@ -103,7 +103,7 @@ EOF
         "get_user_home: correctly resolves '/root' for user 'root' without eval"
 
     local missing_home_exit=0
-    get_user_home "non_existent_user_99999" >/dev/null 2>&1 || missing_home_exit=$?
+    get_user_home "non_existent_user_99999" > /dev/null 2>&1 || missing_home_exit=$?
     assert_equals 1 "${missing_home_exit}" \
         "get_user_home: correctly returns exit code 1 for non-existent user"
 
@@ -115,5 +115,5 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     run_iam_tests
     echo ""
     echo "IAM Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
-    (( TEST_FAILED == 0 )) || exit 1
+    ((TEST_FAILED == 0)) || exit 1
 fi

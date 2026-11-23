@@ -20,7 +20,8 @@ QUIRK_DESC=""
 QUIRK_FIX=""
 
 usage() {
-    cat <<EOF
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
 Usage: $0 [OPTIONS]
 
 Options:
@@ -35,7 +36,7 @@ Example:
      --desc "New socket activation policy requires aa-complain profile reload" \
      --fix "Invoke aa-enforce /etc/apparmor.d/usr.sbin.sshd after port update"
 EOF
-    exit "${EXIT_CODE_INVALID_ARGS}"
+    exit "${exit_code}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -56,12 +57,12 @@ while [[ $# -gt 0 ]]; do
             QUIRK_FIX="$2"
             shift 2
             ;;
-        -h|--help)
-            usage
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
             ;;
         *)
             log_error "Unknown option: $1"
-            usage
+            usage "${EXIT_CODE_INVALID_ARGS}"
             ;;
     esac
 done
@@ -73,7 +74,7 @@ fi
 mkdir -p "${KNOWLEDGE_DIR}"
 
 if [[ ! -f "${QUIRKS_FILE}" ]]; then
-    cat <<EOF > "${QUIRKS_FILE}"
+    cat << EOF > "${QUIRKS_FILE}"
 # Linux Distribution Nuances & Hardening Quirks Knowledge Base
 
 This document serves as persistent operational memory for AI agents and human engineers.
@@ -85,7 +86,7 @@ fi
 
 DATE_STR="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
 
-cat <<EOF >> "${QUIRKS_FILE}"
+cat << EOF >> "${QUIRKS_FILE}"
 ---
 
 ### [${DISTRO}] ${QUIRK_TITLE}

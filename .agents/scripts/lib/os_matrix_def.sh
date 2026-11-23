@@ -6,7 +6,7 @@
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_OS_MATRIX_LOADED:-}" ]]; then
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _AGENTS_LIB_OS_MATRIX_LOADED=1
 
@@ -45,7 +45,7 @@ init_matrix_state_if_missing() {
     fi
 
     if [[ ! -f "${state_file}" ]]; then
-        cat <<EOF > "${state_file}"
+        cat << EOF > "${state_file}"
 {
   "last_updated": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
   "commit_sha": "",

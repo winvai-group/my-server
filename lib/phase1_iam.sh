@@ -22,11 +22,11 @@ run_phase1_iam() {
     ensure_sufficient_swap
 
     # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
-    if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
-        if firewall-cmd --get-policies 2>/dev/null | grep -qw "egress-dns-block"; then
+    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
+        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
             log_info "Removing lingering egress DNS block policy prior to package operations..."
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2>/dev/null || true
-            firewall-cmd --reload 2>/dev/null || true
+            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
+            firewall-cmd --reload 2> /dev/null || true
         fi
     fi
 
@@ -41,7 +41,7 @@ run_phase1_iam() {
         export NEEDRESTART_SUSPEND=1
 
         # Prevent background update services from locking dpkg during installation
-        systemctl stop unattended-upgrades.service apt-daily.service apt-daily.timer apt-daily-upgrade.service apt-daily-upgrade.timer 2>/dev/null || true
+        systemctl stop unattended-upgrades.service apt-daily.service apt-daily.timer apt-daily-upgrade.service apt-daily-upgrade.timer 2> /dev/null || true
 
         # Wait for any active background apt locks to release
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
@@ -58,7 +58,7 @@ EOF
             created_policy=true
         fi
 
-        DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
+        DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
         timeout "${APT_TIMEOUT_SEC}s" apt-get -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" update -y
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y \
             -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
@@ -82,7 +82,7 @@ APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 EOF
         chmod "${PERM_PUBLIC_CONFIG}" "${auto_upgrades_file}"
-        systemctl enable unattended-upgrades.service 2>/dev/null || true
+        systemctl enable unattended-upgrades.service 2> /dev/null || true
 
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
         # Ensure working DNS and repository mirrors
@@ -90,26 +90,26 @@ EOF
         fix_centos_stream_mirrors
 
         # Wait for cloud-init if active to avoid lock collisions or service restarts
-        if command -v cloud-init &>/dev/null; then
+        if command -v cloud-init &> /dev/null; then
             log_info "Checking cloud-init completion status..."
-            timeout "${CLOUD_INIT_TIMEOUT_SEC}s" cloud-init status --wait 2>/dev/null || true
+            timeout "${CLOUD_INIT_TIMEOUT_SEC}s" cloud-init status --wait 2> /dev/null || true
             log_success "cloud-init status check completed."
         fi
-        systemctl stop packagekit 2>/dev/null || true
+        systemctl stop packagekit 2> /dev/null || true
 
         log_info "Ensuring EPEL repository is enabled on RHEL family..."
-        if ! rpm -q epel-release &>/dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || \
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VERSION_ID%%.*}.noarch.rpm" 2>/dev/null || true
+        if ! rpm -q epel-release &> /dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null \
+                || timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VERSION_ID%%.*}.noarch.rpm" 2> /dev/null || true
         fi
 
-        if command -v crb >/dev/null 2>&1; then
-            crb enable 2>/dev/null || true
+        if command -v crb > /dev/null 2>&1; then
+            crb enable 2> /dev/null || true
         fi
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
-            dnf5 config-manager setopt crb.enabled=1 2>/dev/null || true
+            dnf5 config-manager setopt crb.enabled=1 2> /dev/null || true
         else
-            dnf config-manager --set-enabled crb 2>/dev/null || true
+            dnf config-manager --set-enabled crb 2> /dev/null || true
         fi
 
         local dnf_cmd="${PACKAGE_MANAGER}"
@@ -120,12 +120,12 @@ EOF
             log_warn "Standard upgrade attempt failed on ${OS_ID}. Refreshing DNS, validating mirrors, and retrying..."
             ensure_functional_dns
             fix_centos_stream_mirrors
-            "${dnf_cmd}" clean expire-cache 2>/dev/null || true
+            "${dnf_cmd}" clean expire-cache 2> /dev/null || true
             if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade --refresh; then
                 log_warn "Second upgrade attempt failed. Applying direct upstream mirror fallback..."
                 ensure_functional_dns
                 enable_centos_stream_direct_mirrors
-                "${dnf_cmd}" clean all 2>/dev/null || true
+                "${dnf_cmd}" clean all 2> /dev/null || true
                 timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade || {
                     log_fatal "Package upgrade failed on ${OS_ID} after DNS recovery and mirror fallback."
                 }
@@ -145,10 +145,10 @@ EOF
             log_warn "Initial package installation failed. Retrying with refreshed DNS and cache..."
             ensure_functional_dns
             fix_centos_stream_mirrors
-            "${dnf_cmd}" clean expire-cache 2>/dev/null || true
+            "${dnf_cmd}" clean expire-cache 2> /dev/null || true
             if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"; then
                 enable_centos_stream_direct_mirrors
-                "${dnf_cmd}" clean all 2>/dev/null || true
+                "${dnf_cmd}" clean all 2> /dev/null || true
                 timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"
             fi
         fi
@@ -156,12 +156,12 @@ EOF
         if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
             local auto_conf="/etc/dnf/automatic.conf"
             if [[ ! -f "${auto_conf}" && -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" ]]; then
-                cp -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" "${auto_conf}" 2>/dev/null || true
+                cp -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" "${auto_conf}" 2> /dev/null || true
             fi
             if [[ -f "${auto_conf}" ]]; then
                 backup_config_file "${auto_conf}"
-                sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
-                sed -i 's/^apply_updates[[:space:]]*=[[:space:]]*false/apply_updates = true/' "${auto_conf}" 2>/dev/null || true
+                sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2> /dev/null || true
+                sed -i 's/^apply_updates[[:space:]]*=[[:space:]]*false/apply_updates = true/' "${auto_conf}" 2> /dev/null || true
             else
                 backup_config_file "${auto_conf}"
                 cat << 'EOF' > "${auto_conf}"
@@ -173,22 +173,22 @@ EOF
                 chmod "${PERM_PUBLIC_CONFIG}" "${auto_conf}"
             fi
 
-            if systemctl list-unit-files dnf5-automatic.timer &>/dev/null; then
+            if systemctl list-unit-files dnf5-automatic.timer &> /dev/null; then
                 systemctl enable --now dnf5-automatic.timer
             else
-                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2>/dev/null || true
+                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2> /dev/null || true
             fi
         else
             local auto_conf="/etc/dnf/automatic.conf"
             backup_config_file "${auto_conf}"
-            sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2>/dev/null || true
+            sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2> /dev/null || true
 
-            if systemctl list-unit-files dnf-automatic-install.timer &>/dev/null; then
+            if systemctl list-unit-files dnf-automatic-install.timer &> /dev/null; then
                 systemctl enable --now dnf-automatic-install.timer
-            elif systemctl list-unit-files dnf-automatic.timer &>/dev/null; then
+            elif systemctl list-unit-files dnf-automatic.timer &> /dev/null; then
                 systemctl enable --now dnf-automatic.timer
             else
-                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2>/dev/null || true
+                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2> /dev/null || true
             fi
         fi
     fi
@@ -200,7 +200,7 @@ EOF
     resolve_target_admin_user "/etc/passwd"
     log_info "Provisioning hardened administrator account: ${TARGET_ADMIN_USER}..."
 
-    if ! id "${TARGET_ADMIN_USER}" &>/dev/null; then
+    if ! id "${TARGET_ADMIN_USER}" &> /dev/null; then
         log_info "Creating dedicated user ${TARGET_ADMIN_USER} with group ${ADMIN_GROUP}..."
         useradd -m -s /bin/bash -G "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
     else
@@ -232,7 +232,7 @@ EOF
     local ssh_dir="${user_home}/.ssh"
     local auth_keys="${ssh_dir}/authorized_keys"
     local user_group
-    user_group="$(id -gn "${TARGET_ADMIN_USER}" 2>/dev/null || echo "${TARGET_ADMIN_USER}")"
+    user_group="$(id -gn "${TARGET_ADMIN_USER}" 2> /dev/null || echo "${TARGET_ADMIN_USER}")"
 
     mkdir -p "${ssh_dir}"
     chmod "${PERM_SSH_DIR}" "${ssh_dir}"
@@ -253,7 +253,7 @@ EOF
 
     if [[ -n "${pubkey_to_add}" ]]; then
         # Check if already present
-        if ! grep -Fxq "${pubkey_to_add}" "${auth_keys}" 2>/dev/null; then
+        if ! grep -Fxq "${pubkey_to_add}" "${auth_keys}" 2> /dev/null; then
             echo "${pubkey_to_add}" >> "${auth_keys}"
             log_info "Added designated SSH public key to ${auth_keys}."
         else
@@ -262,7 +262,7 @@ EOF
     fi
 
     # Verify key integrity
-    if ! ssh-keygen -l -f "${auth_keys}" &>/dev/null; then
+    if ! ssh-keygen -l -f "${auth_keys}" &> /dev/null; then
         log_fatal "Anti-Lockout Validation Failed: ${auth_keys} does not contain any valid public keys!"
     fi
     log_success "SSH public key verified in ${auth_keys}."
@@ -276,7 +276,7 @@ ${TARGET_ADMIN_USER} ALL=(ALL) NOPASSWD:ALL
 Defaults:${TARGET_ADMIN_USER} !lecture, timestamp_timeout=15
 EOF
     chmod "${PERM_SUDOERS_FILE}" "${sudoers_dropin}"
-    if ! visudo -c -f "${sudoers_dropin}" &>/dev/null; then
+    if ! visudo -c -f "${sudoers_dropin}" &> /dev/null; then
         rm -f "${sudoers_dropin}"
         log_fatal "Syntax error detected in generated sudoers configuration!"
     fi
@@ -289,8 +289,8 @@ EOF
     timedatectl set-timezone "${TARGET_TIMEZONE}"
 
     if [[ "${OS_FAMILY}" == "debian" ]]; then
-        if systemctl list-unit-files systemd-timesyncd.service 2>/dev/null | grep -qw "systemd-timesyncd.service"; then
-            systemctl enable --now systemd-timesyncd.service 2>/dev/null || true
+        if systemctl list-unit-files systemd-timesyncd.service 2> /dev/null | grep -qw "systemd-timesyncd.service"; then
+            systemctl enable --now systemd-timesyncd.service 2> /dev/null || true
         else
             wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
             DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
@@ -298,10 +298,10 @@ EOF
             systemctl enable --now chrony.service
         fi
     elif [[ "${OS_FAMILY}" == "rhel" ]]; then
-        systemctl enable --now chronyd.service 2>/dev/null || true
+        systemctl enable --now chronyd.service 2> /dev/null || true
     fi
 
-    timedatectl set-ntp true 2>/dev/null || true
+    timedatectl set-ntp true 2> /dev/null || true
     log_success "Timezone set to $(timedatectl show -p Timezone --value)."
 
     # --------------------------------------------------------------------------

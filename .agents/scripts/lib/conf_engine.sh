@@ -7,7 +7,7 @@
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_CONF_ENGINE_LOADED:-}" ]]; then
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _AGENTS_LIB_CONF_ENGINE_LOADED=1
 

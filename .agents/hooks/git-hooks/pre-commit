@@ -11,7 +11,7 @@ AGENTS_SCRIPTS="${REPO_ROOT}/.agents/scripts"
 echo "=== [PRE-COMMIT HOOK] Enforcing Production Quality Gates ==="
 
 # 0. Branch Governance: Direct commits to 'main' are strictly prohibited
-CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2> /dev/null || echo "")"
 if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
     echo "=== [PRE-COMMIT HOOK ERROR] Direct commits to 'main' branch are strictly prohibited! ===" >&2
     echo "Rule violation: 'main' is canonical, immutable, and production-only." >&2
@@ -23,7 +23,7 @@ if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
 fi
 
 # 1. Validate Bash Syntax across all scripts and hooks
-if ! find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -name "*.sample" -exec bash -c '
+if ! find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" -exec bash -c '
     status=0
     for file; do
         if ! bash -n "${file}"; then
@@ -49,6 +49,16 @@ fi
 # 4. GitHub Readiness Standards
 if [[ -x "${AGENTS_SCRIPTS}/audit-github.sh" ]]; then
     "${AGENTS_SCRIPTS}/audit-github.sh"
+fi
+
+# 5. Code Formatting (shfmt Google Shell Style)
+if [[ -x "${AGENTS_SCRIPTS}/format-code.sh" ]]; then
+    "${AGENTS_SCRIPTS}/format-code.sh" --check
+fi
+
+# 6. Secret Leak Detection (Gitleaks)
+if [[ -x "${AGENTS_SCRIPTS}/audit-secrets.sh" ]]; then
+    "${AGENTS_SCRIPTS}/audit-secrets.sh" --staged
 fi
 
 echo "=== [PRE-COMMIT HOOK] All checks passed successfully! ==="

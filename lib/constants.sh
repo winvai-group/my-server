@@ -7,7 +7,7 @@
 
 # Include guard to allow safe multiple sourcing
 if [[ -n "${_LINUX_HARDENING_CONSTANTS_LOADED:-}" ]]; then
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_CONSTANTS_LOADED=1
 

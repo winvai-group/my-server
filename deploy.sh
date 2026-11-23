@@ -29,8 +29,8 @@ cleanup() {
         rm -f "${ASKPASS_SCRIPT}"
     fi
     if [[ -n "${CM_SOCK:-}" && -S "${CM_SOCK}" ]]; then
-        ssh -O exit -o "ControlPath=${CM_SOCK}" "${CONNECT_USER:-${INITIAL_USER:-unknown}}@${SERVER_IP:-unknown}" 2>/dev/null || true
-        rm -f "${CM_SOCK}" 2>/dev/null || true
+        ssh -O exit -o "ControlPath=${CM_SOCK}" "${CONNECT_USER:-${INITIAL_USER:-unknown}}@${SERVER_IP:-unknown}" 2> /dev/null || true
+        rm -f "${CM_SOCK}" 2> /dev/null || true
     fi
 }
 trap cleanup EXIT
@@ -107,7 +107,7 @@ parse_arguments() {
                 ROLLBACK_DIR="$2"
                 shift 2
                 ;;
-            -h|--help)
+            -h | --help)
                 print_usage
                 exit "${EXIT_SUCCESS}"
                 ;;
@@ -124,7 +124,7 @@ parse_arguments() {
     [[ -n "${TARGET_PHASE}" ]] && action_count=$((action_count + 1))
     [[ "${RUN_VERIFY_ONLY}" == "true" ]] && action_count=$((action_count + 1))
     [[ -n "${ROLLBACK_DIR}" ]] && action_count=$((action_count + 1))
-    if (( action_count > 1 )); then
+    if ((action_count > 1)); then
         log_error "Options --phase, --verify, and --rollback are mutually exclusive."
         print_usage
         exit "${EXIT_ERR_ARGS}"
@@ -133,13 +133,13 @@ parse_arguments() {
 
 validate_prerequisites() {
     log_info "Validating local workstation prerequisites..."
-    if ! command -v ssh &>/dev/null; then
+    if ! command -v ssh &> /dev/null; then
         log_fatal "OpenSSH client ('ssh') is not installed locally."
     fi
-    if ! command -v scp &>/dev/null; then
+    if ! command -v scp &> /dev/null; then
         log_fatal "OpenSSH copy tool ('scp') is not installed locally."
     fi
-    if ! command -v tar &>/dev/null; then
+    if ! command -v tar &> /dev/null; then
         log_fatal "Tar archiving utility ('tar') is not installed locally."
     fi
     log_success "Local prerequisites verified."
@@ -171,13 +171,13 @@ ensure_remote_prerequisites() {
 
 cleanup_stale_hostkeys() {
     if [[ -f "${HOME}/.ssh/known_hosts" && -n "${SERVER_IP:-}" ]]; then
-        ssh-keygen -R "${SERVER_IP}" >/dev/null 2>&1 || true
-        ssh-keygen -R "[${SERVER_IP}]:${TARGET_SSH_PORT:-2222}" >/dev/null 2>&1 || true
+        ssh-keygen -R "${SERVER_IP}" > /dev/null 2>&1 || true
+        ssh-keygen -R "[${SERVER_IP}]:${TARGET_SSH_PORT:-2222}" > /dev/null 2>&1 || true
         if [[ -n "${CONNECT_PORT:-}" && "${CONNECT_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
-            ssh-keygen -R "[${SERVER_IP}]:${CONNECT_PORT}" >/dev/null 2>&1 || true
+            ssh-keygen -R "[${SERVER_IP}]:${CONNECT_PORT}" > /dev/null 2>&1 || true
         fi
         if [[ -n "${INITIAL_SSH_PORT:-}" && "${INITIAL_SSH_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
-            ssh-keygen -R "[${SERVER_IP}]:${INITIAL_SSH_PORT}" >/dev/null 2>&1 || true
+            ssh-keygen -R "[${SERVER_IP}]:${INITIAL_SSH_PORT}" > /dev/null 2>&1 || true
         fi
     fi
 }
@@ -243,7 +243,7 @@ run_remote_ssh() {
         ssh_opts+=(-i "${key_file}")
     fi
 
-    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &>/dev/null; then
+    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
         timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
         timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
@@ -289,7 +289,7 @@ run_remote_scp() {
         scp_opts+=(-i "${key_file}")
     fi
 
-    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &>/dev/null; then
+    if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
         timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
         timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
@@ -330,7 +330,7 @@ main() {
         fi
 
         if [[ "$(id -u)" -ne 0 ]]; then
-            if ! command -v sudo &>/dev/null; then
+            if ! command -v sudo &> /dev/null; then
                 log_fatal "Local execution requires root privileges or 'sudo' utility."
             fi
             log_info "Elevating privileges using sudo for local execution..."
@@ -348,7 +348,7 @@ main() {
     setup_auth_wrapper
 
     # Fast port probe to immediately detect hardened port and avoid connection timeouts
-    if (( CONNECT_PORT != TARGET_SSH_PORT )); then
+    if ((CONNECT_PORT != TARGET_SSH_PORT)); then
         local probe_port_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${CONNECT_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${CONNECT_PORT} && exec 3<&-' 2>/dev/null"
         if ! eval "${probe_port_cmd}"; then
             local probe_target_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${TARGET_SSH_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${TARGET_SSH_PORT} && exec 3<&-' 2>/dev/null"
@@ -364,7 +364,7 @@ main() {
     fi
 
     log_info "Testing remote connectivity to ${CONNECT_USER}@${SERVER_IP}:${CONNECT_PORT}..."
-    if ! run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+    if ! run_remote_ssh "uname -srm" > /dev/null 2>&1; then
         local auto_switched=false
 
         # Test target admin user on current port if root connection failed
@@ -372,13 +372,13 @@ main() {
             log_warn "Connection as root to port ${CONNECT_PORT} failed. Testing '${TARGET_ADMIN_USER}' on port ${CONNECT_PORT}..."
             local orig_user="${CONNECT_USER}"
             if [[ -S "${CM_SOCK}" ]]; then
-                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2>/dev/null || true
-                rm -f "${CM_SOCK}" 2>/dev/null || true
+                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2> /dev/null || true
+                rm -f "${CM_SOCK}" 2> /dev/null || true
             fi
             CONNECT_USER="${TARGET_ADMIN_USER}"
             local prev_user_auth="${INITIAL_AUTH_METHOD}"
             INITIAL_AUTH_METHOD="ssh_key"
-            if run_remote_ssh "uname -srm" >/dev/null 2>&1; then
+            if run_remote_ssh "uname -srm" > /dev/null 2>&1; then
                 log_success "Successfully connected to port ${CONNECT_PORT} as '${CONNECT_USER}'!"
                 log_info "Auto-adjusted active connection user to '${CONNECT_USER}'."
                 auto_switched=true
@@ -389,13 +389,13 @@ main() {
         fi
 
         # If connection on current CONNECT_PORT failed, and target port is different, test if target port is responding
-        if [[ "${auto_switched}" != "true" ]] && (( CONNECT_PORT != TARGET_SSH_PORT )); then
+        if [[ "${auto_switched}" != "true" ]] && ((CONNECT_PORT != TARGET_SSH_PORT)); then
             log_warn "Connection to port ${CONNECT_PORT} failed. Testing hardened port ${TARGET_SSH_PORT}..."
             local orig_port="${CONNECT_PORT}"
             local orig_user="${CONNECT_USER}"
             if [[ -S "${CM_SOCK}" ]]; then
-                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2>/dev/null || true
-                rm -f "${CM_SOCK}" 2>/dev/null || true
+                ssh -O exit -o "ControlPath=${CM_SOCK}" "${orig_user}@${SERVER_IP}" 2> /dev/null || true
+                rm -f "${CM_SOCK}" 2> /dev/null || true
             fi
             CONNECT_PORT="${TARGET_SSH_PORT}"
 
@@ -406,7 +406,7 @@ main() {
                 INITIAL_AUTH_METHOD="ssh_key"
             fi
 
-            if run_remote_ssh "uname -srm" >/dev/null 2>&1 || { sleep 2 && run_remote_ssh "uname -srm" >/dev/null 2>&1; }; then
+            if run_remote_ssh "uname -srm" > /dev/null 2>&1 || { sleep 2 && run_remote_ssh "uname -srm" > /dev/null 2>&1; }; then
                 log_success "Successfully connected to hardened SSH port ${TARGET_SSH_PORT} as '${CONNECT_USER}'!"
                 log_info "Auto-adjusted active connection to port ${CONNECT_PORT} and user '${CONNECT_USER}'."
                 auto_switched=true
@@ -429,7 +429,7 @@ main() {
         log_info "Retaining existing user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
     else
         local remote_non_root
-        remote_non_root="$(run_remote_ssh "awk -F: '(\$3 >= 1000 && \$3 != 65534) {print \$1}' /etc/passwd" 2>/dev/null | head -n1)"
+        remote_non_root="$(run_remote_ssh "awk -F: '(\$3 >= 1000 && \$3 != 65534) {print \$1}' /etc/passwd" 2> /dev/null | head -n1)"
         if [[ -n "${remote_non_root}" ]]; then
             TARGET_ADMIN_USER="${remote_non_root}"
             log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
@@ -443,10 +443,10 @@ main() {
     if [[ "${CONNECT_USER}" != "root" ]]; then
         log_info "Verifying remote privilege escalation for user '${CONNECT_USER}'..."
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
-            if ! run_remote_ssh "sudo -n true" 2>/dev/null; then
+            if ! run_remote_ssh "sudo -n true" 2> /dev/null; then
                 local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
                 local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
-                if [[ -n "${sudo_pass}" ]] && run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
+                if [[ -n "${sudo_pass}" ]] && run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2> /dev/null; then
                     log_warn "Notice: Passwordless sudo failed, but sudo with password succeeded. Automatically adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_password'."
                     INITIAL_PRIVILEGE_ESCALATION="sudo_password"
                     SUDO_PASSWORD="${sudo_pass}"
@@ -457,7 +457,7 @@ main() {
         elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
             local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
             if [[ -z "${sudo_pass}" ]]; then
-                if run_remote_ssh "sudo -n true" 2>/dev/null; then
+                if run_remote_ssh "sudo -n true" 2> /dev/null; then
                     log_info "Notice: User '${CONNECT_USER}' has passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
                     INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
                 else
@@ -469,8 +469,8 @@ main() {
             fi
             if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
                 local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
-                if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2>/dev/null; then
-                    if run_remote_ssh "sudo -n true" 2>/dev/null; then
+                if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2> /dev/null; then
+                    if run_remote_ssh "sudo -n true" 2> /dev/null; then
                         log_info "Notice: User '${CONNECT_USER}' has passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
                         INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
                     else
@@ -574,7 +574,7 @@ main() {
     log_success "Remote setup execution finished."
 
     # Verify post-hardening connection to TARGET_SSH_PORT
-    if [[ "${RUN_VERIFY_ONLY}" != "true" && -z "${ROLLBACK_DIR}" && ( -z "${TARGET_PHASE}" || "${TARGET_PHASE}" == "2" ) ]]; then
+    if [[ "${RUN_VERIFY_ONLY}" != "true" && -z "${ROLLBACK_DIR}" && (-z "${TARGET_PHASE}" || "${TARGET_PHASE}" == "2") ]]; then
         log_info "Verifying post-hardening connection to new SSH port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}..."
         local pubkey_file="${TARGET_ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
         local privkey_file="${pubkey_file%.pub}"
@@ -600,7 +600,7 @@ main() {
                 )
             fi
             if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh "${test_ssh_opts[@]}" \
-                "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2>/dev/null; then
+                "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2> /dev/null; then
                 log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
             else
                 log_warn "Notice: Automated key test could not connect (key might require passphrase or bastion). Please test manually: ssh -p ${TARGET_SSH_PORT} ${TARGET_ADMIN_USER}@${SERVER_IP}"

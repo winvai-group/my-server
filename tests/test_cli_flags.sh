@@ -200,6 +200,44 @@ test_valid_dry_run_flags() {
     assert_match "DRY RUN SIMULATION" "${output}" "deploy.sh delegates dry run to setup.sh"
 }
 
+test_agent_scripts_cli_flags() {
+    echo "=== Running Agent Tooling CLI Flags Tests ==="
+
+    local output code
+    local scripts_to_test=(
+        ".agents/scripts/audit-magic-numbers.sh"
+        ".agents/scripts/audit-secrets.sh"
+        ".agents/scripts/configure-branch-protection.sh"
+        ".agents/scripts/format-code.sh"
+        ".agents/scripts/run-coverage.sh"
+        ".agents/scripts/run-docker-matrix.sh"
+        ".agents/scripts/sync-docs.sh"
+    )
+
+    for script_rel in "${scripts_to_test[@]}"; do
+        local script_path="${REPO_ROOT}/${script_rel}"
+        local sname
+        sname="$(basename "${script_rel}")"
+
+        # -h flag
+        code=0
+        output="$("${script_path}" -h 2>&1)" || code=$?
+        assert_equals "0" "${code}" "${sname} -h exits with code 0"
+        assert_match "Usage:" "${output}" "${sname} -h outputs usage text"
+
+        # --help flag
+        code=0
+        output="$("${script_path}" --help 2>&1)" || code=$?
+        assert_equals "0" "${code}" "${sname} --help exits with code 0"
+        assert_match "Usage:" "${output}" "${sname} --help outputs usage text"
+
+        # Invalid option (-z)
+        code=0
+        output="$("${script_path}" -z 2>&1)" || code=$?
+        assert_equals "3" "${code}" "${sname} -z exits with EXIT_CODE_INVALID_ARGS (3)"
+    done
+}
+
 main() {
     test_help_flags
     test_invalid_options
@@ -207,10 +245,11 @@ main() {
     test_phase_range_validation
     test_mutually_exclusive_flags
     test_valid_dry_run_flags
+    test_agent_scripts_cli_flags
 
     echo ""
     echo "CLI Flags Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
-    if (( TEST_FAILED > 0 )); then
+    if ((TEST_FAILED > 0)); then
         exit 1
     fi
 }

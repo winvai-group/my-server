@@ -7,7 +7,7 @@
 # Include guard
 if [[ -n "${_LINUX_HARDENING_COMMON_LOADED:-}" ]]; then
     # shellcheck disable=SC2317
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_COMMON_LOADED=1
 
@@ -59,14 +59,14 @@ log_message() {
     local log_dir
     log_dir="$(dirname "${LOG_FILE}")"
     if [[ -d "${log_dir}" && -w "${log_dir}" ]]; then
-        echo "[${timestamp}] [${level}] ${message}" >> "${LOG_FILE}" 2>/dev/null || true
+        echo "[${timestamp}] [${level}] ${message}" >> "${LOG_FILE}" 2> /dev/null || true
     fi
 }
 
-log_info()    { log_message "INFO"    "${COLOR_CYAN}"   "$@"; }
-log_warn()    { log_message "WARN"    "${COLOR_YELLOW}" "$@"; }
-log_error()   { log_message "ERROR"   "${COLOR_RED}"    "$@"; }
-log_success() { log_message "SUCCESS" "${COLOR_GREEN}"  "$@"; }
+log_info() { log_message "INFO" "${COLOR_CYAN}" "$@"; }
+log_warn() { log_message "WARN" "${COLOR_YELLOW}" "$@"; }
+log_error() { log_message "ERROR" "${COLOR_RED}" "$@"; }
+log_success() { log_message "SUCCESS" "${COLOR_GREEN}" "$@"; }
 
 #######################################
 # Emits a fatal error message and terminates script execution.
@@ -103,8 +103,8 @@ get_user_home() {
     local target_user="$1"
     local resolved_home=""
 
-    if command -v getent &>/dev/null; then
-        resolved_home="$(getent passwd "${target_user}" 2>/dev/null | cut -d: -f6)"
+    if command -v getent &> /dev/null; then
+        resolved_home="$(getent passwd "${target_user}" 2> /dev/null | cut -d: -f6)"
     fi
 
     if [[ -z "${resolved_home}" && -f "/etc/passwd" ]]; then
@@ -217,10 +217,10 @@ restore_backup() {
             log_info "Restoring ${orig_file} from backup..."
             mkdir -p "$(dirname "${orig_file}")"
             cp -a "${backup_source}" "${orig_file}"
-            chmod "${orig_perm}" "${orig_file}" 2>/dev/null || true
-            chown "${orig_owner}" "${orig_file}" 2>/dev/null || true
-            if command -v restorecon &>/dev/null; then
-                restorecon "${orig_file}" 2>/dev/null || true
+            chmod "${orig_perm}" "${orig_file}" 2> /dev/null || true
+            chown "${orig_owner}" "${orig_file}" 2> /dev/null || true
+            if command -v restorecon &> /dev/null; then
+                restorecon "${orig_file}" 2> /dev/null || true
             fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
@@ -228,10 +228,10 @@ restore_backup() {
     done
 
     # Remove any firewall egress policies introduced during hardening
-    if command -v firewall-cmd &>/dev/null && firewall-cmd --state &>/dev/null; then
-        if firewall-cmd --get-policies 2>/dev/null | grep -qw "egress-dns-block"; then
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2>/dev/null || true
-            firewall-cmd --reload 2>/dev/null || true
+    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
+        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
+            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
+            firewall-cmd --reload 2> /dev/null || true
         fi
     fi
 
@@ -259,10 +259,10 @@ load_config() {
 
     # Check safe permissions (warn if world-writable)
     local perms
-    perms="$(stat -c '%a' "${config_path}" 2>/dev/null || echo "")"
+    perms="$(stat -c '%a' "${config_path}" 2> /dev/null || echo "")"
     if [[ "${perms: -1}" != "0" ]]; then
         log_warn "Config file ${config_path} has loose permissions (${perms}). Fixing to ${PERM_SECURE_CONFIG}."
-        chmod "${PERM_SECURE_CONFIG}" "${config_path}" 2>/dev/null || true
+        chmod "${PERM_SECURE_CONFIG}" "${config_path}" 2> /dev/null || true
     fi
 
     # Source the configuration
@@ -290,7 +290,7 @@ validate_port_number() {
         log_fatal "Invalid ${port_name}: '${port}' is not an integer."
     fi
 
-    if (( port < MIN_VALID_PORT || port > MAX_VALID_PORT )); then
+    if ((port < MIN_VALID_PORT || port > MAX_VALID_PORT)); then
         log_fatal "${port_name} (${port}) must be between ${MIN_VALID_PORT} and ${MAX_VALID_PORT}."
     fi
 }
@@ -319,7 +319,7 @@ resolve_target_admin_user() {
 
     if [[ -f "${passwd_file}" ]]; then
         while IFS=: read -r u _ uid _ _ _ _; do
-            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid != 65534 )); then
+            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && ((uid >= 1000 && uid != 65534)); then
                 non_root_users+=("${u}")
             fi
         done < "${passwd_file}"
@@ -377,13 +377,13 @@ validate_config() {
 
     # Validate TARGET_SSH_PORT
     validate_port_number "${TARGET_SSH_PORT:-}" "TARGET_SSH_PORT"
-    if (( TARGET_SSH_PORT == PORT_SSH_DEFAULT )); then
+    if ((TARGET_SSH_PORT == PORT_SSH_DEFAULT)); then
         log_fatal "Anti-Lockout: TARGET_SSH_PORT cannot be standard port ${PORT_SSH_DEFAULT}."
     fi
-    if (( TARGET_SSH_PORT == PORT_HTTP || TARGET_SSH_PORT == PORT_HTTPS )); then
+    if ((TARGET_SSH_PORT == PORT_HTTP || TARGET_SSH_PORT == PORT_HTTPS)); then
         log_fatal "TARGET_SSH_PORT (${TARGET_SSH_PORT}) cannot conflict with Web ports (${PORT_HTTP}, ${PORT_HTTPS})."
     fi
-    if (( TARGET_SSH_PORT >= EPHEMERAL_PORT_MIN && TARGET_SSH_PORT <= EPHEMERAL_PORT_MAX )); then
+    if ((TARGET_SSH_PORT >= EPHEMERAL_PORT_MIN && TARGET_SSH_PORT <= EPHEMERAL_PORT_MAX)); then
         log_fatal "TARGET_SSH_PORT (${TARGET_SSH_PORT}) is inside ephemeral range (${EPHEMERAL_PORT_MIN}-${EPHEMERAL_PORT_MAX})."
     fi
 
@@ -435,7 +435,7 @@ validate_config() {
 # ------------------------------------------------------------------------------
 detect_wan_interface() {
     local wan_iface
-    wan_iface="$(ip route show default 2>/dev/null | awk '{print $5}' | head -n1)"
+    wan_iface="$(ip route show default 2> /dev/null | awk '{print $5}' | head -n1)"
     if [[ -z "${wan_iface}" ]]; then
         wan_iface="$(ip link show | grep 'state UP' | awk -F': ' '{print $2}' | grep -v '^lo' | head -n1)"
     fi
@@ -463,8 +463,8 @@ ensure_functional_dns() {
     local resolv_conf="/etc/resolv.conf"
 
     # Check if /etc/resolv.conf is pointing to loopback while dnscrypt-proxy is NOT active
-    if grep -Eq '^[[:space:]]*nameserver[[:space:]]+(127\.0\.0\.1|::1)\b' "${resolv_conf}" 2>/dev/null; then
-        if ! systemctl is-active --quiet dnscrypt-proxy 2>/dev/null; then
+    if grep -Eq '^[[:space:]]*nameserver[[:space:]]+(127\.0\.0\.1|::1)\b' "${resolv_conf}" 2> /dev/null; then
+        if ! systemctl is-active --quiet dnscrypt-proxy 2> /dev/null; then
             log_warn "Detected loopback nameserver in ${resolv_conf} but dnscrypt-proxy is inactive."
             dns_healthy=false
         fi
@@ -472,11 +472,11 @@ ensure_functional_dns() {
 
     # Test if external DNS resolution actually works
     if [[ "${dns_healthy}" == "true" ]]; then
-        if ! getent ahosts mirrors.centos.org &>/dev/null && \
-           ! getent ahosts mirror.stream.centos.org &>/dev/null && \
-           ! getent ahosts archive.ubuntu.com &>/dev/null && \
-           ! getent ahosts deb.debian.org &>/dev/null && \
-           ! getent ahosts dl.fedoraproject.org &>/dev/null; then
+        if ! getent ahosts mirrors.centos.org &> /dev/null \
+            && ! getent ahosts mirror.stream.centos.org &> /dev/null \
+            && ! getent ahosts archive.ubuntu.com &> /dev/null \
+            && ! getent ahosts deb.debian.org &> /dev/null \
+            && ! getent ahosts dl.fedoraproject.org &> /dev/null; then
             dns_healthy=false
         fi
     fi
@@ -505,7 +505,7 @@ ensure_functional_dns() {
     fi
 
     # Protect against NetworkManager immediately overwriting /etc/resolv.conf during package upgrades
-    if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+    if systemctl is-active --quiet NetworkManager 2> /dev/null; then
         local nm_conf_dir="/etc/NetworkManager/conf.d"
         local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
         if [[ ! -f "${nm_dns_conf}" ]]; then
@@ -515,35 +515,35 @@ ensure_functional_dns() {
 dns=none
 EOF
             chmod "${PERM_PUBLIC_CONFIG}" "${nm_dns_conf}"
-            systemctl reload NetworkManager 2>/dev/null || true
+            systemctl reload NetworkManager 2> /dev/null || true
             log_info "Protected ${resolv_conf} against NetworkManager overwrite."
         fi
     fi
 
-    if command -v restorecon &>/dev/null; then
-        restorecon -Rv /etc/resolv.conf /etc/NetworkManager/conf.d/ 2>/dev/null || true
+    if command -v restorecon &> /dev/null; then
+        restorecon -Rv /etc/resolv.conf /etc/NetworkManager/conf.d/ 2> /dev/null || true
     fi
 }
 
 fix_centos_stream_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
+    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
         local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
         for rf in "${repo_files[@]}"; do
             [[ -f "${rf}" ]] || continue
             # If metalink was commented out and no baseurl is present, restore metalink
-            if grep -q "^[[:space:]]*#metalink=https://mirrors.centos.org" "${rf}" 2>/dev/null && ! grep -q "^[[:space:]]*baseurl=" "${rf}" 2>/dev/null; then
+            if grep -q "^[[:space:]]*#metalink=https://mirrors.centos.org" "${rf}" 2> /dev/null && ! grep -q "^[[:space:]]*baseurl=" "${rf}" 2> /dev/null; then
                 backup_config_file "${rf}"
-                sed -i 's|^[[:space:]]*#metalink=https://mirrors.centos.org|metalink=https://mirrors.centos.org|' "${rf}" 2>/dev/null || true
+                sed -i 's|^[[:space:]]*#metalink=https://mirrors.centos.org|metalink=https://mirrors.centos.org|' "${rf}" 2> /dev/null || true
             fi
         done
-        if command -v restorecon &>/dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
+        if command -v restorecon &> /dev/null; then
+            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
         fi
     fi
 }
 
 enable_centos_stream_direct_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2>/dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
+    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
         log_info "Configuring direct mirror.stream.centos.org baseurl for CentOS Stream repositories..."
         local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
         # Literal $stream and $basearch must not be expanded by bash
@@ -552,16 +552,16 @@ enable_centos_stream_direct_mirrors() {
             [[ -f "${rf}" ]] || continue
             backup_config_file "${rf}"
             # BaseOS
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-baseos-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-baseos-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/\$basearch/os/|' "${rf}" 2> /dev/null || true
             # AppStream
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-appstream-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/AppStream/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-appstream-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/AppStream/\$basearch/os/|' "${rf}" 2> /dev/null || true
             # CRB
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-crb-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/CRB/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-crb-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/CRB/\$basearch/os/|' "${rf}" 2> /dev/null || true
             # HighAvailability
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-highavailability-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/HighAvailability/\$basearch/os/|' "${rf}" 2>/dev/null || true
+            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-highavailability-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/HighAvailability/\$basearch/os/|' "${rf}" 2> /dev/null || true
         done
-        if command -v restorecon &>/dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2>/dev/null || true
+        if command -v restorecon &> /dev/null; then
+            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
         fi
         log_success "Direct upstream mirror URLs applied to CentOS Stream repos."
     fi
@@ -584,7 +584,7 @@ fix_debian_archived_mirrors() {
     if [[ "${OS_ID:-}" == "debian" && "${OS_VERSION_ID:-}" == "11"* ]]; then
         local sources_file="/etc/apt/sources.list"
         local apt_conf="/etc/apt/apt.conf.d/99no-check-valid-until"
-        if [[ -f "${sources_file}" ]] && grep -q "security.debian.org" "${sources_file}" 2>/dev/null; then
+        if [[ -f "${sources_file}" ]] && grep -q "security.debian.org" "${sources_file}" 2> /dev/null; then
             log_info "Debian 11 EOL archive migration: redirecting repositories to archive.debian.org..."
             backup_config_file "${sources_file}"
             cat << 'EOF' > "${sources_file}"
@@ -623,10 +623,10 @@ wait_for_apt_lock() {
     while true; do
         local lock_held=false
 
-        if pgrep -f "(apt-get|dpkg|unattended-upgrade|apt\.systemd\.daily)" >/dev/null 2>&1; then
+        if pgrep -f "(apt-get|dpkg|unattended-upgrade|apt\.systemd\.daily)" > /dev/null 2>&1; then
             lock_held=true
-        elif command -v fuser >/dev/null 2>&1; then
-            if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1; then
+        elif command -v fuser > /dev/null 2>&1; then
+            if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock > /dev/null 2>&1; then
                 lock_held=true
             fi
         fi
@@ -635,15 +635,15 @@ wait_for_apt_lock() {
             break
         fi
 
-        if (( waited >= max_wait )); then
+        if ((waited >= max_wait)); then
             log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Stopping background update services..."
-            systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
-            pkill -9 -f "unattended-upgrade" 2>/dev/null || true
+            systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2> /dev/null || true
+            pkill -9 -f "unattended-upgrade" 2> /dev/null || true
             sleep 1
             break
         fi
 
-        if (( waited == 0 )); then
+        if ((waited == 0)); then
             log_info "Package manager lock held by background process (e.g. unattended-upgrades). Waiting..."
         fi
 
@@ -651,7 +651,7 @@ wait_for_apt_lock() {
         waited=$((waited + sleep_step))
     done
 
-    DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2>/dev/null || true
+    DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
 }
 
 #######################################
@@ -671,34 +671,34 @@ wait_for_apt_lock() {
 #######################################
 ensure_sufficient_swap() {
     local mem_total_kb
-    mem_total_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo "0")"
+    mem_total_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2> /dev/null || echo "0")"
     local swap_total_kb
-    swap_total_kb="$(awk '/SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo "0")"
+    swap_total_kb="$(awk '/SwapTotal:/ {print $2}' /proc/meminfo 2> /dev/null || echo "0")"
 
     local mem_total_mb
     mem_total_mb=$((mem_total_kb / 1024))
     local swap_total_mb
     swap_total_mb=$((swap_total_kb / 1024))
 
-    if (( mem_total_mb < MEM_LOW_THRESHOLD_MB && swap_total_mb < SWAP_MIN_THRESHOLD_MB )); then
+    if ((mem_total_mb < MEM_LOW_THRESHOLD_MB && swap_total_mb < SWAP_MIN_THRESHOLD_MB)); then
         local swap_file="/swapfile"
         log_info "Low system memory detected (${mem_total_mb} MB) with minimal swap (${swap_total_mb} MB)."
-        if [[ -f "${swap_file}" ]] && swapon --show=NAME 2>/dev/null | grep -qw "${swap_file}"; then
+        if [[ -f "${swap_file}" ]] && swapon --show=NAME 2> /dev/null | grep -qw "${swap_file}"; then
             log_info "Existing swapfile ${swap_file} is already active."
             return 0
         fi
 
         log_info "Creating automated ${SWAP_AUTO_SIZE_MB} MB swapfile at ${swap_file} to ensure package operations stability..."
-        if command -v fallocate &>/dev/null; then
-            fallocate -l "${SWAP_AUTO_SIZE_MB}M" "${swap_file}" 2>/dev/null || \
-                dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none
+        if command -v fallocate &> /dev/null; then
+            fallocate -l "${SWAP_AUTO_SIZE_MB}M" "${swap_file}" 2> /dev/null \
+                || dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none
         else
             dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none
         fi
 
         chmod "${PERM_SWAP_FILE}" "${swap_file}"
-        mkswap "${swap_file}" >/dev/null 2>&1
-        swapon "${swap_file}" 2>/dev/null || true
+        mkswap "${swap_file}" > /dev/null 2>&1
+        swapon "${swap_file}" 2> /dev/null || true
 
         # Persist in /etc/fstab if not already present
         local fstab_file="/etc/fstab"

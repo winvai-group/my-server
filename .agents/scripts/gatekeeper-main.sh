@@ -19,7 +19,8 @@ COMMIT_SHA=""
 SHOW_SUMMARY_ONLY=false
 
 usage() {
-    cat <<EOF
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
 Usage: $0 [OPTIONS]
 
 Options:
@@ -28,29 +29,29 @@ Options:
   -s, --summary           Display current OS test matrix state without blocking
   -h, --help              Show this help message
 EOF
-    exit "${EXIT_CODE_INVALID_ARGS}"
+    exit "${exit_code}"
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -b|--branch)
+        -b | --branch)
             TARGET_BRANCH="$2"
             shift 2
             ;;
-        -c|--commit)
+        -c | --commit)
             COMMIT_SHA="$2"
             shift 2
             ;;
-        -s|--summary)
+        -s | --summary)
             SHOW_SUMMARY_ONLY=true
             shift 1
             ;;
-        -h|--help)
-            usage
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
             ;;
         *)
             log_error "Unknown argument: $1"
-            usage
+            usage "${EXIT_CODE_INVALID_ARGS}"
             ;;
     esac
 done
@@ -58,16 +59,16 @@ done
 init_matrix_state_if_missing
 
 if [[ -z "${TARGET_BRANCH}" ]]; then
-    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
-        TARGET_BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
+    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+        TARGET_BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD 2> /dev/null || echo "unknown")"
     else
         TARGET_BRANCH="unknown"
     fi
 fi
 
 if [[ -z "${COMMIT_SHA}" ]]; then
-    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &>/dev/null; then
-        COMMIT_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo "")"
+    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+        COMMIT_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD 2> /dev/null || echo "")"
     fi
 fi
 

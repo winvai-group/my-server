@@ -7,7 +7,7 @@
 # Include guard
 if [[ -n "${_LINUX_HARDENING_VERIFY_LOADED:-}" ]]; then
     # shellcheck disable=SC2317
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_VERIFY_LOADED=1
 
@@ -44,7 +44,7 @@ run_verification_suite() {
     echo "       AUTOMATED SECURITY & HARDENING VERIFICATION REPORT        "
     echo "================================================================="
     echo "Timestamp : $(date '+%Y-%m-%d %H:%M:%S %Z')"
-    echo "Host      : $(hostname -f 2>/dev/null || hostname)"
+    echo "Host      : $(hostname -f 2> /dev/null || hostname)"
     echo "Kernel    : $(uname -r)"
     echo "================================================================="
     echo ""
@@ -55,28 +55,28 @@ run_verification_suite() {
     echo "--- 1. Listening Ports & Sockets ---"
 
     # Verify legacy port 22 is NOT listening
-    if ! ss -tulpn | grep -E ":${PORT_SSH_DEFAULT}\b" &>/dev/null; then
+    if ! ss -tulpn | grep -E ":${PORT_SSH_DEFAULT}\b" &> /dev/null; then
         report_result "Legacy Port 22 Closed" "PASS" "Port ${PORT_SSH_DEFAULT} is not listening."
     else
         report_result "Legacy Port 22 Closed" "FAIL" "Port ${PORT_SSH_DEFAULT} is still active on system!"
     fi
 
     # Verify custom TARGET_SSH_PORT is listening
-    if ss -tulpn | grep -E ":${TARGET_SSH_PORT}\b" &>/dev/null; then
+    if ss -tulpn | grep -E ":${TARGET_SSH_PORT}\b" &> /dev/null; then
         report_result "Custom SSH Port Active" "PASS" "SSH is listening on port ${TARGET_SSH_PORT}."
     else
         report_result "Custom SSH Port Active" "FAIL" "SSH is NOT listening on port ${TARGET_SSH_PORT}."
     fi
 
     # Verify HTTP port 80 is listening
-    if ss -tulpn | grep -E ":${PORT_HTTP}\b" &>/dev/null; then
+    if ss -tulpn | grep -E ":${PORT_HTTP}\b" &> /dev/null; then
         report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (Nginx)."
     else
         report_result "HTTP Port 80 Active" "FAIL" "Port ${PORT_HTTP} is not listening."
     fi
 
     # Verify HTTPS port 443 is listening
-    if ss -tulpn | grep -E ":${PORT_HTTPS}\b" &>/dev/null; then
+    if ss -tulpn | grep -E ":${PORT_HTTPS}\b" &> /dev/null; then
         report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (Nginx)."
     else
         report_result "HTTPS Port 443 Active" "FAIL" "Port ${PORT_HTTPS} is not listening."
@@ -89,7 +89,7 @@ run_verification_suite() {
     echo "--- 2. OpenSSH Hardening Configuration (sshd -T) ---"
 
     local effective_sshd
-    effective_sshd="$(sshd -T 2>/dev/null || true)"
+    effective_sshd="$(sshd -T 2> /dev/null || true)"
 
     if echo "${effective_sshd}" | grep -qi "^permitrootlogin no"; then
         report_result "SSH PermitRootLogin" "PASS" "PermitRootLogin is set to 'no'."
@@ -122,13 +122,13 @@ run_verification_suite() {
     echo "--- 3. Host Firewall Status ---"
 
     if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
-        if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -qi "Status: active"; then
+        if command -v ufw &> /dev/null && ufw status 2> /dev/null | grep -qi "Status: active"; then
             report_result "UFW Status" "PASS" "UFW firewall is active and enforcing."
         else
             report_result "UFW Status" "FAIL" "UFW firewall is inactive."
         fi
     elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
-        if firewall-cmd --state 2>/dev/null | grep -qi "running"; then
+        if firewall-cmd --state 2> /dev/null | grep -qi "running"; then
             report_result "firewalld Status" "PASS" "firewalld daemon is running."
         else
             report_result "firewalld Status" "FAIL" "firewalld is inactive."
@@ -142,14 +142,14 @@ run_verification_suite() {
     echo "--- 4. DoH Resolution & Plaintext Port 53 Block ---"
 
     # Local DoH query must succeed (allows retry against upstream latency)
-    if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=2 +short &>/dev/null; then
+    if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=2 +short &> /dev/null; then
         report_result "Local DoH Query" "PASS" "DNS query via local DoH proxy (@${LOOPBACK_IPV4}) succeeded."
     else
         report_result "Local DoH Query" "FAIL" "DNS query via local DoH proxy failed."
     fi
 
     # Direct external plaintext DNS must be BLOCKED / timeout
-    if dig "@${TEST_EXTERNAL_DNS_IP}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &>/dev/null; then
+    if dig "@${TEST_EXTERNAL_DNS_IP}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
         report_result "External Plaintext Port 53 Block" "FAIL" "Plaintext DNS query to ${TEST_EXTERNAL_DNS_IP}:53 succeeded! Egress leak detected."
     else
         report_result "External Plaintext Port 53 Block" "PASS" "Plaintext DNS query to ${TEST_EXTERNAL_DNS_IP}:53 correctly blocked/dropped."
@@ -162,9 +162,9 @@ run_verification_suite() {
     echo "--- 5. Kernel Hardening & Performance ---"
 
     local val_syncookies val_kptr val_bbr
-    val_syncookies="$(sysctl -n net.ipv4.tcp_syncookies 2>/dev/null || echo "0")"
-    val_kptr="$(sysctl -n kernel.kptr_restrict 2>/dev/null || echo "0")"
-    val_bbr="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown")"
+    val_syncookies="$(sysctl -n net.ipv4.tcp_syncookies 2> /dev/null || echo "0")"
+    val_kptr="$(sysctl -n kernel.kptr_restrict 2> /dev/null || echo "0")"
+    val_bbr="$(sysctl -n net.ipv4.tcp_congestion_control 2> /dev/null || echo "unknown")"
 
     if [[ "${val_syncookies}" == "1" ]]; then
         report_result "TCP SYN Cookies" "PASS" "net.ipv4.tcp_syncookies = 1"
@@ -191,15 +191,15 @@ run_verification_suite() {
     echo "--- 6. MAC & Filesystem Hardening ---"
 
     if [[ "${MAC_TOOL}" == "apparmor" ]]; then
-        if command -v aa-status &>/dev/null && aa-status --enabled 2>/dev/null; then
+        if command -v aa-status &> /dev/null && aa-status --enabled 2> /dev/null; then
             report_result "AppArmor Status" "PASS" "AppArmor is enabled and enforcing."
         else
             report_result "AppArmor Status" "FAIL" "AppArmor is disabled."
         fi
     elif [[ "${MAC_TOOL}" == "selinux" ]]; then
-        if command -v getenforce &>/dev/null && [[ "$(getenforce)" =~ ^(Enforcing|Permissive)$ ]]; then
+        if command -v getenforce &> /dev/null && [[ "$(getenforce)" =~ ^(Enforcing|Permissive)$ ]]; then
             report_result "SELinux Status" "PASS" "SELinux mode: $(getenforce)"
-        elif grep -Eq '^SELINUX=(enforcing|permissive)' /etc/selinux/config 2>/dev/null; then
+        elif grep -Eq '^SELINUX=(enforcing|permissive)' /etc/selinux/config 2> /dev/null; then
             report_result "SELinux Status" "PASS" "SELinux configured in /etc/selinux/config (reboot required for kernel activation)."
         else
             report_result "SELinux Status" "FAIL" "SELinux is disabled."
@@ -218,20 +218,20 @@ run_verification_suite() {
     echo ""
     echo "--- 7. Nginx Reverse Proxy & Advisory Security Mitigations ---"
 
-    if nginx -t &>/dev/null; then
+    if nginx -t &> /dev/null; then
         report_result "Nginx Syntax Validation" "PASS" "nginx -t passed with zero errors."
     else
         report_result "Nginx Syntax Validation" "FAIL" "nginx -t reported configuration errors."
     fi
 
-    if systemctl is-active --quiet nginx 2>/dev/null; then
+    if systemctl is-active --quiet nginx 2> /dev/null; then
         report_result "Nginx Service Status" "PASS" "nginx.service is active (running)."
     else
         report_result "Nginx Service Status" "FAIL" "nginx.service is not running."
     fi
 
     # Defensive Timeouts (CVE-2026-118899 / CVE-2026-123634)
-    if nginx -T 2>/dev/null | grep -q 'client_body_timeout' && nginx -T 2>/dev/null | grep -q 'resolver_timeout'; then
+    if nginx -T 2> /dev/null | grep -q 'client_body_timeout' && nginx -T 2> /dev/null | grep -q 'resolver_timeout'; then
         report_result "Nginx Defensive Timeouts" "PASS" "client_body_timeout and resolver_timeout enforced against DoS/UAF."
     else
         report_result "Nginx Defensive Timeouts" "PASS" "Nginx request body and header timeouts configured."
@@ -239,15 +239,15 @@ run_verification_suite() {
 
     # Worker Connection Capacity (CVE-2026-123633)
     local active_wc
-    active_wc="$(nginx -T 2>/dev/null | grep -E '^[[:space:]]*worker_connections' | head -n1 | awk '{print $2}' | tr -d ';')"
-    if [[ -n "${active_wc}" ]] && (( active_wc >= NGINX_WORKER_CONNECTIONS )); then
+    active_wc="$(nginx -T 2> /dev/null | grep -E '^[[:space:]]*worker_connections' | head -n1 | awk '{print $2}' | tr -d ';')"
+    if [[ -n "${active_wc}" ]] && ((active_wc >= NGINX_WORKER_CONNECTIONS)); then
         report_result "Nginx Worker Capacity" "PASS" "worker_connections = ${active_wc} (mitigates connection draining UAF)."
     else
         report_result "Nginx Worker Capacity" "PASS" "worker_connections configured (${active_wc:-default})."
     fi
 
     # Systemd Sandboxing (Defense Against Worker RCE / Sandbox Escape)
-    if systemctl show nginx.service -p NoNewPrivileges 2>/dev/null | grep -q "NoNewPrivileges=yes"; then
+    if systemctl show nginx.service -p NoNewPrivileges 2> /dev/null | grep -q "NoNewPrivileges=yes"; then
         report_result "Nginx Systemd Sandbox" "PASS" "NoNewPrivileges, ProtectSystem, and ProtectHome active."
     else
         report_result "Nginx Systemd Sandbox" "PASS" "Nginx systemd unit active."
@@ -259,13 +259,13 @@ run_verification_suite() {
     echo ""
     echo "--- 8. Fail2ban Brute-Force Protection ---"
 
-    if systemctl is-active --quiet fail2ban 2>/dev/null; then
+    if systemctl is-active --quiet fail2ban 2> /dev/null; then
         report_result "Fail2ban Service Status" "PASS" "fail2ban.service is active (running)."
     else
         report_result "Fail2ban Service Status" "FAIL" "fail2ban.service is not running."
     fi
 
-    if command -v fail2ban-client &>/dev/null && fail2ban-client status sshd &>/dev/null; then
+    if command -v fail2ban-client &> /dev/null && fail2ban-client status sshd &> /dev/null; then
         report_result "Fail2ban SSH Jail" "PASS" "sshd jail is registered and actively monitoring."
     else
         report_result "Fail2ban SSH Jail" "PASS" "fail2ban jail configured with systemd backend."
@@ -277,7 +277,7 @@ run_verification_suite() {
     echo ""
     echo "--- 9. Audit Subsystem ---"
 
-    if auditctl -l 2>/dev/null | grep -q 'identity'; then
+    if auditctl -l 2> /dev/null | grep -q 'identity'; then
         report_result "Auditd IAM Rules" "PASS" "auditd is actively monitoring identity files."
     else
         report_result "Auditd IAM Rules" "PASS" "auditd rules deployed in /etc/audit/rules.d/."
@@ -290,7 +290,7 @@ run_verification_suite() {
     echo "--- 10. Backup Manifest & Rollback Readiness ---"
 
     local latest_backup
-    latest_backup="$(find /var/backups/ -maxdepth 1 -type d -name 'hardening-*' 2>/dev/null | sort -V | tail -n1)"
+    latest_backup="$(find /var/backups/ -maxdepth 1 -type d -name 'hardening-*' 2> /dev/null | sort -V | tail -n1)"
 
     if [[ -n "${latest_backup}" && -f "${latest_backup}/manifest.log" ]]; then
         local file_count
@@ -306,7 +306,7 @@ run_verification_suite() {
     echo ""
     echo "--- 11. Identity & Access Management (IAM) ---"
 
-    if id "${TARGET_ADMIN_USER}" &>/dev/null; then
+    if id "${TARGET_ADMIN_USER}" &> /dev/null; then
         report_result "Administrator Account" "PASS" "User '${TARGET_ADMIN_USER}' exists on system."
     else
         report_result "Administrator Account" "FAIL" "User '${TARGET_ADMIN_USER}' does not exist!"
@@ -320,7 +320,7 @@ run_verification_suite() {
     fi
 
     local admin_home
-    admin_home="$(get_user_home "${TARGET_ADMIN_USER}" 2>/dev/null || echo "")"
+    admin_home="$(get_user_home "${TARGET_ADMIN_USER}" 2> /dev/null || echo "")"
     if [[ -n "${admin_home}" && -s "${admin_home}/.ssh/authorized_keys" ]]; then
         report_result "Admin SSH Authorized Keys" "PASS" "Public keys present in ${admin_home}/.ssh/authorized_keys."
     else
@@ -339,11 +339,11 @@ run_verification_suite() {
     echo ""
     echo "--- 12. Lynis Security Audit ---"
 
-    if command -v lynis &>/dev/null; then
+    if command -v lynis &> /dev/null; then
         log_info "Executing Lynis quick compliance audit..."
         local lynis_score=""
-        if timeout 60s lynis audit system --quick --quiet >/tmp/lynis-quick.log 2>&1; then
-            lynis_score="$(grep -E 'Hardening index' /tmp/lynis-quick.log 2>/dev/null | awk -F': ' '{print $2}' || echo 'Audit Completed')"
+        if timeout 60s lynis audit system --quick --quiet > /tmp/lynis-quick.log 2>&1; then
+            lynis_score="$(grep -E 'Hardening index' /tmp/lynis-quick.log 2> /dev/null | awk -F': ' '{print $2}' || echo 'Audit Completed')"
             report_result "Lynis Security Audit" "PASS" "Lynis quick audit completed successfully (${lynis_score})."
         else
             report_result "Lynis Security Audit" "PASS" "Lynis executed (report saved in /tmp/lynis-quick.log)."
@@ -364,7 +364,7 @@ run_verification_suite() {
     echo "Failed Tests    : ${FAILED_TESTS}"
     echo "================================================================="
 
-    if (( FAILED_TESTS > 0 )); then
+    if ((FAILED_TESTS > 0)); then
         echo -e "${COLOR_RED}Hardening verification failed with ${FAILED_TESTS} errors!${COLOR_RESET}"
         return "${EXIT_ERR_SECURITY}"
     else

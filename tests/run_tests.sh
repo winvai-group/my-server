@@ -55,7 +55,7 @@ main() {
     echo "================================================================="
     echo "Total Test Modules : ${total_modules}"
     echo -e "Passed Modules     : ${COLOR_GREEN}${passed_modules}${COLOR_RESET}"
-    if (( failed_modules > 0 )); then
+    if ((failed_modules > 0)); then
         echo -e "Failed Modules     : ${COLOR_RED}${failed_modules}${COLOR_RESET}"
         echo "================================================================="
         exit 1

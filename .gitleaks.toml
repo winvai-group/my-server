@@ -1,0 +1,12 @@
+# ==============================================================================
+# .gitleaks.toml
+# Gitleaks configuration and path allowlists for linux-hardening-setup
+# ==============================================================================
+
+[allowlist]
+description = "Repository operational file allowlist"
+paths = [
+  '''^coverage/''',
+  '''^id_.*''',
+  '''^config/server\.conf$'''
+]

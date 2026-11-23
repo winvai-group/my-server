@@ -13,39 +13,55 @@ source "${SCRIPT_DIR}/lib/common.sh"
 REPO_ROOT="$(get_repo_root)"
 VIOLATIONS_FOUND=0
 
+usage() {
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Options:
+  -h, --help    Show this help message
+EOF
+    exit "${exit_code}"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            usage "${EXIT_CODE_INVALID_ARGS}"
+            ;;
+    esac
+done
+
 log_info "Auditing repository for magic numbers and hardcoded operational values..."
 
-# 1. Audit bash source files (excluding lib/constants.sh)
-TARGET_FILES=(
-    "${REPO_ROOT}/deploy.sh"
-    "${REPO_ROOT}/setup.sh"
-    "${REPO_ROOT}/lib/common.sh"
-    "${REPO_ROOT}/lib/detect_os.sh"
-    "${REPO_ROOT}/lib/phase1_iam.sh"
-    "${REPO_ROOT}/lib/phase2_ssh.sh"
-    "${REPO_ROOT}/lib/phase3_perimeter.sh"
-    "${REPO_ROOT}/lib/phase4_kernel.sh"
-    "${REPO_ROOT}/lib/phase5_doh_nginx.sh"
-    "${REPO_ROOT}/lib/phase6_audit.sh"
-    "${REPO_ROOT}/lib/verify.sh"
-)
+# 1. Dynamic file discovery across git-tracked and untracked repository files
+# Exclude reference examples, JSON states, and git metadata
+mapfile -t ALL_TRACKED_FILES < <(git -C "${REPO_ROOT}" ls-files --cached --others --exclude-standard)
 
 # Scan for un-parameterized raw ports in network commands
 check_raw_ports() {
     local file="$1"
     local rel_file="${file#"${REPO_ROOT}/"}"
-    
+
     # Grep for raw port numbers in network commands, excluding report strings, openssl rsa keys, constants, comments
     local matches
-    matches="$(grep -nE '(\-p\s+[0-9]{2,5}|:[0-9]{2,5}\b)' "${file}" | \
-        grep -vE '(#|PORT_|PORT=|DEFAULT_|LOOPBACK_|127\.|::1|constants\.sh|printf|report_result|rsa:|echo|log_)' || true)"
+    matches="$(grep -nE '(\-p\s+[0-9]{2,5}|:[0-9]{2,5}\b)' "${file}" \
+        | grep -vE '(#|PORT_|PORT=|DEFAULT_|LOOPBACK_|127\.|::1|constants\.sh|printf|report_result|rsa:|echo|log_)' || true)"
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue
-            if echo "${line}" | grep -qE '\$\{?PORT_|\$\{?TARGET_SSH_PORT|\$\{?NGINX_BACKEND_PORT'; then
+            if grep -qE '\$\{?PORT_|\$\{?TARGET_SSH_PORT|\$\{?NGINX_BACKEND_PORT' <<< "${line}"; then
                 continue
             fi
-            if echo "${line}" | grep -qE '2>&1|>&2|/dev/null'; then
+            if grep -qE '2>&1|>&2|/dev/null' <<< "${line}"; then
+                continue
+            fi
+            # Exclude container image tags and version specifiers (e.g., :22.04, :11-slim, :10-kitten)
+            if grep -qE ':[0-9]{2,5}(\.[0-9]+|\-[a-zA-Z0-9]+)' <<< "${line}"; then
                 continue
             fi
             log_warn "Potential raw port literal in ${rel_file}:${line}"
@@ -60,12 +76,18 @@ check_hardcoded_ips() {
     local rel_file="${file#"${REPO_ROOT}/"}"
 
     local matches
-    # Search for IPv4 patterns, ignoring 127.0.0.0/8 loopback, 0.0.0.0, netmasks, cloud metadata, and variable names
-    matches="$(grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "${file}" | \
-        grep -vE '(#|127\.[0-9]+\.[0-9]+\.[0-9]+|0\.0\.0\.0|255\.255\.255|169\.254\.169\.254|TEST_EXTERNAL_DNS_IP|DEFAULT_TEST_EXTERNAL_DNS_IP)' || true)"
+    # Search for IPv4 patterns, ignoring loopback, wildcard, broadcast, cloud metadata, RFC 5737 test nets, DNS test IPs
+    matches="$(grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "${file}" \
+        | grep -vE '(#|127\.[0-9]+\.[0-9]+\.[0-9]+|0\.0\.0\.0|255\.255\.255|169\.254\.169\.254|TEST_EXTERNAL_DNS_IP|DEFAULT_TEST_EXTERNAL_DNS_IP|203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|8\.8\.8\.8|9\.9\.9\.9|1\.1\.1\.1)' || true)"
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue
+            # If in tests, workflows, rules, or skills examples, allow standard RFC 1918 test subnets
+            if [[ "${rel_file}" =~ ^(tests/|\.agents/rules/|\.agents/skills/|\.agents/scripts/generate-test-conf\.sh|\.github/) ]]; then
+                if grep -qE '(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' <<< "${line}"; then
+                    continue
+                fi
+            fi
             log_warn "Hardcoded IP literal found in ${rel_file}:${line}"
             VIOLATIONS_FOUND=$((VIOLATIONS_FOUND + 1))
         done <<< "${matches}"
@@ -89,11 +111,28 @@ check_hardcoded_users() {
     fi
 }
 
-for f in "${TARGET_FILES[@]}"; do
-    if [[ -f "${f}" ]]; then
-        check_raw_ports "${f}"
-        check_hardcoded_ips "${f}"
-        check_hardcoded_users "${f}"
+for rel_path in "${ALL_TRACKED_FILES[@]}"; do
+    abs_file="${REPO_ROOT}/${rel_path}"
+    [[ ! -f "${abs_file}" ]] && continue
+
+    # Exclusions
+    case "${rel_path}" in
+        config/server.conf.example | *.json | *.png | *.jpg | *.svg | LICENSE | CHANGELOG.md | .gitignore | .gitattributes | .gitmodules | .git/*)
+            continue
+            ;;
+    esac
+
+    # Shell scripts & hooks: full audit
+    if [[ "${rel_path}" =~ \.sh$ ]] || [[ "${rel_path}" =~ ^\.agents/hooks/git-hooks/ ]]; then
+        # Skip test mock fixture in test_iam_resolution.sh
+        if [[ "${rel_path}" != "tests/test_iam_resolution.sh" ]]; then
+            check_raw_ports "${abs_file}"
+            check_hardcoded_users "${abs_file}"
+        fi
+        check_hardcoded_ips "${abs_file}"
+    # Documentation, templates, configs, workflows: scan for hardcoded IPs
+    elif [[ "${rel_path}" =~ \.(md|template|yml|yaml|conf)$ ]]; then
+        check_hardcoded_ips "${abs_file}"
     fi
 done
 

@@ -91,5 +91,5 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     run_backup_tests
     echo ""
     echo "Backup Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
-    (( TEST_FAILED == 0 )) || exit 1
+    ((TEST_FAILED == 0)) || exit 1
 fi

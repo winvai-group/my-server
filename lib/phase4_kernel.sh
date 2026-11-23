@@ -19,7 +19,7 @@ run_phase4_kernel() {
     # 1. Enable TCP BBR Congestion Control Module
     # --------------------------------------------------------------------------
     log_info "Ensuring tcp_bbr kernel module is loaded for high-performance TCP..."
-    modprobe tcp_bbr 2>/dev/null || true
+    modprobe tcp_bbr 2> /dev/null || true
 
     local bbr_mod_file="/etc/modules-load.d/bbr.conf"
     if [[ ! -f "${bbr_mod_file}" ]]; then
@@ -43,7 +43,7 @@ run_phase4_kernel() {
     elif [[ "${RP_FILTER_MODE}" == "auto" ]]; then
         local iface_count
         iface_count="$(count_physical_interfaces)"
-        if (( iface_count > 1 )); then
+        if ((iface_count > 1)); then
             log_info "Detected ${iface_count} active interfaces (multi-homed/VMware). Selecting loose rp_filter (2) to prevent asymmetric packet drops."
             rp_filter_val="${RP_FILTER_LOOSE}"
         else
@@ -76,11 +76,11 @@ run_phase4_kernel() {
     # 4. Apply sysctl parameters
     # --------------------------------------------------------------------------
     log_info "Applying sysctl hardening parameters..."
-    sysctl --system >/dev/null 2>&1 || sysctl -p "${sysctl_file}"
+    sysctl --system > /dev/null 2>&1 || sysctl -p "${sysctl_file}"
 
     # Verify key applied parameters
     local syncookies_active
-    syncookies_active="$(sysctl -n net.ipv4.tcp_syncookies 2>/dev/null || echo "0")"
+    syncookies_active="$(sysctl -n net.ipv4.tcp_syncookies 2> /dev/null || echo "0")"
     if [[ "${syncookies_active}" == "1" ]]; then
         log_success "Kernel parameters applied successfully (SYN Cookies active)."
     else

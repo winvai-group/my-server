@@ -7,7 +7,7 @@
 
 # Include guard
 if [[ -n "${_LINUX_HARDENING_DETECT_OS_LOADED:-}" ]]; then
-    return 0 2>/dev/null || exit 0
+    return 0 2> /dev/null || exit 0
 fi
 readonly _LINUX_HARDENING_DETECT_OS_LOADED=1
 
@@ -54,15 +54,15 @@ detect_operating_system() {
         SSH_SERVICE_NAME="sshd"
 
         # Check for dnf5 vs dnf vs yum
-        if command -v dnf5 &>/dev/null || (command -v dnf &>/dev/null && dnf --version 2>&1 | grep -qi "dnf5"); then
+        if command -v dnf5 &> /dev/null || (command -v dnf &> /dev/null && dnf --version 2>&1 | grep -qi "dnf5"); then
             PACKAGE_MANAGER="dnf5"
             AUTO_UPDATE_PKG="dnf5-plugin-automatic"
             AUTO_UPDATE_SERVICE="dnf5-automatic.timer"
-        elif command -v dnf &>/dev/null; then
+        elif command -v dnf &> /dev/null; then
             PACKAGE_MANAGER="dnf"
             AUTO_UPDATE_PKG="dnf-automatic"
             AUTO_UPDATE_SERVICE="dnf-automatic-install.timer"
-        elif command -v yum &>/dev/null; then
+        elif command -v yum &> /dev/null; then
             PACKAGE_MANAGER="yum"
             AUTO_UPDATE_PKG="yum-cron"
             AUTO_UPDATE_SERVICE="yum-cron.service"
@@ -77,7 +77,7 @@ detect_operating_system() {
 
     # Check for Systemd SSH Socket Activation (Ubuntu 22.10+, 24.04+, 26.04+)
     SSH_SOCKET_ACTIVATION=false
-    if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    if systemctl is-active --quiet ssh.socket 2> /dev/null; then
         SSH_SOCKET_ACTIVATION=true
         log_info "Detected active OpenSSH systemd socket activation (ssh.socket)."
     fi

@@ -20,7 +20,8 @@ OUTPUT_FILE=""
 declare -A OVERRIDES_MAP
 
 usage() {
-    cat <<EOF
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
 Usage: $0 [OPTIONS]
 
 Options:
@@ -34,33 +35,33 @@ Options:
 Example:
   $0 --output tests/conf/ubuntu24.conf --set SERVER_IP=192.168.1.50 --set SSH_PORT=22
 EOF
-    exit "${EXIT_CODE_INVALID_ARGS}"
+    exit "${exit_code}"
 }
 
 OVERRIDES_JSON="{}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -t|--template)
+        -t | --template)
             TEMPLATE_FILE="$2"
             shift 2
             ;;
-        -o|--output)
+        -o | --output)
             OUTPUT_FILE="$2"
             shift 2
             ;;
-        -s|--set)
+        -s | --set)
             key_val="$2"
             key="${key_val%%=*}"
             val="${key_val#*=}"
             OVERRIDES_MAP["${key}"]="${val}"
             shift 2
             ;;
-        -j|--json)
+        -j | --json)
             OVERRIDES_JSON="$2"
             shift 2
             ;;
-        -f|--file)
+        -f | --file)
             kv_file="$2"
             if [[ -f "${kv_file}" ]]; then
                 while IFS='=' read -r k v || [[ -n "$k" ]]; do
@@ -74,12 +75,12 @@ while [[ $# -gt 0 ]]; do
             fi
             shift 2
             ;;
-        -h|--help)
-            usage
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
             ;;
         *)
             log_error "Unknown option: $1"
-            usage
+            usage "${EXIT_CODE_INVALID_ARGS}"
             ;;
     esac
 done

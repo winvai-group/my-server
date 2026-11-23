@@ -29,3 +29,7 @@ known_hosts
 *~
 *.bak
 .DS_Store
+
+# Test Coverage
+coverage/
+*.coverage

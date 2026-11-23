@@ -69,6 +69,6 @@ await confirmBtn.click();
 3. Check for the completion indicator: server status badge `В сети` and banner `Установка системы и ПО завершена`.
 4. Confirm port 22 is responding via local terminal:
    ```bash
-   timeout 6s nc -zv 78.17.152.244 22
+   timeout 6s nc -zv "${SERVER_IP}" 22
    ```
 5. Report completion to coordinator and await user password input.

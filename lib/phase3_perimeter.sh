@@ -21,14 +21,14 @@ run_phase3_perimeter() {
     if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
         log_info "Configuring UFW (Uncomplicated Firewall backed by nftables)..."
 
-        if ! command -v ufw &>/dev/null; then
+        if ! command -v ufw &> /dev/null; then
             wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
             DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
                 -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" ufw
         fi
 
         # Reset / default policy
-        ufw --force reset >/dev/null 2>&1 || true
+        ufw --force reset > /dev/null 2>&1 || true
         ufw default deny incoming
         ufw default allow outgoing
 
@@ -44,9 +44,9 @@ run_phase3_perimeter() {
         ufw limit "${TARGET_SSH_PORT}/tcp" comment "Hardened SSH rate-limited"
 
         # Explicitly remove standard port 22
-        ufw delete allow "${PORT_SSH_DEFAULT}/tcp" >/dev/null 2>&1 || true
-        ufw delete limit "${PORT_SSH_DEFAULT}/tcp" >/dev/null 2>&1 || true
-        ufw delete allow ssh >/dev/null 2>&1 || true
+        ufw delete allow "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+        ufw delete limit "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+        ufw delete allow ssh > /dev/null 2>&1 || true
 
         # Enable UFW
         log_info "Enabling UFW with strict perimeter rules..."
@@ -56,14 +56,14 @@ run_phase3_perimeter() {
     elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
         log_info "Configuring firewalld (backed by nftables)..."
 
-        if ! command -v firewall-cmd &>/dev/null; then
+        if ! command -v firewall-cmd &> /dev/null; then
             timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y firewalld
         fi
 
         systemctl enable --now firewalld
 
         local default_zone
-        default_zone="$(firewall-cmd --get-default-zone 2>/dev/null || echo "public")"
+        default_zone="$(firewall-cmd --get-default-zone 2> /dev/null || echo "public")"
         [[ -z "${default_zone}" ]] && default_zone="public"
         log_info "Active firewalld default zone detected: ${default_zone}"
 
@@ -74,8 +74,8 @@ run_phase3_perimeter() {
 
         for z in "${target_zones[@]}"; do
             # Remove standard ssh service from target zone
-            firewall-cmd --permanent --zone="${z}" --remove-service=ssh >/dev/null 2>&1 || true
-            firewall-cmd --permanent --zone="${z}" --remove-port="${PORT_SSH_DEFAULT}/tcp" >/dev/null 2>&1 || true
+            firewall-cmd --permanent --zone="${z}" --remove-service=ssh > /dev/null 2>&1 || true
+            firewall-cmd --permanent --zone="${z}" --remove-port="${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
 
             # Add HTTP and HTTPS
             firewall-cmd --permanent --zone="${z}" --add-port="${PORT_HTTP}/tcp"
@@ -83,7 +83,7 @@ run_phase3_perimeter() {
 
             # Add rate-limited custom SSH port
             firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv4' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept"
-            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2>/dev/null || true
+            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2> /dev/null || true
         done
 
         firewall-cmd --reload
@@ -103,13 +103,13 @@ run_phase3_perimeter() {
     else
         ensure_functional_dns
         fix_centos_stream_mirrors
-        if ! rpm -q epel-release &>/dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2>/dev/null || true
+        if ! rpm -q epel-release &> /dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null || true
         fi
-        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2>/dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban 2>/dev/null || {
+        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2> /dev/null; then
+            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban 2> /dev/null || {
                 enable_centos_stream_direct_mirrors
-                "${PACKAGE_MANAGER}" clean expire-cache 2>/dev/null || true
+                "${PACKAGE_MANAGER}" clean expire-cache 2> /dev/null || true
                 timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban
             }
         fi

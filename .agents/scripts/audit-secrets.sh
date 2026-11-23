@@ -1,0 +1,94 @@
+#!/bin/bash
+# ==============================================================================
+# .agents/scripts/audit-secrets.sh
+# Purpose: Scan codebase for leaked credentials, private keys, and secrets
+#          using Gitleaks (CLI or containerized).
+# ==============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.agents/scripts/lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+MODE="full"
+
+usage() {
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Options:
+  -s, --staged    Scan only staged git changes (suitable for pre-commit)
+  -h, --help      Show this help message
+EOF
+    exit "${exit_code}"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -s | --staged)
+            MODE="staged"
+            shift 1
+            ;;
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            usage "${EXIT_CODE_INVALID_ARGS}"
+            ;;
+    esac
+done
+
+log_info "Auditing repository for hardcoded secrets and credentials (Gitleaks, mode: ${MODE})..."
+
+GITLEAKS_ARGS=()
+if [[ "${MODE}" == "staged" ]]; then
+    GITLEAKS_ARGS=(git --staged --no-banner --redact)
+else
+    GITLEAKS_ARGS=(dir "${REPO_ROOT}" --no-banner --redact)
+fi
+
+if command -v gitleaks > /dev/null 2>&1; then
+    log_info "Running Gitleaks via local binary..."
+    if gitleaks "${GITLEAKS_ARGS[@]}"; then
+        log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
+        exit "${EXIT_CODE_SUCCESS}"
+    else
+        log_error "Gitleaks detected secret leaks in codebase!"
+        exit "${EXIT_CODE_ERROR}"
+    fi
+elif [[ -x "${HOME}/.local/bin/gitleaks" ]]; then
+    log_info "Running Gitleaks via ~/.local/bin/gitleaks..."
+    if "${HOME}/.local/bin/gitleaks" "${GITLEAKS_ARGS[@]}"; then
+        log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
+        exit "${EXIT_CODE_SUCCESS}"
+    else
+        log_error "Gitleaks detected secret leaks in codebase!"
+        exit "${EXIT_CODE_ERROR}"
+    fi
+elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
+    log_info "Running Gitleaks via Docker container (zricethezav/gitleaks)..."
+    if [[ "${MODE}" == "staged" ]]; then
+        if docker run --rm -v "${REPO_ROOT}:/path" -w /path zricethezav/gitleaks:latest git --staged --no-banner --redact; then
+            log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
+            exit "${EXIT_CODE_SUCCESS}"
+        else
+            log_error "Gitleaks detected secret leaks in codebase!"
+            exit "${EXIT_CODE_ERROR}"
+        fi
+    else
+        if docker run --rm -v "${REPO_ROOT}:/path:ro" zricethezav/gitleaks:latest dir /path --no-banner --redact; then
+            log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
+            exit "${EXIT_CODE_SUCCESS}"
+        else
+            log_error "Gitleaks detected secret leaks in codebase!"
+            exit "${EXIT_CODE_ERROR}"
+        fi
+    fi
+else
+    log_warn "Neither 'gitleaks' executable nor running Docker daemon was detected."
+    log_warn "Install gitleaks (https://github.com/gitleaks/gitleaks) or start Docker to enforce secret scanning."
+    exit "${EXIT_CODE_SUCCESS}"
+fi
