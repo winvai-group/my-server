@@ -452,7 +452,68 @@ count_physical_interfaces() {
 
 is_port_in_use() {
     local port="$1"
-    ss -tulpn | grep -q ":${port} "
+    ss -tulpn | grep -Eq ":${port}\b"
+}
+
+#######################################
+# Detects whether a TCP listening port is occupied by a non-Nginx process.
+# Globals:
+#   None
+# Arguments:
+#   TCP port number to inspect
+#   Optional path to an 'ss -H -ltnp' snapshot file (for testing)
+# Outputs:
+#   Occupying process name to stdout if a non-Nginx listener owns the port
+# Returns:
+#   0 if occupied by an external (non-Nginx) process, 1 otherwise
+#######################################
+get_external_tcp_port_owner() {
+    local port="$1"
+    local snapshot_file="${2:-}"
+    local ss_output=""
+
+    if [[ -n "${snapshot_file}" ]]; then
+        if [[ ! -f "${snapshot_file}" ]]; then
+            return 1
+        fi
+        ss_output="$(< "${snapshot_file}")"
+    elif command -v ss &> /dev/null; then
+        ss_output="$(ss -H -ltnp 2> /dev/null || true)"
+    else
+        return 1
+    fi
+
+    if [[ -z "${ss_output}" ]]; then
+        return 1
+    fi
+
+    awk -v port="${port}" '
+        $1 == "LISTEN" {
+            addr = $4
+            n = length(port)
+            if (length(addr) > n && substr(addr, length(addr) - n) == ":" port) {
+                if (index($0, "\"nginx\"") == 0) {
+                    proc = "external process"
+                    idx = index($0, "users:((\"")
+                    if (idx > 0) {
+                        rest = substr($0, idx + 9)
+                        q = index(rest, "\"")
+                        if (q > 1) {
+                            proc = substr(rest, 1, q - 1)
+                        }
+                    }
+                    print proc
+                    found = 1
+                    exit 0
+                }
+            }
+        }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }
+    ' <<< "${ss_output}"
 }
 
 # ------------------------------------------------------------------------------

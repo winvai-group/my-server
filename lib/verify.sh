@@ -70,14 +70,26 @@ run_verification_suite() {
 
     # Verify HTTP port 80 is listening
     if ss -tulpn | grep -E ":${PORT_HTTP}\b" &> /dev/null; then
-        report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (Nginx)."
+        local http_ext_owner=""
+        http_ext_owner="$(get_external_tcp_port_owner "${PORT_HTTP}" 2> /dev/null || true)"
+        if [[ -n "${http_ext_owner}" ]]; then
+            report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (external service: ${http_ext_owner})."
+        else
+            report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (Nginx)."
+        fi
     else
         report_result "HTTP Port 80 Active" "FAIL" "Port ${PORT_HTTP} is not listening."
     fi
 
     # Verify HTTPS port 443 is listening
     if ss -tulpn | grep -E ":${PORT_HTTPS}\b" &> /dev/null; then
-        report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (Nginx)."
+        local https_ext_owner=""
+        https_ext_owner="$(get_external_tcp_port_owner "${PORT_HTTPS}" 2> /dev/null || true)"
+        if [[ -n "${https_ext_owner}" ]]; then
+            report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (external service: ${https_ext_owner})."
+        else
+            report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (Nginx)."
+        fi
     else
         report_result "HTTPS Port 443 Active" "FAIL" "Port ${PORT_HTTPS} is not listening."
     fi
@@ -226,6 +238,8 @@ run_verification_suite() {
 
     if systemctl is-active --quiet nginx 2> /dev/null; then
         report_result "Nginx Service Status" "PASS" "nginx.service is active (running)."
+    elif get_external_tcp_port_owner "${PORT_HTTP}" &> /dev/null && get_external_tcp_port_owner "${PORT_HTTPS}" &> /dev/null; then
+        report_result "Nginx Service Status" "PASS" "nginx.service deferred (ports ${PORT_HTTP} and ${PORT_HTTPS} owned by external services)."
     else
         report_result "Nginx Service Status" "FAIL" "nginx.service is not running."
     fi

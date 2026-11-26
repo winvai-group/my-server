@@ -42,6 +42,7 @@ linux-hardening-setup/
 │   ├── phase3_perimeter.sh       # Фаза 3: Строгий межсетевой экран на 3 порта (80, 443, кастомный SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter
 │   ├── phase5_doh_nginx.sh       # Фаза 5: Исходящий DoH (dnscrypt-proxy), блокировка 53 порта, реверс-прокси Nginx
+│   ├── phase5_nginx.sh           # Фаза 5 (Nginx): Харденинг реверс-прокси, песочница systemd и обход конфликта портов
 │   ├── phase6_audit.sh           # Фаза 6: Правила auditd, лимиты journald, аудит Lynis, бэкап Restic
 │   └── verify.sh                 # Комплексный набор тестов для верификации после установки
 ├── .agents/                      # Автоматизация и правила для работы агентов уровня Продакшн

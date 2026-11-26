@@ -42,6 +42,7 @@ linux-hardening-setup/
 │   ├── phase3_perimeter.sh       # Phase 3: Strict 3-port firewall (80, 443, custom SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter
 │   ├── phase5_doh_nginx.sh       # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 block, Nginx reverse proxy
+│   ├── phase5_nginx.sh           # Phase 5 (Nginx): Reverse proxy hardening, sandboxing, and port-conflict preservation
 │   ├── phase6_audit.sh           # Phase 6: auditd rules, journald limits, Lynis, Restic backup
 │   └── verify.sh                 # Comprehensive post-install verification test suite
 ├── .agents/                      # Autonomous agent operational directory & quality gates
