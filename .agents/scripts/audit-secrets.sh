@@ -69,9 +69,10 @@ elif [[ -x "${HOME}/.local/bin/gitleaks" ]]; then
         exit "${EXIT_CODE_ERROR}"
     fi
 elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
-    log_info "Running Gitleaks via Docker container (zricethezav/gitleaks)..."
+    GITLEAKS_IMAGE="zricethezav/gitleaks:v8.30.1"
+    log_info "Running Gitleaks via Docker container (${GITLEAKS_IMAGE})..."
     if [[ "${MODE}" == "staged" ]]; then
-        if docker run --rm -v "${REPO_ROOT}:/path" -w /path zricethezav/gitleaks:latest git --staged --no-banner --redact; then
+        if docker run --rm -v "${REPO_ROOT}:/path" -w /path "${GITLEAKS_IMAGE}" git --staged --no-banner --redact; then
             log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
             exit "${EXIT_CODE_SUCCESS}"
         else
@@ -79,7 +80,7 @@ elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
             exit "${EXIT_CODE_ERROR}"
         fi
     else
-        if docker run --rm -v "${REPO_ROOT}:/path:ro" zricethezav/gitleaks:latest dir /path --no-banner --redact; then
+        if docker run --rm -v "${REPO_ROOT}:/path:ro" "${GITLEAKS_IMAGE}" dir /path --no-banner --redact; then
             log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
             exit "${EXIT_CODE_SUCCESS}"
         else

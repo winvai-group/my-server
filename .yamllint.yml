@@ -1,0 +1,19 @@
+# ==============================================================================
+# .yamllint.yml
+# YAML linting configuration aligned with .editorconfig
+# ==============================================================================
+extends: default
+
+rules:
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false", "on"]
+  line-length:
+    max: 160
+    allow-non-breakable-words: true
+    allow-non-breakable-inline-mappings: true
+  comments:
+    min-spaces-from-content: 1
+  indentation:
+    spaces: 2
+    indent-sequences: consistent

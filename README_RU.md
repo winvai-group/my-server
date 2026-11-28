@@ -250,16 +250,25 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 9. Непрерывная интеграция и контроль качества (CI)
+## 9. Непрерывная интеграция, DevSecOps и удобство разработки (DX)
 
-Репозиторий строго соблюдает стандарты автоматизированного контроля качества:
-- **Проверка синтаксиса Bash**: Валидация через `bash -n` по всем shell-скриптам проекта.
-- **Соответствие ShellCheck**: Статический анализ с нулевым количеством предупреждений (`shellcheck -x -e SC1090,SC1091`).
-- **Автоматизированный набор тестов**: 138/138 проверок успешно пройдены (`tests/run_tests.sh`).
-- **Инвариант отсутствия магических чисел**: Проверка через `.agents/scripts/audit-magic-numbers.sh`.
-- **Синхронизация документации**: Автоматический аудит через `.agents/scripts/audit-doc-sync.sh`.
-- **Стандарты публикации на GitHub**: Проверка через `.agents/scripts/audit-github.sh`.
-- **Гейткипер ветки main**: Верификация матрицы 10 обязательных дистрибутивов Linux (`.agents/scripts/gatekeeper-main.sh`).
+Репозиторий применяет многоэтапный fail-fast пайплайн CI/CD (`.github/workflows/ci.yml`), контроль цепочки поставок релизов (`.github/workflows/release.yml`) и опциональную ручную верификацию Staging VPS (`.github/workflows/staging-verify.yml`):
+
+1. **Этап 1 — Быстрый линтинг и аудиты безопасности**:
+   - **Синтаксис и стиль Bash**: `bash -n`, проверка форматирования Google Shell Style (`shfmt` через `.agents/scripts/format-code.sh --check`) и `shellcheck -x -e SC1090,SC1091` по всем скриптам и `tests/*.sh`.
+   - **Валидация YAML и workflow**: `yamllint` (`.yamllint.yml`) и `actionlint` для `.github/workflows/`.
+   - **Поиск секретов и инварианты**: Gitleaks (`.agents/scripts/audit-secrets.sh`), отсутствие магических чисел (`.agents/scripts/audit-magic-numbers.sh`), синхронизация документации (`.agents/scripts/audit-doc-sync.sh`) и стандарты GitHub (`.agents/scripts/audit-github.sh`).
+2. **Этап 2 — Модульные тесты, покрытие и сканирование безопасности**:
+   - **Автоматизированные тесты**: прохождение всех 6 тестовых модулей (`tests/run_tests.sh`) и отчёт покрытия `kcov` в виде артефакта CI (`.agents/scripts/run-coverage.sh`).
+   - **Trivy-сканирование**: проверка файловой системы, конфигураций и шаблонов на уязвимости, мисконфигурации и утечки секретов.
+3. **Этап 3 — Контейнерная матрица 10 ОС и гейткипер**:
+   - Проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов во всех 10 целевых Linux-контейнерах, а также проверка `.agents/scripts/gatekeeper-main.sh` для ветки `main`.
+
+### Локальные инструменты разработчика (`Makefile` и `pre-commit`)
+- Выполните `make help` для просмотра единых команд (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make hooks`).
+- Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
+- Автоматическая настройка GitHub Environment `staging` и правил защиты веток: `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
 
@@ -294,7 +303,8 @@ flowchart TD
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: собирает архив `linux-hardening-setup.tar.gz`, вычисляет контрольные суммы `SHA-256` в `SHA256SUMS` и публикует релиз на GitHub.
+- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: сверяет тег с `VERSION`, собирает `linux-hardening-setup.tar.gz`, генерирует CycloneDX SBOM, вычисляет `SHA-256` контрольные суммы в `SHA256SUMS`, формирует build provenance attestation (для публичных репозиториев) и публикует релиз на GitHub.
+- Опциональная ручная проверка Staging VPS (`.github/workflows/staging-verify.yml`) запускает `deploy.sh --dry-run` или `--verify` по SSH с использованием секретов GitHub Environment `staging`.
 
 ### Стандартные операционные процедуры (SOP)
 - **SOP-1: Поставка фич**: Ответвление от `develop` -> реализация -> валидация (`shellcheck`, `tests/run_tests.sh`, аудиты) -> слияние в `develop`.

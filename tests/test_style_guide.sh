@@ -78,8 +78,8 @@ run_style_tests() {
         # Test 7: Prohibition of unseparated local command substitutions
         # Google Style: Declaration and assignment must be on separate lines when
         # assigned from $(...) to avoid masking return status.
-        # shellcheck disable=SC2016
         local unseparated_subst_count
+        # shellcheck disable=SC2016
         unseparated_subst_count="$(grep -cE '^[[:space:]]*local[[:space:]]+[a-zA-Z0-9_]+=.*\$(\(|\[)' "${script_path}" || true)"
         assert_equals 0 "${unseparated_subst_count}" \
             "${rel_path}: Zero unseparated local command substitutions"

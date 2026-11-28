@@ -53,7 +53,7 @@ if command -v shfmt > /dev/null 2>&1; then
 elif [[ -x "${HOME}/.local/bin/shfmt" ]]; then
     SHFMT_CMD=("${HOME}/.local/bin/shfmt")
 elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
-    SHFMT_CMD=(docker run --rm -v "${REPO_ROOT}:/work" -w /work mvdan/shfmt:latest)
+    SHFMT_CMD=(docker run --rm -v "${REPO_ROOT}:/work" -w /work mvdan/shfmt:v3.14.1)
 else
     log_warn "Neither 'shfmt' binary nor Docker daemon was detected."
     log_warn "Please install shfmt (https://github.com/mvdan/sh) to format code."

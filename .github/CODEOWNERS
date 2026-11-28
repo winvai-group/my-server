@@ -1,0 +1,19 @@
+# ==============================================================================
+# .github/CODEOWNERS
+# Ownership rules for code review and branch protection governance.
+# ==============================================================================
+
+# Default repository owner
+* @winvai-group
+
+# Core provisioning and hardening scripts
+/deploy.sh @winvai-group
+/setup.sh @winvai-group
+/lib/ @winvai-group
+/templates/ @winvai-group
+/config/server.conf.example @winvai-group
+
+# CI/CD workflows, GitHub governance, and agent automation
+/.github/ @winvai-group
+/.agents/ @winvai-group
+/Makefile @winvai-group

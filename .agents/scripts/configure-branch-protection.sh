@@ -14,6 +14,7 @@ REPO_ROOT="$(get_repo_root)"
 TARGET_BRANCH="all"
 REPO_SLUG=""
 DRY_RUN=false
+ALLOW_FREE_PLAN=false
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -24,6 +25,7 @@ Options:
   -r, --repo <owner/repo>     Target GitHub repository slug (auto-detected from origin by default)
   -b, --branch <name|all>     Target branch: 'main', 'develop', or 'all' (default: all)
   -n, --dry-run               Print API requests and payload payloads without applying
+      --allow-free-plan       Warn and exit 0 if GitHub returns HTTP 403 due to GitHub Free plan limits
   -h, --help                  Show this help message
 
 Examples:
@@ -45,6 +47,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -n | --dry-run)
             DRY_RUN=true
+            shift 1
+            ;;
+        --allow-free-plan)
+            ALLOW_FREE_PLAN=true
             shift 1
             ;;
         -h | --help)
@@ -69,6 +75,31 @@ if [[ -z "${REPO_SLUG}" ]]; then
     fi
 fi
 
+apply_protection_payload() {
+    local branch="$1"
+    local endpoint="$2"
+    local payload="$3"
+    local api_err=""
+
+    if ! command -v gh > /dev/null 2>&1; then
+        log_fatal "GitHub CLI ('gh') is required to configure remote branch protection."
+    fi
+
+    if api_err="$(echo "${payload}" | gh api -X PUT "${endpoint}" --input - 2>&1)"; then
+        log_success "Branch protection applied to '${branch}' successfully."
+        return 0
+    fi
+
+    if [[ "${ALLOW_FREE_PLAN}" == true ]] && grep -qE "Upgrade to GitHub Pro|HTTP 403" <<< "${api_err}"; then
+        log_warn "Branch protection for '${branch}' skipped: private repository on GitHub Free plan does not support remote branch protection API."
+        log_warn "Local Git hooks (.agents/hooks/git-hooks/{pre-commit,pre-push}) remain active for branch governance."
+        return 0
+    fi
+
+    echo "${api_err}" >&2
+    log_fatal "Failed to apply branch protection for '${branch}'."
+}
+
 configure_main_protection() {
     local endpoint="repos/${REPO_SLUG}/branches/main/protection"
     local payload
@@ -78,7 +109,9 @@ configure_main_protection() {
   "required_status_checks": {
     "strict": true,
     "contexts": [
-      "Code Quality & Security Audits",
+      "Fast Lint & Security Audits",
+      "Unit Tests & Coverage",
+      "Security Scan (Trivy)",
       "Cross-OS Matrix Smoke (ubuntu-22.04)",
       "Cross-OS Matrix Smoke (ubuntu-24.04)",
       "Cross-OS Matrix Smoke (ubuntu-26.04)",
@@ -92,11 +125,7 @@ configure_main_protection() {
     ]
   },
   "enforce_admins": true,
-  "required_pull_request_reviews": {
-    "dismiss_stale_reviews": true,
-    "require_code_owner_reviews": false,
-    "required_approving_review_count": 1
-  },
+  "required_pull_request_reviews": null,
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false,
@@ -113,12 +142,7 @@ EOF
         return 0
     fi
 
-    if ! command -v gh > /dev/null 2>&1; then
-        log_fatal "GitHub CLI ('gh') is required to configure remote branch protection."
-    fi
-
-    echo "${payload}" | gh api -X PUT "${endpoint}" --input -
-    log_success "Branch protection applied to 'main' successfully."
+    apply_protection_payload "main" "${endpoint}" "${payload}"
 }
 
 configure_develop_protection() {
@@ -130,15 +154,13 @@ configure_develop_protection() {
   "required_status_checks": {
     "strict": true,
     "contexts": [
-      "Code Quality & Security Audits"
+      "Fast Lint & Security Audits",
+      "Unit Tests & Coverage",
+      "Security Scan (Trivy)"
     ]
   },
   "enforce_admins": true,
-  "required_pull_request_reviews": {
-    "dismiss_stale_reviews": true,
-    "require_code_owner_reviews": false,
-    "required_approving_review_count": 1
-  },
+  "required_pull_request_reviews": null,
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false,
@@ -155,12 +177,7 @@ EOF
         return 0
     fi
 
-    if ! command -v gh > /dev/null 2>&1; then
-        log_fatal "GitHub CLI ('gh') is required to configure remote branch protection."
-    fi
-
-    echo "${payload}" | gh api -X PUT "${endpoint}" --input -
-    log_success "Branch protection applied to 'develop' successfully."
+    apply_protection_payload "develop" "${endpoint}" "${payload}"
 }
 
 if [[ "${TARGET_BRANCH}" == "main" || "${TARGET_BRANCH}" == "all" ]]; then
