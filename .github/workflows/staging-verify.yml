@@ -90,12 +90,13 @@ jobs:
             chmod 600 "${KEY_PATH}"
           fi
 
+          COMMON_SSH_OPTS="-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
           if [[ -n "${STAGING_SSH_KNOWN_HOSTS:-}" ]]; then
             printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts"
             chmod 600 "${HOME}/.ssh/staging_known_hosts"
-            EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+            EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts ${COMMON_SSH_OPTS}"
           else
-            EXTRA_OPTS="-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+            EXTRA_OPTS="-o StrictHostKeyChecking=accept-new ${COMMON_SSH_OPTS}"
           fi
 
           ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"

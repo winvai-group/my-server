@@ -29,7 +29,9 @@ jobs:
 
       - name: Validate Bash Syntax (bash -n)
         run: |
-          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -exec bash -c '
+          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+            -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" \
+            -exec bash -c '
               status=0
               for file; do
                   if ! bash -n "${file}"; then
@@ -215,7 +217,12 @@ jobs:
             if command -v python3 > /dev/null 2>&1; then
               tests/run_tests.sh
             else
-              for mod in tests/test_backup_timestamp.sh tests/test_iam_resolution.sh tests/test_port_conflict.sh tests/test_cli_flags.sh tests/test_style_guide.sh; do
+              for mod in \
+                tests/test_backup_timestamp.sh \
+                tests/test_iam_resolution.sh \
+                tests/test_port_conflict.sh \
+                tests/test_cli_flags.sh \
+                tests/test_style_guide.sh; do
                 bash "${mod}"
               done
             fi
