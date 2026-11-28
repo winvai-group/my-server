@@ -20,6 +20,9 @@ jobs:
   fast-lint-and-audit:
     name: Fast Lint & Security Audits
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
 
     steps:
       - name: Checkout Repository
