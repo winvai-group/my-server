@@ -1,0 +1,77 @@
+# ==============================================================================
+# Makefile - Unified Developer Experience (DX) Entrypoint
+# ==============================================================================
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
+SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
+
+.PHONY: help lint syntax shellcheck yamllint format format-fix test coverage \
+        audit audit-secrets matrix matrix-dry-run gatekeeper hooks \
+        github-bootstrap clean
+
+help: ## Show available Makefile targets
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+
+##@ Code Quality & Linting
+lint: syntax shellcheck format yamllint ## Run all static checks (syntax, ShellCheck, shfmt, YAML)
+
+syntax: ## Validate Bash syntax (bash -n) across all scripts
+	@status=0; \
+	for file in $(SCRIPT_FILES); do \
+		bash -n "$${file}" || status=1; \
+	done; \
+	exit "$${status}"
+
+shellcheck: ## Run ShellCheck static analysis across all scripts and tests
+	shellcheck -x -e SC1090,SC1091 $(SHELLCHECK_TARGETS)
+
+yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml)
+	@if command -v yamllint > /dev/null 2>&1; then \
+		yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml; \
+	else \
+		python3 -c "import glob, yaml, sys; files = glob.glob('.github/**/*.yml', recursive=True) + glob.glob('.github/**/*.yaml', recursive=True) + ['.yamllint.yml', '.pre-commit-config.yaml']; [yaml.safe_load(open(f, encoding='utf-8')) for f in files]; print(f'Validated {len(files)} YAML file(s) via PyYAML')"; \
+	fi
+
+format: ## Check Google Shell Style formatting (shfmt)
+	.agents/scripts/format-code.sh --check
+
+format-fix: ## Auto-format all shell scripts in-place (shfmt)
+	.agents/scripts/format-code.sh --fix
+
+##@ Testing & Coverage
+test: ## Run automated unit and integration test suite
+	tests/run_tests.sh
+
+coverage: ## Generate kcov line coverage report under coverage/
+	.agents/scripts/run-coverage.sh
+
+##@ Security & Production Audits
+audit: ## Run Zero Magic Numbers, Doc Sync, and GitHub Readiness audits
+	.agents/scripts/audit-magic-numbers.sh
+	.agents/scripts/audit-doc-sync.sh
+	.agents/scripts/audit-github.sh
+
+audit-secrets: ## Run Gitleaks secret leak scan across repository
+	.agents/scripts/audit-secrets.sh
+
+##@ OS Matrix & Release Governance
+matrix: ## Run containerized 10-OS matrix validation
+	.agents/scripts/run-docker-matrix.sh
+
+matrix-dry-run: ## Preview containerized 10-OS matrix commands without executing
+	.agents/scripts/run-docker-matrix.sh --dry-run
+
+gatekeeper: ## Display 10-OS Main Branch Gatekeeper summary
+	.agents/scripts/gatekeeper-main.sh --summary
+
+##@ Setup & GitHub Automation
+hooks: ## Install repository pre-commit and pre-push Git hooks
+	.agents/hooks/install-git-hooks.sh
+
+github-bootstrap: ## Configure GitHub staging environment and branch protection via gh CLI
+	.agents/scripts/bootstrap-github.sh
+
+clean: ## Remove generated coverage artifacts and temporary test files
+	rm -rf coverage

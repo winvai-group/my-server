@@ -251,16 +251,25 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 ---
 
-## 9. Continuous Integration & Quality Gates
+## 9. Continuous Integration, DevSecOps & Developer Experience
 
-The repository enforces automated continuous integration quality gates across both branches:
-- **Bash Syntax Validation**: Verified via `bash -n` across all shell scripts.
-- **ShellCheck Compliance**: Static analysis verified with zero warnings (`shellcheck -x -e SC1090,SC1091`).
-- **Automated Test Suite**: 138/138 unit tests verified clean (`tests/run_tests.sh`).
-- **Zero Magic Numbers Invariant**: Audited via `.agents/scripts/audit-magic-numbers.sh`.
-- **Documentation Synchronization**: Audited via `.agents/scripts/audit-doc-sync.sh`.
-- **GitHub Production Standards**: Audited via `.agents/scripts/audit-github.sh`.
-- **Main Branch Gatekeeper**: Cross-distro verification across 10 mandatory Linux OS targets (`.agents/scripts/gatekeeper-main.sh`).
+The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci.yml`), supply-chain release integrity (`.github/workflows/release.yml`), and opt-in Staging VPS verification (`.github/workflows/staging-verify.yml`):
+
+1. **Stage 1 — Fast Lint & Security Audits**:
+   - **Bash Syntax & Style**: `bash -n`, `shfmt` Google Shell Style check (`.agents/scripts/format-code.sh --check`), and `shellcheck -x -e SC1090,SC1091` across all scripts and `tests/*.sh`.
+   - **YAML & Workflow Validation**: `yamllint` (`.yamllint.yml`) and `actionlint` across `.github/workflows/`.
+   - **Secret & Invariant Audits**: Gitleaks credential scan (`.agents/scripts/audit-secrets.sh`), Zero Magic Numbers (`.agents/scripts/audit-magic-numbers.sh`), Documentation Sync (`.agents/scripts/audit-doc-sync.sh`), and GitHub Readiness (`.agents/scripts/audit-github.sh`).
+2. **Stage 2 — Unit Tests, Coverage & Security Scan**:
+   - **Automated Test Suite**: All 6 test modules pass cleanly (`tests/run_tests.sh`), with `kcov` line coverage uploaded as a CI artifact (`.agents/scripts/run-coverage.sh`).
+   - **Trivy Scan**: Filesystem, misconfiguration, and secret scan across templates, workflows, and configurations.
+3. **Stage 3 — 10-OS Container Matrix & Gatekeeper**:
+   - Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across all 10 target Linux container images, followed by `.agents/scripts/gatekeeper-main.sh` on `main`.
+
+### Local Developer Experience (`Makefile` & `pre-commit`)
+- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make hooks`).
+- Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
+- Bootstrap GitHub `staging` environment and branch protection rules via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Architectural decisions are documented in `docs/adr/`.
 
 ---
 
@@ -295,7 +304,8 @@ flowchart TD
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: packages `linux-hardening-setup.tar.gz`, calculates `SHA-256` checksums into `SHA256SUMS`, and publishes the GitHub Release.
+- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates `VERSION` parity, packages `linux-hardening-setup.tar.gz`, generates a CycloneDX SBOM, computes `SHA-256` checksums into `SHA256SUMS`, attests build provenance (for public repositories), and publishes the GitHub Release.
+- Optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`) executes `deploy.sh --dry-run` or `--verify` over SSH using GitHub Environment `staging` secrets.
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Feature Delivery**: Branch from `develop` -> implement -> validate (`shellcheck`, `tests/run_tests.sh`, audits) -> merge into `develop`.

@@ -21,22 +21,22 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
    - Production hotfixes: `hotfix/<fix-name>` branched from `main`.
 
 2. **Local Pre-Commit Verification**:
-   Before committing, install hooks and run the quality suite:
+   Before committing, install hooks and run the quality suite (or use `make lint test audit audit-secrets`):
    ```bash
-   .agents/hooks/install-git-hooks.sh
+   make hooks
+   # Or install pre-commit framework hooks: pre-commit install
 
-   # Syntax validation & static analysis
-   find . \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -name "*.sample" -exec bash -c 'for f; do bash -n "$f" || exit 1; done' _ {} +
-   shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
+   # Syntax, ShellCheck (including tests/*.sh), shfmt, and YAML validation
+   make lint
 
-   # Automated unit tests (138/138 checks)
-   tests/run_tests.sh
+   # Automated unit tests
+   make test
 
-   # Quality invariants
-   .agents/scripts/audit-magic-numbers.sh
-   .agents/scripts/audit-doc-sync.sh
-   .agents/scripts/audit-github.sh
+   # Quality & secret invariants
+   make audit
+   make audit-secrets
    ```
+   Architectural decisions are recorded in `docs/adr/` (see `docs/adr/README.md`).
 
 3. **Submitting Changes**:
    - Stage synchronized documentation (`README.md` and `README_RU.md`) whenever flags, variables, or behavior change.

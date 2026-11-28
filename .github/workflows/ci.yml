@@ -2,25 +2,30 @@ name: CI Quality Gate
 
 on:
   push:
-    branches: [ develop, main ]
+    branches: [develop, main]
   pull_request:
-    branches: [ develop, main ]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
 
 jobs:
-  lint-and-audit:
-    name: Code Quality & Security Audits
+  fast-lint-and-audit:
+    name: Fast Lint & Security Audits
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
-
-      - name: Install ShellCheck & Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck python3 shfmt kcov || sudo apt-get install -y shellcheck python3
 
       - name: Validate Bash Syntax (bash -n)
         run: |
@@ -34,58 +39,141 @@ jobs:
               exit "${status}"
           ' _ {} +
 
-      - name: Check Code Formatting (shfmt)
+      - name: Audit Zero Magic Numbers
+        run: .agents/scripts/audit-magic-numbers.sh
+
+      - name: Audit Documentation Sync
+        run: .agents/scripts/audit-doc-sync.sh
+
+      - name: Audit GitHub Standards
+        run: .agents/scripts/audit-github.sh
+
+      - name: Test Config Generator Fidelity
         run: |
-          .agents/scripts/format-code.sh --check
+          .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set SERVER_IP=203.0.113.10
+          rm -f /tmp/ci-test.conf
+
+      - name: Cache Static Analysis Tools
+        id: cache-tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ~/.local/bin
+          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}
+
+      - name: Install Lint Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck shfmt yamllint python3
+          mkdir -p "${HOME}/.local/bin"
+          if [[ ! -x "${HOME}/.local/bin/actionlint" ]]; then
+            curl --max-time 20 --connect-timeout 5 -fsSL \
+              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+              -o /tmp/actionlint.tar.gz
+            tar -xzf /tmp/actionlint.tar.gz -C "${HOME}/.local/bin" actionlint
+            chmod +x "${HOME}/.local/bin/actionlint"
+            rm -f /tmp/actionlint.tar.gz
+          fi
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: Validate YAML Files (yamllint)
+        run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
+
+      - name: Lint GitHub Actions Workflows (actionlint)
+        run: actionlint
+
+      - name: Check Code Formatting (shfmt)
+        run: .agents/scripts/format-code.sh --check
+
+      - name: Run ShellCheck (Scripts & Tests)
+        run: shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
 
       - name: Audit Secrets (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run ShellCheck
-        run: |
-          shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
+  unit-tests-and-coverage:
+    name: Unit Tests & Coverage
+    needs: fast-lint-and-audit
+    runs-on: ubuntu-latest
 
-      - name: Setup Test SSH Key
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > ~/.ssh/id_ed25519.pub
-          chmod 644 ~/.ssh/id_ed25519.pub
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
 
-      - name: Run Automated Test Suite (tests/run_tests.sh)
+      - name: Install Coverage Dependencies (kcov)
         run: |
-          tests/run_tests.sh
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends kcov python3
+
+      - name: Setup Hermetic Test SSH Key
+        run: |
+          mkdir -p "${HOME}/.ssh"
+          chmod 700 "${HOME}/.ssh"
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
+          chmod 644 "${HOME}/.ssh/id_ed25519.pub"
+
+      - name: Run Automated Test Suite
+        run: tests/run_tests.sh
 
       - name: Measure Test Coverage (kcov)
         run: |
           .agents/scripts/run-coverage.sh
+          if [[ -f coverage/kcov-merged/coverage.json ]]; then
+            python3 - << 'PYEOF'
+          import json, os
 
-      - name: Audit Zero Magic Numbers
-        run: |
-          .agents/scripts/audit-magic-numbers.sh
+          with open("coverage/kcov-merged/coverage.json", encoding="utf-8") as f:
+              data = json.load(f)
 
-      - name: Audit Documentation Sync
-        run: |
-          .agents/scripts/audit-doc-sync.sh
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(summary_path, "a", encoding="utf-8") as out:
+              out.write("### Shell Coverage Summary (kcov)\n\n")
+              pct = data.get("percent_covered", "0.00")
+              cov = data.get("covered_lines", 0)
+              tot = data.get("total_lines", 0)
+              out.write(f"- **Overall**: {pct}% ({cov}/{tot} lines)\n\n")
+              out.write("| Module | Covered | Total | Coverage |\n| :--- | ---: | ---: | ---: |\n")
+              for item in sorted(data.get("files", []), key=lambda x: x.get("file", "")):
+                  name = item.get("file", "").split("/")[-1]
+                  fcov = item.get("covered_lines", 0)
+                  ftot = item.get("total_lines", 0)
+                  fpct = item.get("percent_covered", "0.00")
+                  out.write(f"| `{name}` | {fcov} | {ftot} | {fpct}% |\n")
+          PYEOF
+          fi
 
-      - name: Audit GitHub Standards
-        run: |
-          .agents/scripts/audit-github.sh
+      - name: Upload Coverage Report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: kcov-coverage-report
+          path: coverage/
+          retention-days: 14
 
-      - name: Test Config Generator Fidelity
-        run: |
-          .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set SERVER_IP=10.0.0.1
-          rm -f /tmp/ci-test.conf
+  security-scan:
+    name: Security Scan (Trivy)
+    needs: fast-lint-and-audit
+    runs-on: ubuntu-latest
 
-      - name: Verify Main Branch Gatekeeper (10 OS Targets)
-        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
-        run: |
-          .agents/scripts/gatekeeper-main.sh --branch main
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
+
+      - name: Run Trivy Misconfiguration & Secret Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          format: table
+          skip-dirs: .git,coverage
 
   matrix-os-smoke:
     name: Cross-OS Matrix Smoke (${{ matrix.target }})
+    needs: [unit-tests-and-coverage, security-scan]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -114,12 +202,36 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
 
-      - name: Run Smoke Dry-Run in Target Container
+      - name: Run Cross-Distro Dry-Run & Unit Tests in Container
         run: |
-          docker run --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -c "
-            mkdir -p /root/.ssh &&
-            echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub &&
+          docker run --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -c '
+            set -euo pipefail
+            mkdir -p /root/.ssh
+            echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub
             ./setup.sh --config config/server.conf.example --dry-run
-          "
+            ./deploy.sh --local --config config/server.conf.example --dry-run
+            if command -v python3 > /dev/null 2>&1; then
+              tests/run_tests.sh
+            else
+              for mod in tests/test_backup_timestamp.sh tests/test_iam_resolution.sh tests/test_port_conflict.sh tests/test_cli_flags.sh tests/test_style_guide.sh; do
+                bash "${mod}"
+              done
+            fi
+          '
+
+  main-gatekeeper:
+    name: Main Branch Gatekeeper
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    needs: matrix-os-smoke
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Verify Main Branch Gatekeeper (10 OS Targets)
+        run: .agents/scripts/gatekeeper-main.sh --branch main

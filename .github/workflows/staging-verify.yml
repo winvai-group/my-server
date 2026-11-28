@@ -1,0 +1,147 @@
+name: Staging VPS Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode against Staging VPS"
+        required: true
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - verify
+      target_ssh_port:
+        description: "Optional override for active SSH port (defaults to STAGING_SSH_PORT secret)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-vps-verification
+  cancel-in-progress: false
+
+jobs:
+  verify-staging:
+    name: Staging VPS (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d8938078e36cf38b85af677262  # v4.4.0
+
+      - name: Validate Staging Secrets & Render Ephemeral Config
+        env:
+          STAGING_SERVER_IP: ${{ secrets.STAGING_SERVER_IP }}
+          STAGING_SSH_PORT: ${{ secrets.STAGING_SSH_PORT }}
+          STAGING_TARGET_SSH_PORT: ${{ secrets.STAGING_TARGET_SSH_PORT }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_TARGET_ADMIN_USER: ${{ secrets.STAGING_TARGET_ADMIN_USER }}
+          STAGING_INITIAL_PASSWORD: ${{ secrets.STAGING_INITIAL_PASSWORD }}
+          STAGING_SUDO_PASSWORD: ${{ secrets.STAGING_SUDO_PASSWORD }}
+          STAGING_SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          STAGING_SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+          STAGING_ADMIN_PUBKEY: ${{ secrets.STAGING_ADMIN_PUBKEY }}
+          STAGING_PRIMARY_DOMAIN: ${{ secrets.STAGING_PRIMARY_DOMAIN }}
+          STAGING_TARGET_HOSTNAME: ${{ secrets.STAGING_TARGET_HOSTNAME }}
+          STAGING_INITIAL_AUTH_METHOD: ${{ vars.STAGING_INITIAL_AUTH_METHOD }}
+          STAGING_PRIVILEGE_ESCALATION: ${{ vars.STAGING_PRIVILEGE_ESCALATION }}
+          STAGING_NGINX_BACKEND_HOST: ${{ vars.STAGING_NGINX_BACKEND_HOST }}
+          STAGING_NGINX_BACKEND_PORT: ${{ vars.STAGING_NGINX_BACKEND_PORT }}
+        run: |
+          set -euo pipefail
+          for req in STAGING_SERVER_IP STAGING_SSH_USER; do
+            if [[ -z "${!req:-}" ]]; then
+              echo "::error::Missing required GitHub Environment 'staging' secret: ${req}."
+              exit 1
+            fi
+          done
+
+          AUTH_METHOD="${STAGING_INITIAL_AUTH_METHOD:-}"
+          if [[ -z "${AUTH_METHOD}" ]]; then
+            if [[ -n "${STAGING_SSH_PRIVATE_KEY:-}" ]]; then
+              AUTH_METHOD="key"
+            elif [[ -n "${STAGING_INITIAL_PASSWORD:-}" ]]; then
+              AUTH_METHOD="password"
+            else
+              echo "::error::Provide either STAGING_SSH_PRIVATE_KEY or STAGING_INITIAL_PASSWORD in Environment 'staging'."
+              exit 1
+            fi
+          fi
+
+          # shellcheck source=lib/constants.sh
+          source lib/constants.sh
+          EFFECTIVE_PORT="${{ inputs.target_ssh_port }}"
+          if [[ -z "${EFFECTIVE_PORT}" ]]; then
+            EFFECTIVE_PORT="${STAGING_SSH_PORT:-${PORT_SSH_DEFAULT}}"
+          fi
+
+          mkdir -p "${HOME}/.ssh"
+          chmod 700 "${HOME}/.ssh"
+
+          KEY_PATH=""
+          if [[ -n "${STAGING_SSH_PRIVATE_KEY:-}" ]]; then
+            KEY_PATH="${HOME}/.ssh/staging_deploy_key"
+            printf '%s\n' "${STAGING_SSH_PRIVATE_KEY}" > "${KEY_PATH}"
+            chmod 600 "${KEY_PATH}"
+          fi
+
+          if [[ -n "${STAGING_SSH_KNOWN_HOSTS:-}" ]]; then
+            printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts"
+            chmod 600 "${HOME}/.ssh/staging_known_hosts"
+            EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+          else
+            EXTRA_OPTS="-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+          fi
+
+          ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"
+          if [[ -z "${ADMIN_KEY}" && -n "${KEY_PATH}" ]]; then
+            ADMIN_KEY="$(ssh-keygen -y -f "${KEY_PATH}")"
+          fi
+
+          PRIV_ESC="${STAGING_PRIVILEGE_ESCALATION:-sudo_nopasswd}"
+          TARGET_USER="${STAGING_TARGET_ADMIN_USER:-${STAGING_SSH_USER}}"
+          TARGET_PORT="${STAGING_TARGET_SSH_PORT:-${EFFECTIVE_PORT}}"
+          DOMAIN_VALUE="${STAGING_PRIMARY_DOMAIN:-staging.hardened.local}"
+          HOSTNAME_VALUE="${STAGING_TARGET_HOSTNAME:-${DOMAIN_VALUE}}"
+
+          CONF_ARGS=(
+            --output config/server.conf
+            --set "SERVER_IP=${STAGING_SERVER_IP}"
+            --set "SSH_PORT=${EFFECTIVE_PORT}"
+            --set "INITIAL_SSH_PORT=${EFFECTIVE_PORT}"
+            --set "SSH_USER=${STAGING_SSH_USER}"
+            --set "INITIAL_USER=${STAGING_SSH_USER}"
+            --set "INITIAL_AUTH_METHOD=${AUTH_METHOD}"
+            --set "INITIAL_PRIVILEGE_ESCALATION=${PRIV_ESC}"
+            --set "TARGET_ADMIN_USER=${TARGET_USER}"
+            --set "TARGET_SSH_PORT=${TARGET_PORT}"
+            --set "TARGET_HOSTNAME=${HOSTNAME_VALUE}"
+            --set "PRIMARY_DOMAIN=${DOMAIN_VALUE}"
+            --set "SSH_EXTRA_OPTS=${EXTRA_OPTS}"
+          )
+          [[ -n "${KEY_PATH}" ]] && CONF_ARGS+=(--set "INITIAL_SSH_KEY_PATH=${KEY_PATH}")
+          [[ -n "${ADMIN_KEY}" ]] && CONF_ARGS+=(--set "TARGET_ADMIN_SSH_PUBKEY=${ADMIN_KEY}")
+          [[ -n "${STAGING_INITIAL_PASSWORD:-}" ]] && CONF_ARGS+=(--set "INITIAL_PASSWORD=${STAGING_INITIAL_PASSWORD}")
+          [[ -n "${STAGING_SUDO_PASSWORD:-}" ]] && CONF_ARGS+=(--set "SUDO_PASSWORD=${STAGING_SUDO_PASSWORD}")
+          [[ -n "${STAGING_NGINX_BACKEND_HOST:-}" ]] && CONF_ARGS+=(--set "NGINX_BACKEND_HOST=${STAGING_NGINX_BACKEND_HOST}")
+          [[ -n "${STAGING_NGINX_BACKEND_PORT:-}" ]] && CONF_ARGS+=(--set "NGINX_BACKEND_PORT=${STAGING_NGINX_BACKEND_PORT}")
+
+          .agents/scripts/generate-test-conf.sh "${CONF_ARGS[@]}"
+
+      - name: Run Deploy Orchestrator Against Staging (${{ inputs.mode }})
+        run: |
+          if [[ "${{ inputs.mode }}" == "verify" ]]; then
+            timeout 180s ./deploy.sh --config config/server.conf --verify
+          else
+            timeout 60s ./deploy.sh --config config/server.conf --dry-run
+          fi
+
+      - name: Cleanup Ephemeral Credentials & Config
+        if: always()
+        run: |
+          rm -f config/server.conf "${HOME}/.ssh/staging_deploy_key" "${HOME}/.ssh/staging_known_hosts" /tmp/deploy-askpass.*

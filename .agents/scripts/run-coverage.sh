@@ -56,12 +56,13 @@ if command -v kcov > /dev/null 2>&1; then
     log_info "Executing kcov locally..."
     kcov --include-path="${REPO_ROOT}/lib" "${OUTPUT_DIR}" "${REPO_ROOT}/tests/run_tests.sh"
 elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
-    log_info "Executing kcov via container (kcov/kcov:latest)..."
+    KCOV_IMAGE="kcov/kcov:v43"
+    log_info "Executing kcov via container (${KCOV_IMAGE})..."
     rel_out="${OUTPUT_DIR#"${REPO_ROOT}/"}"
     docker run --rm --security-opt seccomp=unconfined \
         -v "${REPO_ROOT}:/work" \
         -w /work \
-        kcov/kcov bash -c "
+        "${KCOV_IMAGE}" bash -c "
             mkdir -p /root/.ssh &&
             echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub &&
             kcov --include-path=/work/lib '/work/${rel_out}' /work/tests/run_tests.sh &&
