@@ -49,9 +49,11 @@ jobs:
             --exclude="*.sbom.cdx.json" \
             -czf "${ARCHIVE_VERSIONED}" .
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
-          echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}" >> "${GITHUB_ENV}"
-          echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}" >> "${GITHUB_ENV}"
-          echo "SBOM_FILE=${SBOM_FILE}" >> "${GITHUB_ENV}"
+          {
+            echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}"
+            echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}"
+            echo "SBOM_FILE=${SBOM_FILE}"
+          } >> "${GITHUB_ENV}"
 
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
