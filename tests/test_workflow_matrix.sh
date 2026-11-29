@@ -140,6 +140,14 @@ test_vmware_safety_guards() {
     dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
     assert_match "clone-test-cos10ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes centos-10-stream clone"
+
+    # Regression: vm_wait_ssh must emit ONLY IPv4 on stdout (logs go to stderr)
+    vm_resolve_reachable_ip() {
+        echo "192.0.2.55"
+    }
+    local resolved_stdout=""
+    resolved_stdout="$(vm_wait_ssh "/bin/true" "clone-test-u2404ser64b" "dummy.vmx" "192.0.2.55" "198.51.100.55" "22" "auto" "5" 2> /dev/null)"
+    assert_equals "192.0.2.55" "${resolved_stdout}" "vm_wait_ssh stdout emits strictly IPv4 without log lines"
 }
 
 main() {

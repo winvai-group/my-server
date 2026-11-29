@@ -121,8 +121,10 @@ vm_prepare_clean_clone() {
         timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" > /dev/null 2>&1 || true
         log_info "Creating fresh Full Clone '${clone_name}' from '${template_name}'..."
         timeout 600s "${vmrun_bin}" clone "${template_vmx}" "${clone_vmx}" full -cloneName="${clone_name}"
-        log_info "Creating baseline snapshot '${snapshot_name}' on fresh clone '${clone_name}'..."
-        timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}" > /dev/null 2>&1 || true
+        if ! vm_has_snapshot "${vmrun_bin}" "${clone_vmx}" "${snapshot_name}"; then
+            log_info "Creating baseline snapshot '${snapshot_name}' on fresh clone '${clone_name}'..."
+            timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}" > /dev/null 2>&1 || true
+        fi
         return 0
     fi
 
@@ -162,10 +164,11 @@ tcp_port_open() {
 import socket, sys
 host, port = sys.argv[1], int(sys.argv[2])
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.settimeout(1.5)
+s.settimeout(2.0)
 try:
     s.connect((host, port))
-    sys.exit(0)
+    banner = s.recv(16)
+    sys.exit(0 if banner.startswith(b"SSH-") else 1)
 except Exception:
     sys.exit(1)
 finally:
@@ -223,12 +226,12 @@ vm_wait_ssh() {
     local net_mode="$7"
     local timeout_sec="${8:-180}"
 
-    log_info "Waiting up to ${timeout_sec}s for SSH on '${clone_name}' (port ${ssh_port})..."
+    log_info "Waiting up to ${timeout_sec}s for SSH on '${clone_name}' (port ${ssh_port})..." >&2
     local elapsed=0
     local active_ip=""
     while [[ "${elapsed}" -lt "${timeout_sec}" ]]; do
         if active_ip="$(vm_resolve_reachable_ip "${vmrun_bin}" "${clone_vmx}" "${host_only_ip}" "${nat_ip}" "${ssh_port}" "${net_mode}")"; then
-            log_success "SSH ready on '${clone_name}' at ${active_ip}:${ssh_port} (${elapsed}s)."
+            log_success "SSH ready on '${clone_name}' at ${active_ip}:${ssh_port} (${elapsed}s)." >&2
             echo "${active_ip}"
             return 0
         fi
@@ -236,6 +239,6 @@ vm_wait_ssh() {
         elapsed=$((elapsed + 3))
     done
 
-    log_error "Timed out waiting for SSH on '${clone_name}' after ${timeout_sec}s."
+    log_error "Timed out waiting for SSH on '${clone_name}' after ${timeout_sec}s." >&2
     return 1
 }
