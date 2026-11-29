@@ -12,15 +12,14 @@ The project is engineered and actively testable across the following distributio
 
 | Distribution Family | Supported Versions | Init / Service Manager | Firewall Engine | Mandatory Access Control | Package Manager |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ubuntu** | 22.04 LTS | systemd 249 | UFW (nftables) | AppArmor | `apt` |
 | **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (socket-activated OpenSSH) |
-| **Debian** | 11 (Bullseye), 12 (Bookworm), 13 (Trixie) | systemd 247+ | UFW (nftables) | AppArmor | `apt` (journald backend for Fail2ban) |
-| **AlmaLinux / RHEL** | 9, 10.2 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` |
-| **Fedora** | 41, 45+ | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
+| **Debian** | 13.8 (Trixie) | systemd 256+ | UFW (nftables) | AppArmor | `apt` (journald backend for Fail2ban) |
+| **AlmaLinux / RHEL** | 9.9, 10.3 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
+| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
+| **Fedora** | 45 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
 
 > [!IMPORTANT]
-> **Main Branch Gatekeeper Invariant**: Updating or merging into the `main` branch is strictly gated. All 10 designated testable targets (`ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-11`, `debian-12`, `debian-13`, `almalinux-9`, `almalinux-10.2`, `centos-9-stream`, `fedora-45`) must pass verification on the active commit.
+> **Main Branch Gatekeeper Invariant**: Updating or merging into the `main` branch is strictly gated. All 8 canonical targets (`ubuntu-24.04`, `ubuntu-26.04`, `debian-13`, `almalinux-9`, `almalinux-10.3`, `centos-9-stream`, `centos-10-stream`, `fedora-45`) must pass both `docker_smoke` and sequential VMware `real_host_e2e` verification for the active `code_tree_hash`.
 
 ---
 
@@ -234,20 +233,22 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 ---
 
-## 8. Verified Test Matrix (Live Targets)
+## 8. Verified Test Matrix (8 Canonical VMware & Docker Targets)
 
-| Target Node | Target OS | Kernel | SSH Mechanism | Firewall & MAC | Verification Score |
+| Target ID | VMware Clone Node | Target OS | SSH Mechanism | Firewall & MAC | Verification Scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `vps-ubuntu-22.04` | Ubuntu 22.04 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-ubuntu-24.04` | Ubuntu 24.04 LTS | Linux 6.8+ | `ssh.service` (migrated) | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-ubuntu-26.04` | Ubuntu 26.04 LTS | Linux 6.11+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-debian-11` | Debian 11 (Bullseye) | Linux 5.10+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-debian-12` | Debian 12 (Bookworm) | Linux 6.1+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-debian-13` | Debian 13 (Trixie) | Linux 6.12+ | `ssh.service` | UFW + AppArmor | **30/30 Passed (100%)** |
-| `vps-almalinux-9` | AlmaLinux 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
-| `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
-| `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
-| `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Passed (100%)** |
+| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
+| `debian-13` | `clone-test-d138ser64b` | Debian 13.8 (Trixie) | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
+| `almalinux-9` | `clone-test-al99ser64b` | AlmaLinux 9.9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `almalinux-10.3` | `clone-test-al103ser64b` | AlmaLinux 10.3 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `centos-9-stream` | `clone-test-cos9ser64b` | CentOS Stream 9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `centos-10-stream` | `clone-test-cos10ser64b` | CentOS Stream 10 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `fedora-45` | `clone-test-f45ser64b` | Fedora 45 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| **CD Target** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Post-release Content Delivery |
+
+> [!NOTE]
+> Local VMware connection parameters and clone credentials live strictly in git-ignored `config/vmware-lab.conf` (copy from `config/vmware-lab.conf.example`). `.agents/scripts/run-vmware-matrix.sh` runs strictly one clean `clone-*` VM at a time and blocks any operation against `test-*` golden templates.
 
 ---
 
@@ -260,15 +261,17 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **YAML & Workflow Validation**: `yamllint` (`.yamllint.yml`) and `actionlint` across `.github/workflows/`.
    - **Secret & Invariant Audits**: Gitleaks credential scan (`.agents/scripts/audit-secrets.sh`), Zero Magic Numbers (`.agents/scripts/audit-magic-numbers.sh`), Documentation Sync (`.agents/scripts/audit-doc-sync.sh`), and GitHub Readiness (`.agents/scripts/audit-github.sh`).
 2. **Stage 2 — Unit Tests, Coverage & Security Scan**:
-   - **Automated Test Suite**: All 6 test modules pass cleanly (`tests/run_tests.sh`), with `kcov` line coverage uploaded as a CI artifact (`.agents/scripts/run-coverage.sh`).
+   - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`), with `kcov` line coverage uploaded as a CI artifact (`.agents/scripts/run-coverage.sh`).
    - **Trivy Scan**: Filesystem, misconfiguration, and secret scan across templates, workflows, and configurations.
-3. **Stage 3 — 10-OS Container Matrix & Gatekeeper**:
-   - Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across all 10 target Linux container images, followed by `.agents/scripts/gatekeeper-main.sh` on `main`.
+3. **Stage 3 — 8-OS Docker Matrix & Sequential VMware Gatekeeper**:
+   - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across all 8 target Linux container images.
+   - **PR `develop -> main`**: Sequential E2E verification across clean VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Local Developer Experience (`Makefile` & `pre-commit`)
-- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make hooks`).
+- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
-- Bootstrap GitHub `staging` environment and branch protection rules via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Clean up merged agent worktrees via `.agents/scripts/worktree-cleanup.sh --prune`.
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
@@ -277,37 +280,37 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 
 ```mermaid
 flowchart TD
-    subgraph Development ["Active Development & Feature Delivery"]
-        F1["feat/* (Feature Branch)"] --> PR1["PR to develop"]
-        B1["fix/* (Bugfix Branch)"] --> PR1
-        PR1 --> CI1["CI Quality Gate<br/>• bash -n<br/>• ShellCheck (0 warnings)<br/>• Unit Tests (138/138 PASS)<br/>• Zero Magic Numbers Audit<br/>• Documentation Sync Audit"]
-        CI1 --> DEV["develop Branch<br/>(Integration / Pre-Release)"]
+    subgraph Development ["Active Development & Worktree Delivery"]
+        F1["New worktree from origin/develop"] --> PR1["PR to develop (Squash & Merge)"]
+        PR1 --> CI1["GitHub CI Gate<br/>• bash -n, shfmt, ShellCheck<br/>• Unit Tests + kcov + Trivy<br/>• 8-OS Docker Smoke & Unit<br/>• Auto-delete branch on merge"]
+        CI1 --> DEV["develop Branch<br/>(Integration / Release Candidate)"]
     end
 
-    subgraph ReleasePromotion ["Release Promotion & Governance"]
-        DEV --> REL_PREP["Release Preparation<br/>1. Run OS Matrix (10/10 PASS)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
-        REL_PREP --> PR2["Fast-Forward / Release PR to main"]
-        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh<br/>• os-matrix-state.json verified"]
+    subgraph ReleasePromotion ["VMware Sequential E2E & Release Promotion"]
+        DEV --> REL_PREP["Release Preparation<br/>1. VMware 8-OS Sequential E2E (1 VM at a time)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
+        REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
+        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• code_tree_hash verified"]
         GATE --> MAIN["main Branch<br/>(Production Immutable Source)"]
     end
 
-    subgraph Distribution ["Distribution & Releases"]
-        MAIN --> TAG["Annotated Git Tag<br/>(vMAJOR.MINOR.PATCH)"]
-        TAG --> GH_REL["GitHub Actions Release Workflow<br/>• Build Tarball Distribution<br/>• Compute SHA-256 Checksums<br/>• Publish GitHub Release"]
+    subgraph Distribution ["Distribution, Releases & CD"]
+        MAIN --> TAG["Annotated Git Tag (vMAJOR.MINOR.PATCH)"]
+        TAG --> GH_REL["GitHub Release + SBOM + SHA256SUMS"]
+        MAIN --> CD["CD Deploy: clone-dev-u2604ser64b"]
     end
 ```
 
 ### Branching Architecture
-- **`develop` Branch (Integration Line)**: Continuous integration for features and fixes. Developers branch off `develop` (`feat/*`, `fix/*`). Merges into `develop` require passing the full CI quality gate.
-- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Updates require 10/10 PASS status across all 10 OS targets via `.agents/scripts/gatekeeper-main.sh`.
+- **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
+- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 8/8 `docker_smoke` + 8/8 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
 - Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates `VERSION` parity, packages `linux-hardening-setup.tar.gz`, generates a CycloneDX SBOM, computes `SHA-256` checksums into `SHA256SUMS`, attests build provenance (for public repositories), and publishes the GitHub Release.
-- Optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`) executes `deploy.sh --dry-run` or `--verify` over SSH using GitHub Environment `staging` secrets.
+- Sequential VMware E2E & CD runner (`.agents/scripts/run-vmware-matrix.sh`) plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
 
 ### Standard Operating Procedures (SOP)
-- **SOP-1: Feature Delivery**: Branch from `develop` -> implement -> validate (`shellcheck`, `tests/run_tests.sh`, audits) -> merge into `develop`.
-- **SOP-2: Release Promotion**: Verify 10-OS Matrix (`gatekeeper-main.sh --summary`) -> bump version (`release-version.sh --bump <type>`) -> fast-forward merge into `main` -> verify Gatekeeper (`gatekeeper-main.sh --branch main`) -> push tag (`git push origin vX.Y.Z`).
-- **SOP-3: Production Hotfix**: Branch from `main` (`hotfix/*`) -> apply fix -> record matrix clearance -> bump patch -> merge into `main` & tag -> backport to `develop`.
+- **SOP-1: Worktree Feature Delivery**: Sync with `origin/develop` -> implement -> validate (`make lint test audit audit-secrets`) -> PR to `develop` (Squash & Merge, auto-delete branch) -> `make worktree-clean`.
+- **SOP-2: Release Promotion & CD**: Run 8-OS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy (`run-vmware-matrix.sh --cd`).
+- **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.

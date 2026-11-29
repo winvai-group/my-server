@@ -12,15 +12,14 @@
 
 | Семейство дистрибутивов | Поддерживаемые версии | Инициализация / Service Manager | Межсетевой экран (Firewall) | Мандатный контроль доступа (MAC) | Пакетный менеджер |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ubuntu** | 22.04 LTS | systemd 249 | UFW (nftables) | AppArmor | `apt` |
 | **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (активация OpenSSH по сокету) |
-| **Debian** | 11 (Bullseye), 12 (Bookworm), 13 (Trixie) | systemd 247+ | UFW (nftables) | AppArmor | `apt` (бэкенд journald для Fail2ban) |
-| **AlmaLinux / RHEL** | 9, 10.2 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` |
-| **Fedora** | 41, 45+ | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
+| **Debian** | 13.8 (Trixie) | systemd 256+ | UFW (nftables) | AppArmor | `apt` (бэкенд journald для Fail2ban) |
+| **AlmaLinux / RHEL** | 9.9, 10.3 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
+| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
+| **Fedora** | 45 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
 
 > [!IMPORTANT]
-> **Гейткипер ветки main (Main Branch Gatekeeper)**: Обновление ветки `main` допускается только после успешного прохождения автоматизированного тестирования на всех 10 целевых ОС (`ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-11`, `debian-12`, `debian-13`, `almalinux-9`, `almalinux-10.2`, `centos-9-stream`, `fedora-45`) на текущем коммите.
+> **Гейткипер ветки main (Main Branch Gatekeeper)**: Обновление ветки `main` допускается только после успешного прохождения как Docker-проверок (`docker_smoke`), так и последовательного E2E-тестирования на чистых VMware-клонах (`real_host_e2e`) по всем 8 целевым ОС (`ubuntu-24.04`, `ubuntu-26.04`, `debian-13`, `almalinux-9`, `almalinux-10.3`, `centos-9-stream`, `centos-10-stream`, `fedora-45`) для актуального `code_tree_hash`.
 
 ---
 
@@ -233,20 +232,22 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 8. Проверенная матрица стендов (Живые стенды)
+## 8. Проверенная матрица стендов (8 канонических целей Docker и VMware)
 
-| Целевой узел | ОС | Ядро | Служба SSH | Фаервол и MAC | Результат верификации |
+| ID цели | Клон VMware | ОС | Служба SSH | Фаервол и MAC | Контур верификации |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `vps-ubuntu-22.04` | Ubuntu 22.04 LTS | Linux 5.15+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-ubuntu-24.04` | Ubuntu 24.04 LTS | Linux 6.8+ | `ssh.service` (migrated) | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-ubuntu-26.04` | Ubuntu 26.04 LTS | Linux 6.11+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-debian-11` | Debian 11 (Bullseye) | Linux 5.10+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-debian-12` | Debian 12 (Bookworm) | Linux 6.1+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-debian-13` | Debian 13 (Trixie) | Linux 6.12+ | `ssh.service` | UFW + AppArmor | **30/30 Пройдено (100%)** |
-| `vps-almalinux-9` | AlmaLinux 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
-| `vps-almalinux-10.2` | AlmaLinux 10.2 | Linux 6.12+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
-| `vps-centos-9-stream` | CentOS Stream 9 | Linux 5.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
-| `vmware-fedora-45` | Fedora 45 (Rawhide) | Linux 6.14+ | `sshd.service` | firewalld + SELinux (Enforcing) | **30/30 Пройдено (100%)** |
+| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
+| `debian-13` | `clone-test-d138ser64b` | Debian 13.8 (Trixie) | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
+| `almalinux-9` | `clone-test-al99ser64b` | AlmaLinux 9.9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `almalinux-10.3` | `clone-test-al103ser64b` | AlmaLinux 10.3 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `centos-9-stream` | `clone-test-cos9ser64b` | CentOS Stream 9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `centos-10-stream` | `clone-test-cos10ser64b` | CentOS Stream 10 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| `fedora-45` | `clone-test-f45ser64b` | Fedora 45 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
+| **CD-сервер** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Доставка контента после релиза |
+
+> [!NOTE]
+> Локальные параметры подключения и учётные данные VMware хранятся исключительно в файле `config/vmware-lab.conf`, добавленном в `.gitignore` (шаблон: `config/vmware-lab.conf.example`). Скрипт `.agents/scripts/run-vmware-matrix.sh` запускает строго одну чистую ВМ `clone-*` за раз и блокирует любые действия с эталонами `test-*`.
 
 ---
 
@@ -259,15 +260,17 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
    - **Валидация YAML и workflow**: `yamllint` (`.yamllint.yml`) и `actionlint` для `.github/workflows/`.
    - **Поиск секретов и инварианты**: Gitleaks (`.agents/scripts/audit-secrets.sh`), отсутствие магических чисел (`.agents/scripts/audit-magic-numbers.sh`), синхронизация документации (`.agents/scripts/audit-doc-sync.sh`) и стандарты GitHub (`.agents/scripts/audit-github.sh`).
 2. **Этап 2 — Модульные тесты, покрытие и сканирование безопасности**:
-   - **Автоматизированные тесты**: прохождение всех 6 тестовых модулей (`tests/run_tests.sh`) и отчёт покрытия `kcov` в виде артефакта CI (`.agents/scripts/run-coverage.sh`).
+   - **Автоматизированные тесты**: прохождение всех тестовых модулей (`tests/run_tests.sh`) и отчёт покрытия `kcov` в виде артефакта CI (`.agents/scripts/run-coverage.sh`).
    - **Trivy-сканирование**: проверка файловой системы, конфигураций и шаблонов на уязвимости, мисконфигурации и утечки секретов.
-3. **Этап 3 — Контейнерная матрица 10 ОС и гейткипер**:
-   - Проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов во всех 10 целевых Linux-контейнерах, а также проверка `.agents/scripts/gatekeeper-main.sh` для ветки `main`.
+3. **Этап 3 — Docker-матрица 8 ОС и последовательный VMware-гейткипер**:
+   - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов во всех 8 целевых Linux-контейнерах.
+   - **PR `develop -> main`**: последовательный E2E-прогон на чистых клонах VMware (`.agents/scripts/run-vmware-matrix.sh`) с проверкой `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Локальные инструменты разработчика (`Makefile` и `pre-commit`)
-- Выполните `make help` для просмотра единых команд (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make hooks`).
+- Выполните `make help` для просмотра единых команд (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
-- Автоматическая настройка GitHub Environment `staging` и правил защиты веток: `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Автоматическая настройка GitHub Environment `staging` и автоудаления веток (`delete_branch_on_merge=true`): `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Очистка отработанных агентских worktree: `.agents/scripts/worktree-cleanup.sh --prune`.
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
@@ -276,37 +279,37 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ```mermaid
 flowchart TD
-    subgraph Development ["Разработка и поставка функционала"]
-        F1["feat/* (Ветка фичи)"] --> PR1["PR в develop"]
-        B1["fix/* (Ветка исправления)"] --> PR1
-        PR1 --> CI1["CI контроль качества<br/>• bash -n<br/>• ShellCheck (0 предупреждений)<br/>• Модульные тесты (138/138 PASS)<br/>• Аудит магических чисел<br/>• Аудит синхронизации документации"]
-        CI1 --> DEV["Ветка develop<br/>(Интеграция / Pre-Release)"]
+    subgraph Development ["Разработка и поставка через Worktree"]
+        F1["New worktree от origin/develop"] --> PR1["PR в develop (Squash & Merge)"]
+        PR1 --> CI1["GitHub CI контроль качества<br/>• bash -n, shfmt, ShellCheck<br/>• Unit-тесты + kcov + Trivy<br/>• Docker-матрица 8 ОС<br/>• Автоудаление ветки после мерджа"]
+        CI1 --> DEV["Ветка develop<br/>(Интеграция / Release Candidate)"]
     end
 
-    subgraph ReleasePromotion ["Управление релизами и промоушен"]
-        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон матрицы ОС (10/10 PASS)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
-        REL_PREP --> PR2["Fast-Forward / Release PR в main"]
-        PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh<br/>• Проверка os-matrix-state.json"]
+    subgraph ReleasePromotion ["Последовательный VMware E2E и промоушен"]
+        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон 8 чистых VMware-клонов (по 1 ВМ)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
+        REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
+        PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• Проверка code_tree_hash"]
         GATE --> MAIN["Ветка main<br/>(Неизменяемый production-источник)"]
     end
 
-    subgraph Distribution ["Дистрибуция и релизы"]
-        MAIN --> TAG["Аннотированный Git-тег<br/>(vMAJOR.MINOR.PATCH)"]
-        TAG --> GH_REL["GitHub Actions Release Workflow<br/>• Сборка архива дистрибутива<br/>• Расчет контрольных сумм SHA-256<br/>• Публикация релиза на GitHub"]
+    subgraph Distribution ["Дистрибуция, релизы и CD"]
+        MAIN --> TAG["Аннотированный Git-тег (vMAJOR.MINOR.PATCH)"]
+        TAG --> GH_REL["GitHub Release + SBOM + SHA256SUMS"]
+        MAIN --> CD["CD деплой: clone-dev-u2604ser64b"]
     end
 ```
 
 ### Архитектура ветвления
-- **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция новых функций и исправлений. Разработчики создают ветки от `develop` (`feat/*`, `fix/*`). Слияние в `develop` требует прохождения полного набора CI-проверок.
-- **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления требуют статуса 10/10 PASS по всем 10 поддерживаемым дистрибутивам через `.agents/scripts/gatekeeper-main.sh`.
+- **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
+- **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `8/8 docker_smoke` + `8/8 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
 - Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: сверяет тег с `VERSION`, собирает `linux-hardening-setup.tar.gz`, генерирует CycloneDX SBOM, вычисляет `SHA-256` контрольные суммы в `SHA256SUMS`, формирует build provenance attestation (для публичных репозиториев) и публикует релиз на GitHub.
-- Опциональная ручная проверка Staging VPS (`.github/workflows/staging-verify.yml`) запускает `deploy.sh --dry-run` или `--verify` по SSH с использованием секретов GitHub Environment `staging`.
+- Последовательный прогон VMware и CD-деплой (`.agents/scripts/run-vmware-matrix.sh`) дополняются опциональной проверкой Staging VPS (`.github/workflows/staging-verify.yml`).
 
 ### Стандартные операционные процедуры (SOP)
-- **SOP-1: Поставка фич**: Ответвление от `develop` -> реализация -> валидация (`shellcheck`, `tests/run_tests.sh`, аудиты) -> слияние в `develop`.
-- **SOP-2: Промоушен релиза**: Проверка матрицы 10 ОС (`gatekeeper-main.sh --summary`) -> повышение версии (`release-version.sh --bump <type>`) -> fast-forward слияние в `main` -> проверка гейткипера (`gatekeeper-main.sh --branch main`) -> пуш тега (`git push origin vX.Y.Z`).
-- **SOP-3: Продакшн хотфикс**: Ответвление от `main` (`hotfix/*`) -> исправление -> запись прохождения матрицы -> бамп патч-версии -> слияние в `main` и тег -> бэкпорт в `develop`.
+- **SOP-1: Задача в Worktree**: Синхронизация с `origin/develop` -> реализация -> локальные проверки (`make lint test audit audit-secrets`) -> PR в `develop` (Squash & Merge с автоудалением ветки) -> `make worktree-clean`.
+- **SOP-2: Промоушен релиза и CD**: Прогон 8-OS Docker + последовательный VMware E2E (`run-vmware-matrix.sh --reclone`) -> бамп версии (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> тег `vX.Y.Z` на `main` -> CD деплой (`run-vmware-matrix.sh --cd`).
+- **SOP-3: Продакшн хотфикс**: Ответвление `hotfix/*` от `main` -> исправление и проверка Docker + VMware -> бамп патч-версии -> PR в `main` (Merge Commit) и тег -> обратный PR в `develop`.

@@ -1,165 +1,87 @@
-# Rule: Dual-Branch Strategy, Release Governance & CI/CD Hardening
+# Rule: Dual-Branch Strategy, Worktree Lifecycle & CI/CD Governance
 
-## 1. Dual-Branch Topology & Architecture
+## 1. Dual-Branch Topology & Ephemeral Worktree Flow
 
-The repository enforces a strict two-tier branch model separating continuous integration from immutable production distribution:
+The repository maintains **exactly two long-lived branches** (`develop` and `main`) plus short-lived agent worktree branches that are deleted automatically upon PR merge:
 
 ```
-[ feat/*, fix/* ] ---> PR/Fast-Forward ---> [ develop ] ---> Gatekeeper (10 OS Targets) ---> [ main ] ---> Tag vX.Y.Z ---> GitHub Release
-                                                 |                                               |
-                                        CI Quality Gate:                                Immutable Production
-                                        - bash -n                                       - Zero Direct Commits
-                                        - ShellCheck (0 warnings)                       - 10-OS Gatekeeper
-                                        - Unit Tests (138/138 PASS)                     - Force-push Blocked
-                                        - Zero Magic Numbers
-                                        - Documentation Sync
+[ New worktree from origin/develop ]
+        |
+        v (local: make lint test audit audit-secrets)
+[ PR -> develop (Squash & Merge, auto-delete branch) ]
+        |---> GitHub CI Gate: Fast Lint + Unit/kcov + Trivy + 8-OS Docker Smoke & Unit
+        v
+[ develop (Integration / Release Candidate) ]
+        |
+        v (VMware Sequential Matrix: 1 clean clone-test-* VM at a time)
+[ 8/8 real_host_e2e PASS + release-version.sh bump ]
+        |
+        v (PR develop -> main via Merge Commit + Gatekeeper Check)
+[ main (Production Immutable) ] ---> Tag vX.Y.Z ---> GitHub Release + SBOM ---> CD (clone-dev-*)
 ```
 
-### A. The `develop` Branch (Integration & Pre-Release Line)
-- **Role**: Continuous integration line for ongoing feature development, bug fixes, and refactoring.
-- **Rules**:
-  - Developers branch off `develop`: `feat/<feature-name>` or `fix/<fix-name>`.
-  - Merges into `develop` occur via fast-forward or clean PR after passing local quality audits.
-  - **CI Gate for `develop`**:
-    1. Bash syntax validation (`bash -n` across all `.sh` files).
-    2. ShellCheck static analysis with **zero warnings/errors** (`shellcheck -x -e SC1090,SC1091`).
-    3. Automated test suite passes completely (`tests/run_tests.sh` = 138/138 checks passed).
-    4. Zero Magic Numbers invariant check (`.agents/scripts/audit-magic-numbers.sh`).
-    5. Documentation synchronization check (`.agents/scripts/audit-doc-sync.sh`).
-    6. GitHub repository standards check (`.agents/scripts/audit-github.sh`).
-    7. Comment-preserving configuration generator fidelity check.
+### A. Ephemeral Worktree Branches & `develop`
+- **Base Freshness**: Every `New worktree` task MUST start from up-to-date `origin/develop` (`git fetch origin --prune`).
+- **PR Merge Strategy**: Merge worktree/feature branches into `develop` via Pull Request using **Squash & Merge**, with GitHub `delete_branch_on_merge: true` enabled.
+- **Worktree Cleanup**: Periodically prune merged local worktrees and branches using `.agents/scripts/worktree-cleanup.sh --prune`.
+- **CI Gate for `develop`**:
+  1. `bash -n` syntax validation across all `.sh` files and hooks.
+  2. `shfmt` Google Shell Style check (`format-code.sh --check`), `yamllint`, and `actionlint`.
+  3. `shellcheck -x -e SC1090,SC1091` across scripts, hooks, and `tests/*.sh`.
+  4. Automated unit tests (`tests/run_tests.sh`) + `kcov` coverage report.
+  5. Gitleaks + Trivy security scans, Zero Magic Numbers, Doc Sync, and GitHub Readiness audits.
+  6. 8-OS Docker container smoke (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) & unit tests.
 
 ### B. The `main` Branch (Production & Distribution Line)
 - **Role**: Canonical, immutable, production-ready source of truth.
 - **Rules**:
-  - **Zero Direct Commits**: Direct commits and force-pushes to `main` are strictly blocked by pre-commit and pre-push hooks.
-  - **Promotion Source**: Only code that has passed through `develop` (or verified `hotfix/*` branches) may enter `main`.
-  - **10-OS Gatekeeper Invariant**: Merging or pushing to `main` is hard-blocked by `.agents/scripts/gatekeeper-main.sh` and Git hooks unless all 10 OS targets in `.agents/knowledge/os-matrix-state.json` have verified `PASS` status for the active commit.
-  - **Consumer Contract**: End users and remote automation deploy directly from tagged releases on `main`.
+  - **Zero Direct Commits / Force-Pushes**: Blocked by `.agents/hooks/git-hooks/{pre-commit,pre-push}` and `.agents/hooks/pre-tool-check.sh`.
+  - **Promotion via PR (Merge Commit)**: Promote `develop` -> `main` via Pull Request using **Merge Commit** (`required_linear_history: false` so `develop` and `main` never diverge due to rewritten commit SHAs).
+  - **8-OS Dual-Tier Gatekeeper**: Blocked by `.agents/scripts/gatekeeper-main.sh --branch main` unless all 8 OS targets record `PASS` in both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
 
 ---
 
-## 2. Semantic Versioning, Tagging & Automated GitHub Releases
+## 2. Semantic Versioning, Tagging, Releases & CD
 
-### SemVer 2.0.0 Standard
-All official releases follow strict Semantic Versioning (`vMAJOR.MINOR.PATCH`):
-- **MAJOR**: Breaking configuration schema shifts, deleted CLI flags, or backward-incompatible architecture changes.
-- **MINOR**: New OS distribution support, new deployment phases, backward-compatible security enhancements.
-- **PATCH**: Bug fixes, ShellCheck optimizations, upstream repository mirror fallbacks, documentation sync.
-
-### Release Governance Artifacts
-1. **`VERSION` File**: Contains the raw active version string (e.g., `1.0.0`).
-2. **`CHANGELOG.md`**: Follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) formatting (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`).
-3. **Release Automation Tool**:
+1. Bump version on `develop` (after 8/8 VMware verification):
    ```bash
    .agents/scripts/release-version.sh --bump <major|minor|patch>
    ```
-   *Atomically updates `VERSION`, injects changes into `CHANGELOG.md`, stages, and commits the release preparation in Git.*
-4. **Automated GitHub Release Action**:
-   - Monitored by `.github/workflows/release.yml`.
-   - Automatically triggered whenever an annotated tag `v*.*.*` is pushed to GitHub.
-   - Builds `linux-hardening-setup-${VERSION}.tar.gz` and `linux-hardening-setup.tar.gz`.
-   - Calculates `SHA-256` checksums into `SHA256SUMS`.
-   - Extracts release notes from `CHANGELOG.md` and publishes the GitHub Release page with assets.
+2. Open and merge Release PR `develop -> main` (Merge Commit) once `Main Branch Gatekeeper` passes.
+3. Pull `main` and push annotated SemVer tag `vMAJOR.MINOR.PATCH` -> triggers `.github/workflows/release.yml` (tarball + CycloneDX SBOM + `SHA256SUMS` + GitHub Release).
+4. Deploy verified production build to the Content Delivery target (`clone-dev-*`):
+   ```bash
+   .agents/scripts/run-vmware-matrix.sh --cd
+   ```
 
 ---
 
 ## 3. Standard Operating Procedures (SOP)
 
-### SOP-1: Daily Development & Feature Delivery
-1. Branch from `develop`:
+### SOP-1: Agent Worktree Task (`-> develop`)
+1. Verify worktree is synced with `origin/develop`:
    ```bash
-   git checkout develop
-   git pull origin develop
-   git checkout -b feat/<feature-name>
+   git fetch origin --prune
+   git merge --ff-only origin/develop || git rebase origin/develop
    ```
-2. Implement code adhering to POSIX portability and Google Shell Style Guide standards.
-3. Validate locally before committing:
+2. Implement modular changes; synchronize `README.md` & `README_RU.md` if flags/vars/behavior change.
+3. Validate locally:
    ```bash
-   # Run static linter
-   shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh .agents/scripts/*.sh
+   make lint test audit audit-secrets
+   ```
+4. Push worktree branch to `origin`, open PR targeting `develop`, wait for CI green, **Squash & Merge** (branch auto-deleted), then prune local worktree via `make worktree-clean`.
 
-   # Run automated unit test suite (138/138 checks)
-   tests/run_tests.sh
+### SOP-2: Staging Verification & Release Promotion (`develop -> main -> CD`)
+1. Ensure local `develop` is up to date (`git checkout develop && git pull origin develop`).
+2. Record 8-OS Docker status (`run-docker-matrix.sh --record` or from CI validation) and run sequential real-VM verification (1 clean `clone-test-*` VM at a time):
+   ```bash
+   .agents/scripts/run-vmware-matrix.sh --reclone
+   ```
+3. Bump SemVer on `develop` (`release-version.sh --bump <type>`), push `develop`, open PR `develop -> main`, verify `gatekeeper-main.sh --branch main`, and merge via **Merge Commit**.
+4. Tag `main` (`v$(cat VERSION)`) and push tag to trigger `.github/workflows/release.yml`.
+5. Deliver to CD server: `.agents/scripts/run-vmware-matrix.sh --cd`.
 
-   # Run repository quality audits
-   .agents/scripts/audit-magic-numbers.sh
-   .agents/scripts/audit-doc-sync.sh
-   .agents/scripts/audit-github.sh
-   ```
-4. If modifying configuration flags or CLI parameters, stage both code and synchronized documentation (`README.md` & `README_RU.md`).
-5. Commit and fast-forward into `develop`:
-   ```bash
-   git checkout develop
-   git merge --ff-only feat/<feature-name>
-   git push origin develop
-   ```
-
-### SOP-2: Release Promotion (`develop` -> `main`)
-When features on `develop` are validated and scheduled for release:
-1. Verify cross-distro test matrix status across all 10 target OSs:
-   ```bash
-   .agents/scripts/gatekeeper-main.sh --summary
-   ```
-   *(If any targets are pending, run the validation harness and record `PASS` results).*
-2. Bump version on `develop`:
-   ```bash
-   .agents/scripts/release-version.sh --bump <minor|major|patch>
-   ```
-3. Commit release preparation changes and merge `develop` into `main`:
-   ```bash
-   git checkout main
-   git merge --ff-only develop
-   ```
-4. Verify Gatekeeper clearance:
-   ```bash
-   .agents/scripts/gatekeeper-main.sh --branch main
-   ```
-5. Tag and push release:
-   ```bash
-   RELEASE_TAG="v$(cat VERSION)"
-   git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}: Multi-OS production hardening suite"
-   git push origin main
-   git push origin "${RELEASE_TAG}"
-   ```
-6. Monitor `.github/workflows/release.yml` on GitHub Actions until the Release assets are published.
-
-### SOP-3: Production Hotfix Workflow
-If a critical vulnerability or regression is found in production:
-1. Branch directly from `main`:
-   ```bash
-   git checkout main
-   git checkout -b hotfix/<fix-name>
-   ```
-2. Implement hotfix, update documentation, and verify with tests.
-3. Record matrix clearance:
-   ```bash
-   .agents/scripts/run-os-matrix.sh --target all --record PASS --details "Hotfix verification"
-   ```
-4. Bump patch version:
-   ```bash
-   .agents/scripts/release-version.sh --bump patch
-   ```
-5. Merge into `main` and push with a new patch tag:
-   ```bash
-   git checkout main
-   git merge --ff-only hotfix/<fix-name>
-   RELEASE_TAG="v$(cat VERSION)"
-   git tag -a "${RELEASE_TAG}" -m "Hotfix release ${RELEASE_TAG}"
-   git push origin main
-   git push origin "${RELEASE_TAG}"
-   ```
-6. Backport fix into `develop`:
-   ```bash
-   git checkout develop
-   git merge --ff-only main
-   git push origin develop
-   ```
-
----
-
-## 4. Invariant Enforcement & Gatekeepers
-
-- **Git Pre-Commit Hook**: `.agents/hooks/git-hooks/pre-commit` prevents direct commits to `main` and verifies syntax, magic numbers, doc sync, and GitHub standards.
-- **Git Pre-Push Hook**: `.agents/hooks/git-hooks/pre-push` blocks force-pushes to `main` and invokes `.agents/scripts/gatekeeper-main.sh` to enforce the 10-OS Matrix Gatekeeper.
-- **GitHub Actions CI**: `.github/workflows/ci.yml` validates PRs and pushes to `develop` and `main`.
+### SOP-3: Production Hotfix
+1. Branch `hotfix/<fix-name>` from `main`.
+2. Implement fix, sync docs, run `make lint test audit audit-secrets`, verify Docker + VMware targets, and bump patch version.
+3. Merge PR `hotfix/<fix-name> -> main` (Merge Commit), tag `vX.Y.Z`, and open backport PR `main -> develop`.

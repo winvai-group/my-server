@@ -184,24 +184,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: ubuntu-22.04
-            image: "ubuntu:22.04"
           - target: ubuntu-24.04
             image: "ubuntu:24.04"
           - target: ubuntu-26.04
             image: "ubuntu:rolling"
-          - target: debian-11
-            image: "debian:11-slim"
-          - target: debian-12
-            image: "debian:12-slim"
           - target: debian-13
             image: "debian:testing-slim"
           - target: almalinux-9
             image: "almalinux:9"
-          - target: almalinux-10.2
+          - target: almalinux-10.3
             image: "almalinux:10-kitten"
           - target: centos-9-stream
             image: "quay.io/centos/centos:stream9"
+          - target: centos-10-stream
+            image: "quay.io/centos/centos:stream10"
           - target: fedora-45
             image: "fedora:latest"
 
@@ -243,5 +239,5 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify Main Branch Gatekeeper (10 OS Targets)
+      - name: Verify Main Branch Gatekeeper (8 OS Targets)
         run: .agents/scripts/gatekeeper-main.sh --branch main

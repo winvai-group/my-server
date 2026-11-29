@@ -117,7 +117,7 @@ for rel_path in "${ALL_TRACKED_FILES[@]}"; do
 
     # Exclusions
     case "${rel_path}" in
-        config/server.conf.example | *.json | *.png | *.jpg | *.svg | LICENSE | CHANGELOG.md | .gitignore | .gitattributes | .gitmodules | .git/*)
+        config/server.conf.example | config/vmware-lab.conf.example | *.json | *.png | *.jpg | *.svg | LICENSE | CHANGELOG.md | .gitignore | .gitattributes | .gitmodules | .git/*)
             continue
             ;;
     esac
