@@ -6,6 +6,7 @@ config/vps-*
 config/adminvps*
 *.conf
 !config/server.conf.example
+!config/vmware-lab.conf.example
 
 # Environment files
 .env

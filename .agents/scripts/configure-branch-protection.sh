@@ -112,15 +112,14 @@ configure_main_protection() {
       "Fast Lint & Security Audits",
       "Unit Tests & Coverage",
       "Security Scan (Trivy)",
-      "Cross-OS Matrix Smoke (ubuntu-22.04)",
+      "Main Branch Gatekeeper",
       "Cross-OS Matrix Smoke (ubuntu-24.04)",
       "Cross-OS Matrix Smoke (ubuntu-26.04)",
-      "Cross-OS Matrix Smoke (debian-11)",
-      "Cross-OS Matrix Smoke (debian-12)",
       "Cross-OS Matrix Smoke (debian-13)",
       "Cross-OS Matrix Smoke (almalinux-9)",
-      "Cross-OS Matrix Smoke (almalinux-10.2)",
+      "Cross-OS Matrix Smoke (almalinux-10.3)",
       "Cross-OS Matrix Smoke (centos-9-stream)",
+      "Cross-OS Matrix Smoke (centos-10-stream)",
       "Cross-OS Matrix Smoke (fedora-45)"
     ]
   },
@@ -129,7 +128,7 @@ configure_main_protection() {
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false,
-  "required_linear_history": true
+  "required_linear_history": false
 }
 EOF
     )"

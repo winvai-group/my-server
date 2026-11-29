@@ -1,0 +1,333 @@
+#!/bin/bash
+# ==============================================================================
+# .agents/scripts/run-vmware-matrix.sh
+# Purpose: Sequential E2E verification across 8 clean VMware clones (1 VM at a
+#          time) and optional Content Delivery (CD) deployment after release.
+#          Reads all IPs, paths, and credentials from git-ignored config.
+# ==============================================================================
+set -euo pipefail
+
+_RUN_VMWARE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.agents/scripts/lib/common.sh
+source "${_RUN_VMWARE_DIR}/lib/common.sh"
+# shellcheck source=.agents/scripts/lib/os_matrix_def.sh
+source "${_RUN_VMWARE_DIR}/lib/os_matrix_def.sh"
+# shellcheck source=.agents/scripts/lib/vmware_ctl.sh
+source "${_RUN_VMWARE_DIR}/lib/vmware_ctl.sh"
+
+REPO_ROOT="$(get_repo_root)"
+# shellcheck source=lib/constants.sh
+source "${REPO_ROOT}/lib/constants.sh"
+
+CONF_FILE="${REPO_ROOT}/config/vmware-lab.conf"
+TARGET_CHOICE="all"
+CLEAN_MODE="snapshot"
+CD_MODE=false
+VERIFY_ONLY=false
+DRY_RUN=false
+RECORD=true
+
+ACTIVE_CLONE_NAME=""
+ACTIVE_CLONE_VMX=""
+ACTIVE_TMP_CONF=""
+
+usage() {
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Run sequential real-host deployment & verification on clean VMware clones
+(strictly 1 running VM at a time), or deploy to the CD server.
+
+Options:
+  -c, --config <path>       Path to VMware lab config (default: config/vmware-lab.conf)
+  -t, --target <os_id|all>  Run single OS target or all 8 sequentially (default: all)
+      --reclone             Delete and Full-Clone each clone-* from golden test-* VM
+      --snapshot-revert     Revert clone-* to clean-baseline snapshot (default)
+      --no-reset            Use existing clone-* state without reclone or snapshot revert
+      --cd                  Deploy to Content Delivery server (VMWARE_CD_TARGET)
+      --verify-only         Run deploy.sh --verify without re-applying hardening
+      --no-record           Do not update os-matrix-state.json
+  -n, --dry-run             Preview all VMware & deploy steps without booting VMs
+  -h, --help                Show this help message
+EOF
+    exit "${exit_code}"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -c | --config)
+            if [[ $# -lt 2 ]]; then
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            CONF_FILE="$2"
+            shift 2
+            ;;
+        -t | --target)
+            if [[ $# -lt 2 ]]; then
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            TARGET_CHOICE="$2"
+            shift 2
+            ;;
+        --reclone)
+            CLEAN_MODE="reclone"
+            shift 1
+            ;;
+        --snapshot-revert)
+            CLEAN_MODE="snapshot"
+            shift 1
+            ;;
+        --no-reset)
+            CLEAN_MODE="existing"
+            shift 1
+            ;;
+        --cd)
+            CD_MODE=true
+            shift 1
+            ;;
+        --verify-only)
+            VERIFY_ONLY=true
+            shift 1
+            ;;
+        --no-record)
+            RECORD=false
+            shift 1
+            ;;
+        -n | --dry-run)
+            DRY_RUN=true
+            shift 1
+            ;;
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            usage "${EXIT_CODE_INVALID_ARGS}"
+            ;;
+    esac
+done
+
+# shellcheck disable=SC2329
+cleanup_active_vm() {
+    if [[ -n "${ACTIVE_TMP_CONF}" && -f "${ACTIVE_TMP_CONF}" ]]; then
+        rm -f "${ACTIVE_TMP_CONF}"
+    fi
+    if [[ "${DRY_RUN}" == false && -n "${ACTIVE_CLONE_VMX}" && -n "${VMRUN_BIN:-}" && -x "${VMRUN_BIN:-}" ]]; then
+        vm_stop_clean "${VMRUN_BIN}" "${ACTIVE_CLONE_NAME}" "${ACTIVE_CLONE_VMX}" "${VMWARE_STOP_TIMEOUT_SEC:-60}" || true
+    fi
+}
+trap cleanup_active_vm EXIT
+
+if [[ ! -f "${CONF_FILE}" ]]; then
+    if [[ "${DRY_RUN}" == true && -f "${REPO_ROOT}/config/vmware-lab.conf.example" ]]; then
+        log_warn "Local '${CONF_FILE}' not found; using config/vmware-lab.conf.example for --dry-run preview."
+        CONF_FILE="${REPO_ROOT}/config/vmware-lab.conf.example"
+    else
+        log_fatal "Missing VMware lab config '${CONF_FILE}'. Copy config/vmware-lab.conf.example and populate locally."
+    fi
+fi
+
+# shellcheck source=config/vmware-lab.conf.example
+source "${CONF_FILE}"
+
+VMRUN_BIN="${VMRUN_BIN:-}"
+VMWARE_VM_ROOT_WIN="${VMWARE_VM_ROOT_WIN:-}"
+VMWARE_NETWORK_MODE="${VMWARE_NETWORK_MODE:-auto}"
+VMWARE_BASELINE_SNAPSHOT="${VMWARE_BASELINE_SNAPSHOT:-clean-baseline}"
+VMWARE_TARGET_ADMIN_USER="${VMWARE_TARGET_ADMIN_USER:-secadmin}"
+VMWARE_TARGET_SSH_PORT="${VMWARE_TARGET_SSH_PORT:-${PORT_SSH_DEFAULT}}"
+VMWARE_TARGET_ADMIN_PUBKEY_FILE="${VMWARE_TARGET_ADMIN_PUBKEY_FILE:-~/.ssh/id_ed25519.pub}"
+VMWARE_PRIMARY_DOMAIN_SUFFIX="${VMWARE_PRIMARY_DOMAIN_SUFFIX:-lab.example.invalid}"
+VMWARE_BOOT_TIMEOUT_SEC="${VMWARE_BOOT_TIMEOUT_SEC:-180}"
+VMWARE_STOP_TIMEOUT_SEC="${VMWARE_STOP_TIMEOUT_SEC:-60}"
+
+if [[ "${DRY_RUN}" == false && ! -x "${VMRUN_BIN}" ]]; then
+    log_fatal "vmrun executable not found or not executable at '${VMRUN_BIN}'."
+fi
+
+CURRENT_COMMIT="working-tree"
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    CURRENT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2> /dev/null || echo "working-tree")"
+fi
+
+run_single_vm_entry() {
+    local entry="$1"
+    local is_cd="$2"
+
+    local os_id template_name clone_name init_user init_pass host_ip nat_ip priv_esc
+    IFS='|' read -r os_id template_name clone_name init_user init_pass host_ip nat_ip priv_esc <<< "${entry}"
+
+    assert_clone_vm_name "${clone_name}"
+
+    local template_vmx
+    template_vmx="$(build_vmx_win_path "${VMWARE_VM_ROOT_WIN}" "${template_name}")"
+    local clone_vmx
+    clone_vmx="$(build_vmx_win_path "${VMWARE_VM_ROOT_WIN}" "${clone_name}")"
+    local tmp_conf="${REPO_ROOT}/config/vmware-active-${os_id}.conf"
+
+    log_info "============================================================"
+    log_info "VMware Target: ${os_id} | Clone: ${clone_name} | Template: ${template_name}"
+    log_info "============================================================"
+
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] 1. Verify 0 running VMs via vmrun list"
+        echo "[DRY-RUN] 2. Prepare clean clone '${clone_name}' (mode=${CLEAN_MODE}, source='${template_name}')"
+        echo "[DRY-RUN] 3. Start '${clone_vmx}' nogui"
+        echo "[DRY-RUN] 4. Wait SSH on port ${PORT_SSH_DEFAULT} (nat=${nat_ip}, host_only=${host_ip})"
+        echo "[DRY-RUN] 5. Render '${tmp_conf}' via generate-test-conf.sh (zero hardcoded creds)"
+        if [[ "${VERIFY_ONLY}" == true ]]; then
+            echo "[DRY-RUN] 6. Execute ./deploy.sh --config '${tmp_conf}' --verify"
+        else
+            echo "[DRY-RUN] 6. Execute ./deploy.sh --config '${tmp_conf}' && ./deploy.sh --config '${tmp_conf}' --verify"
+        fi
+        echo "[DRY-RUN] 7. Stop '${clone_name}' cleanly before next VM"
+        return 0
+    fi
+
+    ACTIVE_CLONE_NAME="${clone_name}"
+    ACTIVE_CLONE_VMX="${clone_vmx}"
+    ACTIVE_TMP_CONF="${tmp_conf}"
+
+    vm_prepare_clean_clone "${VMRUN_BIN}" "${template_name}" "${template_vmx}" "${clone_name}" "${clone_vmx}" "${CLEAN_MODE}" "${VMWARE_BASELINE_SNAPSHOT}"
+    vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"
+
+    local check_port="${PORT_SSH_DEFAULT}"
+    if [[ "${VERIFY_ONLY}" == true ]]; then
+        check_port="${VMWARE_TARGET_SSH_PORT}"
+    fi
+
+    local active_ip=""
+    if ! active_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${check_port}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
+        vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
+        ACTIVE_CLONE_NAME=""
+        ACTIVE_CLONE_VMX=""
+        return 1
+    fi
+
+    local conf_args=(
+        --output "${tmp_conf}"
+        --set "SERVER_IP=${active_ip}"
+        --set "INITIAL_USER=${init_user}"
+        --set "INITIAL_AUTH_METHOD=password"
+        --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
+        --set "INITIAL_PRIVILEGE_ESCALATION=${priv_esc}"
+        --set "INITIAL_PASSWORD=${init_pass}"
+        --set "SUDO_PASSWORD=${init_pass}"
+        --set "TARGET_ADMIN_USER=${VMWARE_TARGET_ADMIN_USER}"
+        --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
+        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
+        --set "TARGET_HOSTNAME=${clone_name}"
+        --set "PRIMARY_DOMAIN=${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}"
+    )
+    "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${conf_args[@]}"
+
+    local post_admin_user="${VMWARE_TARGET_ADMIN_USER}"
+    if [[ "${init_user}" != "root" ]]; then
+        post_admin_user="${init_user}"
+    fi
+    local privkey_path="${VMWARE_TARGET_ADMIN_PUBKEY_FILE%.pub}"
+    privkey_path="${privkey_path/#\~/${HOME}}"
+
+    local verify_args=(
+        --output "${tmp_conf}"
+        --set "SERVER_IP=${active_ip}"
+        --set "SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
+        --set "SSH_USER=${post_admin_user}"
+        --set "INITIAL_USER=${init_user}"
+        --set "INITIAL_AUTH_METHOD=key"
+        --set "INITIAL_SSH_KEY_PATH=${privkey_path}"
+        --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
+        --set "INITIAL_PRIVILEGE_ESCALATION=sudo_nopasswd"
+        --set "TARGET_ADMIN_USER=${post_admin_user}"
+        --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
+        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
+        --set "TARGET_HOSTNAME=${clone_name}"
+        --set "PRIMARY_DOMAIN=${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}"
+    )
+
+    local status=0
+    if [[ "${VERIFY_ONLY}" == true ]]; then
+        "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
+        "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+    else
+        "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" || status=$?
+        if [[ "${status}" -eq 0 ]]; then
+            "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
+            "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+        fi
+    fi
+
+    rm -f "${tmp_conf}"
+    ACTIVE_TMP_CONF=""
+
+    vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
+    ACTIVE_CLONE_NAME=""
+    ACTIVE_CLONE_VMX=""
+
+    if [[ "${status}" -eq 0 ]]; then
+        log_success "VMware target '${os_id}' (${clone_name}) PASSED!"
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E deploy + verify passed on ${clone_name}" "real"
+        fi
+        return 0
+    else
+        log_error "VMware target '${os_id}' (${clone_name}) FAILED (exit=${status})!"
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status})" "real"
+        fi
+        return 1
+    fi
+}
+
+main() {
+    if [[ "${CD_MODE}" == true ]]; then
+        if [[ -z "${VMWARE_CD_TARGET:-}" ]]; then
+            log_fatal "VMWARE_CD_TARGET is not defined in '${CONF_FILE}'."
+        fi
+        log_info "Starting Content Delivery (CD) deployment to '${VMWARE_CD_TARGET%%|*}'..."
+        run_single_vm_entry "${VMWARE_CD_TARGET}" true
+        exit $?
+    fi
+
+    if [[ "${#VMWARE_TEST_TARGETS[@]}" -eq 0 ]]; then
+        log_fatal "VMWARE_TEST_TARGETS array is empty in '${CONF_FILE}'."
+    fi
+
+    local selected=()
+    local entry os_id
+    for entry in "${VMWARE_TEST_TARGETS[@]}"; do
+        os_id="${entry%%|*}"
+        if [[ "${TARGET_CHOICE}" == "all" || "${TARGET_CHOICE}" == "${os_id}" ]]; then
+            selected+=("${entry}")
+        fi
+    done
+
+    if [[ "${#selected[@]}" -eq 0 ]]; then
+        log_error "No VMware target matched '${TARGET_CHOICE}'."
+        usage "${EXIT_CODE_INVALID_ARGS}"
+    fi
+
+    local passed=0
+    local failed=0
+    for entry in "${selected[@]}"; do
+        if run_single_vm_entry "${entry}" false; then
+            passed=$((passed + 1))
+        else
+            failed=$((failed + 1))
+        fi
+    done
+
+    log_info "============================================================"
+    log_info "VMware Sequential Matrix Summary: Total=${#selected[@]}, Passed=${passed}, Failed=${failed}"
+    log_info "============================================================"
+
+    if [[ "${failed}" -gt 0 ]]; then
+        exit "${EXIT_CODE_ERROR}"
+    fi
+    exit "${EXIT_CODE_SUCCESS}"
+}
+
+main "$@"

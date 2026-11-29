@@ -1,86 +1,151 @@
 {
-  "last_updated": "2026-11-23T21:25:53Z",
-  "commit_sha": "9efbb1912e797d421946521cba33340440dbaa7d",
+  "last_updated": "2026-11-29T19:05:45Z",
+  "commit_sha": "875c801309685cc0288c62a72aaa3339544dcfd1",
+  "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
   "targets": {
-    "ubuntu-22.04": {
-      "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:41Z",
-      "notes": "Ubuntu 22.04 LTS",
-      "details": "Containerized smoke dry-run passed in ubuntu:22.04"
-    },
     "ubuntu-24.04": {
       "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:42Z",
       "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)",
-      "details": "Containerized smoke dry-run passed in ubuntu:24.04"
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:14Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in ubuntu:24.04"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
     "ubuntu-26.04": {
       "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:44Z",
       "notes": "Ubuntu 26.04 LTS",
-      "details": "Containerized smoke dry-run passed in ubuntu:rolling"
-    },
-    "debian-11": {
-      "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:45Z",
-      "notes": "Debian 11 (Bullseye)",
-      "details": "Containerized smoke dry-run passed in debian:11-slim"
-    },
-    "debian-12": {
-      "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:46Z",
-      "notes": "Debian 12 (Bookworm - missing rsyslog)",
-      "details": "Containerized smoke dry-run passed in debian:12-slim"
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:23Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in ubuntu:rolling"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
     "debian-13": {
       "family": "debian",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:47Z",
-      "notes": "Debian 13 (Trixie - no bsdmainutils, systemd backend)",
-      "details": "Containerized smoke dry-run passed in debian:testing-slim"
+      "notes": "Debian 13.8 (Trixie - no bsdmainutils, systemd backend)",
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:28Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in debian:testing-slim"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
     "almalinux-9": {
       "family": "rhel",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:48Z",
-      "notes": "AlmaLinux 9 (RHEL 9 binary compatible, DNF4, SELinux)",
-      "details": "Containerized smoke dry-run passed in almalinux:9"
+      "notes": "AlmaLinux 9.9 (RHEL 9 compatible, DNF4, SELinux)",
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:37Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in almalinux:9"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
-    "almalinux-10.2": {
+    "almalinux-10.3": {
       "family": "rhel",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:50Z",
-      "notes": "AlmaLinux 10.2 (RHEL 10 baseline, DNF5, SELinux)",
-      "details": "Containerized smoke dry-run passed in almalinux:10-kitten"
+      "notes": "AlmaLinux 10.3 (RHEL 10 baseline, DNF5, SELinux)",
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:47Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in almalinux:10-kitten"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
     "centos-9-stream": {
       "family": "rhel",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:52Z",
-      "notes": "CentOS Stream 9 (upstream mirror fallback, DNF4)",
-      "details": "Containerized smoke dry-run passed in quay.io/centos/centos:stream9"
+      "notes": "CentOS Stream 9 (DNF4, SELinux)",
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:03:57Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in quay.io/centos/centos:stream9"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
+    },
+    "centos-10-stream": {
+      "family": "rhel",
+      "notes": "CentOS Stream 10 (DNF5, SELinux)",
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:05:40Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in quay.io/centos/centos:stream10"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     },
     "fedora-45": {
       "family": "rhel",
-      "tested": true,
-      "status": "PASS",
-      "last_run": "2026-11-23T21:25:53Z",
       "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)",
-      "details": "Containerized smoke dry-run passed in fedora:latest"
+      "docker_smoke": {
+        "tested": true,
+        "status": "PASS",
+        "last_run": "2026-11-29T19:05:45Z",
+        "code_tree_hash": "658656e6797617cdebe67449f198f3482fe0451e7de232242d5977891d2a40d7",
+        "details": "Docker smoke dry-run & tests passed in fedora:latest"
+      },
+      "real_host_e2e": {
+        "tested": false,
+        "status": "PENDING",
+        "last_run": null,
+        "code_tree_hash": "",
+        "details": ""
+      }
     }
   }
 }

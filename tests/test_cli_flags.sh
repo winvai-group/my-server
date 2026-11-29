@@ -223,9 +223,13 @@ test_agent_scripts_cli_flags() {
         ".agents/scripts/audit-secrets.sh"
         ".agents/scripts/configure-branch-protection.sh"
         ".agents/scripts/format-code.sh"
+        ".agents/scripts/gatekeeper-main.sh"
         ".agents/scripts/run-coverage.sh"
         ".agents/scripts/run-docker-matrix.sh"
+        ".agents/scripts/run-os-matrix.sh"
+        ".agents/scripts/run-vmware-matrix.sh"
         ".agents/scripts/sync-docs.sh"
+        ".agents/scripts/worktree-cleanup.sh"
     )
 
     for script_rel in "${scripts_to_test[@]}"; do

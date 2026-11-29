@@ -27,6 +27,7 @@ main() {
         "${TEST_DIR}/test_config_generator.sh"
         "${TEST_DIR}/test_port_conflict.sh"
         "${TEST_DIR}/test_cli_flags.sh"
+        "${TEST_DIR}/test_workflow_matrix.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
 

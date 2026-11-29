@@ -168,6 +168,20 @@ check_gh_prerequisites() {
     fi
 }
 
+ensure_repository_settings() {
+    local endpoint="repos/${REPO_SLUG}"
+    log_info "Configuring repository merge hygiene (delete_branch_on_merge=true) on ${REPO_SLUG}..."
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] gh api -X PATCH \"${endpoint}\" -f delete_branch_on_merge=true -f allow_squash_merge=true -f allow_merge_commit=true"
+        return 0
+    fi
+    gh api -X PATCH "${endpoint}" \
+        -f delete_branch_on_merge=true \
+        -f allow_squash_merge=true \
+        -f allow_merge_commit=true > /dev/null
+    log_success "Repository merge settings updated (auto-delete head branches enabled)."
+}
+
 ensure_environment() {
     local endpoint="repos/${REPO_SLUG}/environments/${ENV_NAME}"
     log_info "Ensuring GitHub Environment '${ENV_NAME}' exists on ${REPO_SLUG}..."
@@ -293,6 +307,7 @@ main() {
         load_conf_defaults "${CONF_FILE}"
     fi
     check_gh_prerequisites
+    ensure_repository_settings
     ensure_environment
     upload_staging_configuration
     apply_branch_protection

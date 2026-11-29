@@ -16,9 +16,9 @@ if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
     echo "=== [PRE-COMMIT HOOK ERROR] Direct commits to 'main' branch are strictly prohibited! ===" >&2
     echo "Rule violation: 'main' is canonical, immutable, and production-only." >&2
     echo "Standard workflow:" >&2
-    echo "  1. Create a feature/bugfix branch from 'develop' (e.g. feat/*, fix/*)." >&2
-    echo "  2. Pass local quality audits and merge into 'develop'." >&2
-    echo "  3. Verify all 10 OS matrix targets and promote 'develop' to 'main' via fast-forward merge." >&2
+    echo "  1. Create a worktree/feature branch from 'origin/develop' (e.g. feat/*, fix/*)." >&2
+    echo "  2. Pass local quality audits + 8-OS Docker checks and merge via PR into 'develop'." >&2
+    echo "  3. Verify all 8 VMware OS targets and promote 'develop' to 'main' via Pull Request." >&2
     exit 1
 fi
 

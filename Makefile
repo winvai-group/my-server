@@ -8,8 +8,8 @@ SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hoo
 SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
 
 .PHONY: help lint syntax shellcheck yamllint format format-fix test coverage \
-        audit audit-secrets matrix matrix-dry-run gatekeeper hooks \
-        github-bootstrap clean
+        audit audit-secrets matrix matrix-dry-run vmware-matrix vmware-dry-run \
+        vmware-cd gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
@@ -57,14 +57,26 @@ audit-secrets: ## Run Gitleaks secret leak scan across repository
 	.agents/scripts/audit-secrets.sh
 
 ##@ OS Matrix & Release Governance
-matrix: ## Run containerized 10-OS matrix validation
+matrix: ## Run containerized 8-OS matrix validation
 	.agents/scripts/run-docker-matrix.sh
 
-matrix-dry-run: ## Preview containerized 10-OS matrix commands without executing
+matrix-dry-run: ## Preview containerized 8-OS matrix commands without executing
 	.agents/scripts/run-docker-matrix.sh --dry-run
 
-gatekeeper: ## Display 10-OS Main Branch Gatekeeper summary
+vmware-matrix: ## Run sequential 8-OS VMware E2E verification (1 VM at a time)
+	.agents/scripts/run-vmware-matrix.sh --reclone
+
+vmware-dry-run: ## Preview sequential 8-OS VMware orchestration without booting VMs
+	.agents/scripts/run-vmware-matrix.sh --dry-run
+
+vmware-cd: ## Deploy verified release to Content Delivery VMware clone
+	.agents/scripts/run-vmware-matrix.sh --cd
+
+gatekeeper: ## Display 8-OS dual-tier Main Branch Gatekeeper summary
 	.agents/scripts/gatekeeper-main.sh --summary
+
+worktree-clean: ## Preview merged/stale agent worktrees (use --prune to remove)
+	.agents/scripts/worktree-cleanup.sh --dry-run
 
 ##@ Setup & GitHub Automation
 hooks: ## Install repository pre-commit and pre-push Git hooks
