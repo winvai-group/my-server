@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/run-vmware-matrix.sh
-# Purpose: Sequential E2E verification across 8 clean VMware clones (1 VM at a
-#          time) and optional Content Delivery (CD) deployment after release.
+# Purpose: Sequential E2E verification across 2 clean Ubuntu LTS VMware clones
+#          (24.04 & 26.04, 1 VM at a time) and optional CD deployment.
 #          Reads all IPs, paths, and credentials from git-ignored config.
 # ==============================================================================
 set -euo pipefail
@@ -41,7 +41,7 @@ Run sequential real-host deployment & verification on clean VMware clones
 
 Options:
   -c, --config <path>       Path to VMware lab config (default: config/vmware-lab.conf)
-  -t, --target <os_id|all>  Run single OS target or all 8 sequentially (default: all)
+  -t, --target <os_id|all>  Run single Ubuntu target or all sequentially (default: all)
       --reclone             Delete and Full-Clone each clone-* from golden test-* VM
       --snapshot-revert     Revert clone-* to clean-baseline snapshot (default)
       --no-reset            Use existing clone-* state without reclone or snapshot revert

@@ -2,8 +2,8 @@
 # ==============================================================================
 # .agents/scripts/gatekeeper-main.sh
 # Purpose: Strict dual-tier verification gatekeeper protecting the 'main' branch.
-#          Main branch updates/merges are BLOCKED until all 8 required OS targets
-#          pass BOTH docker_smoke AND real_host_e2e for the active code_tree_hash.
+#          Main branch updates/merges are BLOCKED until both Ubuntu LTS targets
+#          (24.04 & 26.04) pass docker_smoke AND real_host_e2e for active hash.
 # ==============================================================================
 set -euo pipefail
 
@@ -26,7 +26,7 @@ Usage: $0 [OPTIONS]
 Options:
   -b, --branch <name>     Target branch to check (default: current branch)
   -c, --commit <sha>      Specific commit SHA to reference (default: HEAD)
-  -s, --summary           Display current 8-OS dual-tier matrix state without blocking
+  -s, --summary           Display current Ubuntu LTS (2-OS) dual-tier matrix state without blocking
   -h, --help              Show this help message
 EOF
     exit "${exit_code}"
@@ -86,7 +86,7 @@ CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}")"
 display_summary() {
     echo ""
     echo "================================================================================"
-    echo "                 8-OS DUAL-TIER MATRIX STATUS (DOCKER + VMWARE)                 "
+    echo "          UBUNTU LTS (2-OS) DUAL-TIER MATRIX STATUS (DOCKER + VMWARE)           "
     echo "================================================================================"
     python3 - "${STATE_FILE}" "${CURRENT_TREE_HASH}" << 'PYEOF'
 import json
@@ -139,12 +139,12 @@ log_info "Evaluating Main Gatekeeper invariant for branch 'main' (Commit: ${COMM
 display_summary
 
 if verify_all_targets_passed "${COMMIT_SHA}"; then
-    log_success "MAIN BRANCH GATEWAY CLEARED! All 8 OS targets passed Docker + VMware E2E for active code tree."
+    log_success "MAIN BRANCH GATEWAY CLEARED! Both Ubuntu LTS targets passed Docker + VMware E2E for active code tree."
     exit "${EXIT_CODE_SUCCESS}"
 else
     echo -e "${COLOR_RED}${COLOR_BOLD}================================================================================${COLOR_RESET}"
     echo -e "${COLOR_RED}${COLOR_BOLD} [GATEKEEPER REJECTION] MAIN BRANCH UPDATE PROHIBITED!                          ${COLOR_RESET}"
-    echo -e "${COLOR_RED} Mandate violation: All 8 OS targets must pass BOTH Docker & VMware E2E.        ${COLOR_RESET}"
+    echo -e "${COLOR_RED} Mandate violation: Both Ubuntu targets (24.04, 26.04) must pass Docker & VMware. ${COLOR_RESET}"
     echo -e "${COLOR_RED} Run: .agents/scripts/run-docker-matrix.sh --record                             ${COLOR_RESET}"
     echo -e "${COLOR_RED} Run: .agents/scripts/run-vmware-matrix.sh                                      ${COLOR_RESET}"
     echo -e "${COLOR_RED}${COLOR_BOLD}================================================================================${COLOR_RESET}"

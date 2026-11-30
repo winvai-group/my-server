@@ -28,7 +28,7 @@ if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     fi
 fi
 
-MESSAGE="[linux-hardening-setup] Production workspace active (v${CURRENT_VER}). Invariants enforced: Zero Magic Numbers, Doc Sync before commit, 8-OS Matrix Gatekeeper (Docker + VMware) for main branch.${BASE_WARNING}"
+MESSAGE="[linux-hardening-setup] Production workspace active (v${CURRENT_VER}). Invariants enforced: Zero Magic Numbers, Doc Sync before commit, Ubuntu 24.04 & 26.04 Matrix Gatekeeper (Docker + VMware) for main branch.${BASE_WARNING}"
 
 python3 -c "
 import json, sys

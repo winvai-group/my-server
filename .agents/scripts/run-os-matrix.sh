@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/run-os-matrix.sh
-# Purpose: Orchestrate and record cross-distro test executions across the 8
-#          mandatory OS targets (docker_smoke and real_host_e2e tiers).
+# Purpose: Orchestrate and record test executions across the 2 mandatory
+#          Ubuntu LTS OS targets (docker_smoke and real_host_e2e tiers).
 # ==============================================================================
 set -euo pipefail
 
@@ -30,12 +30,11 @@ Options:
       --tier <docker|real>  Verification tier to record (default: real)
   -d, --details <text>      Optional test notes or execution summary
   -n, --dry-run             Perform dry-run without updating remote hosts
-  -l, --list                List all 8 required OS targets
+  -l, --list                List all 2 required Ubuntu OS targets
   -h, --help                Show this help message
 
-Supported OS Targets (8):
-  Debian/Ubuntu: ubuntu-24.04, ubuntu-26.04, debian-13
-  RHEL/Fedora:   almalinux-9, almalinux-10.3, centos-9-stream, centos-10-stream, fedora-45
+Supported OS Targets (2):
+  Ubuntu LTS: ubuntu-24.04, ubuntu-26.04
 EOF
     exit "${exit_code}"
 }
@@ -79,7 +78,7 @@ while [[ $# -gt 0 ]]; do
             shift 1
             ;;
         -l | --list)
-            echo "Required OS Targets (8):"
+            echo "Required OS Targets (2):"
             for t in "${REQUIRED_OS_TARGETS[@]}"; do
                 echo " - ${t}"
             done
@@ -108,7 +107,7 @@ if [[ -n "${TARGET_OS}" && -n "${RECORD_STATUS}" ]]; then
             log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${t}"
             update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"
         done
-        log_success "Updated all 8 OS targets [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
+        log_success "Updated all 2 Ubuntu OS targets [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
     else
         log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${TARGET_OS}"
         update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"

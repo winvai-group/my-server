@@ -54,10 +54,6 @@ build_nginx_catchall_ssl_block() {
 configure_nginx_reverse_proxy() {
     log_info "Configuring hardened Nginx reverse proxy..."
 
-    if [[ "${OS_FAMILY}" == "rhel" ]]; then
-        setsebool -P httpd_can_network_connect 1 2> /dev/null || true
-    fi
-
     # Clean default directives from main nginx.conf and tune worker capacity (CVE-2026-123633)
     local main_nginx_conf="/etc/nginx/nginx.conf"
     if [[ -f "${main_nginx_conf}" ]]; then
@@ -68,7 +64,7 @@ configure_nginx_reverse_proxy() {
         sed -i -E 's/^[[:space:]]*keepalive_timeout[[:space:]]+/#keepalive_timeout /' "${main_nginx_conf}" 2> /dev/null || true
         sed -i -E "s/worker_connections[[:space:]]+[0-9]+;/worker_connections ${NGINX_WORKER_CONNECTIONS};/" "${main_nginx_conf}" 2> /dev/null || true
         sed -i -E 's/^[[:space:]]*#[[:space:]]*multi_accept[[:space:]]+on;/multi_accept on;/' "${main_nginx_conf}" 2> /dev/null || true
-        # In RHEL/CentOS, safely comment out default inline server block inside nginx.conf
+        # Safely comment out any default inline server block inside nginx.conf
         local nginx_tmp
         nginx_tmp="$(mktemp "${main_nginx_conf}.XXXXXX")"
         awk '
@@ -145,17 +141,11 @@ EOF
             -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" > /dev/null 2>&1
         chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
         chmod "${PERM_PUBLIC_CONFIG}" "${ssl_cert_path}"
-        if command -v restorecon &> /dev/null; then
-            restorecon -Rv /etc/ssl 2> /dev/null || true
-        fi
     fi
 
     # Ensure ACME webroot directory exists with correct permissions
     mkdir -p /var/www/html
     chmod 755 /var/www/html
-    if [[ "${OS_FAMILY}" == "rhel" ]] && command -v restorecon &> /dev/null; then
-        restorecon -Rv /var/www/html 2> /dev/null || true
-    fi
 
     # Detect existing non-Nginx listeners on HTTP/HTTPS ports before enabling sites
     local http_conflict_owner=""
@@ -175,30 +165,11 @@ EOF
         log_warn "Disabling Nginx HTTPS listener on port ${PORT_HTTPS} to preserve the existing service."
     fi
 
-    # Deploy Sites (preserving disabled templates on conflict)
-    local site_http_target="/etc/nginx/conf.d/hardening-http.conf"
-    local site_https_target="/etc/nginx/conf.d/hardening-https.conf"
-
-    if [[ -d "/etc/nginx/sites-available" ]]; then
-        # Debian/Ubuntu layout: always keep templates in sites-available, symlink only non-conflicting sites
-        site_http_target="/etc/nginx/sites-available/hardening-http.conf"
-        site_https_target="/etc/nginx/sites-available/hardening-https.conf"
-        rm -f /etc/nginx/sites-enabled/default 2> /dev/null || true
-    else
-        # RHEL/CentOS/Fedora layout: conf.d/*.conf is auto-included; use .disabled on conflict
-        if [[ "${enable_http_site}" == "true" ]]; then
-            rm -f /etc/nginx/conf.d/hardening-http.conf.disabled 2> /dev/null || true
-        else
-            site_http_target="/etc/nginx/conf.d/hardening-http.conf.disabled"
-            rm -f /etc/nginx/conf.d/hardening-http.conf 2> /dev/null || true
-        fi
-        if [[ "${enable_https_site}" == "true" ]]; then
-            rm -f /etc/nginx/conf.d/hardening-https.conf.disabled 2> /dev/null || true
-        else
-            site_https_target="/etc/nginx/conf.d/hardening-https.conf.disabled"
-            rm -f /etc/nginx/conf.d/hardening-https.conf 2> /dev/null || true
-        fi
-    fi
+    # Deploy Sites (Ubuntu sites-available/sites-enabled layout; preserve disabled templates on conflict)
+    mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+    local site_http_target="/etc/nginx/sites-available/hardening-http.conf"
+    local site_https_target="/etc/nginx/sites-available/hardening-https.conf"
+    rm -f /etc/nginx/sites-enabled/default 2> /dev/null || true
 
     backup_config_file "${site_http_target}"
     backup_config_file "${site_https_target}"
@@ -224,17 +195,15 @@ EOF
 
     echo "${site_https_content}" > "${site_https_target}"
 
-    if [[ -d "/etc/nginx/sites-available" ]]; then
-        if [[ "${enable_http_site}" == "true" ]]; then
-            ln -sf "${site_http_target}" /etc/nginx/sites-enabled/
-        else
-            rm -f /etc/nginx/sites-enabled/hardening-http.conf 2> /dev/null || true
-        fi
-        if [[ "${enable_https_site}" == "true" ]]; then
-            ln -sf "${site_https_target}" /etc/nginx/sites-enabled/
-        else
-            rm -f /etc/nginx/sites-enabled/hardening-https.conf 2> /dev/null || true
-        fi
+    if [[ "${enable_http_site}" == "true" ]]; then
+        ln -sf "${site_http_target}" /etc/nginx/sites-enabled/
+    else
+        rm -f /etc/nginx/sites-enabled/hardening-http.conf 2> /dev/null || true
+    fi
+    if [[ "${enable_https_site}" == "true" ]]; then
+        ln -sf "${site_https_target}" /etc/nginx/sites-enabled/
+    else
+        rm -f /etc/nginx/sites-enabled/hardening-https.conf 2> /dev/null || true
     fi
 
     # Deploy stream VPN template

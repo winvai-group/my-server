@@ -20,13 +20,9 @@ run_phase6_audit() {
     # --------------------------------------------------------------------------
     log_info "Configuring auditd kernel auditing subsystem..."
 
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
-        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" auditd audispd-plugins
-    else
-        timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y audit
-    fi
+    wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+    DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" auditd audispd-plugins
 
     local audit_rules_dir="/etc/audit/rules.d"
     local audit_dropin="${audit_rules_dir}/99-hardening.rules"
@@ -41,9 +37,6 @@ run_phase6_audit() {
     cp -f "${audit_template}" "${audit_dropin}"
     chmod "${PERM_SECURE_CONFIG}" "${audit_dropin}"
     chown root:root "${audit_dropin}" 2> /dev/null || true
-    if command -v restorecon &> /dev/null; then
-        restorecon "${audit_dropin}" 2> /dev/null || true
-    fi
 
     systemctl enable auditd 2> /dev/null || true
     if command -v augenrules &> /dev/null; then
@@ -75,13 +68,9 @@ run_phase6_audit() {
     # --------------------------------------------------------------------------
     log_info "Ensuring Lynis compliance audit scanner is available..."
     if ! command -v lynis &> /dev/null; then
-        if [[ "${OS_FAMILY}" == "debian" ]]; then
-            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" lynis 2> /dev/null || true
-        else
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y lynis 2> /dev/null || true
-        fi
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" lynis 2> /dev/null || true
     fi
 
     if command -v lynis &> /dev/null; then
@@ -96,16 +85,9 @@ run_phase6_audit() {
     log_info "Deploying Restic encrypted backup infrastructure..."
 
     if ! command -v restic &> /dev/null; then
-        if [[ "${OS_FAMILY}" == "debian" ]]; then
-            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" restic
-        else
-            if ! rpm -q epel-release &> /dev/null; then
-                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null || true
-            fi
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y restic
-        fi
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" restic
     fi
 
     mkdir -p /etc/restic
@@ -130,9 +112,6 @@ run_phase6_audit() {
     cp -f "${LIB_DIR}/../templates/restic/restic-backup.timer.template" "${timer_file}"
     chmod "${PERM_PUBLIC_CONFIG}" "${service_file}" "${timer_file}"
     chown root:root "${service_file}" "${timer_file}" 2> /dev/null || true
-    if command -v restorecon &> /dev/null; then
-        restorecon "${service_file}" "${timer_file}" 2> /dev/null || true
-    fi
 
     systemctl daemon-reload
     systemctl enable restic-backup.timer
@@ -140,10 +119,8 @@ run_phase6_audit() {
     log_success "Restic backup script and daily systemd timer configured."
 
     # Re-enable and start unattended-upgrades and background update timers after package operations complete
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
-        systemctl enable --now unattended-upgrades.service 2> /dev/null || true
-        systemctl start apt-daily.timer apt-daily-upgrade.timer 2> /dev/null || true
-    fi
+    systemctl enable --now unattended-upgrades.service 2> /dev/null || true
+    systemctl start apt-daily.timer apt-daily-upgrade.timer 2> /dev/null || true
 
     log_success "Phase 6 Auditing, Logging, and Backup setup complete."
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 # linux-hardening-setup: lib/phase2_ssh.sh
-# Purpose: Phase 2 - OpenSSH Hardening, socket activation, SELinux registration.
+# Purpose: Phase 2 - OpenSSH Hardening and systemd socket activation migration.
 # ==============================================================================
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,30 +30,7 @@ run_phase2_ssh() {
     fi
 
     # --------------------------------------------------------------------------
-    # 2. SELinux Registration (RHEL / Fedora Family)
-    # --------------------------------------------------------------------------
-    if [[ "${OS_FAMILY}" == "rhel" ]]; then
-        if command -v getenforce &> /dev/null && [[ "$(getenforce)" != "Disabled" ]]; then
-            log_info "SELinux active. Registering SSH port ${TARGET_SSH_PORT} in policy..."
-            if ! command -v semanage &> /dev/null; then
-                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y policycoreutils-python-utils
-            fi
-
-            # Check if port is already assigned to ssh_port_t
-            if semanage port -l | grep -E "^ssh_port_t\s+tcp\s+.*(\b${TARGET_SSH_PORT}\b)" &> /dev/null; then
-                log_info "Port ${TARGET_SSH_PORT} is already assigned to ssh_port_t."
-            elif semanage port -l | grep -E "\btcp\s+.*(\b${TARGET_SSH_PORT}\b)" &> /dev/null; then
-                log_warn "Port ${TARGET_SSH_PORT} assigned to another type. Modifying to ssh_port_t..."
-                semanage port -m -t ssh_port_t -p tcp "${TARGET_SSH_PORT}"
-            else
-                semanage port -a -t ssh_port_t -p tcp "${TARGET_SSH_PORT}"
-            fi
-            log_success "SELinux policy updated for SSH port ${TARGET_SSH_PORT}."
-        fi
-    fi
-
-    # --------------------------------------------------------------------------
-    # 3. Deploy Hardened sshd_config.d Drop-In
+    # 2. Deploy Hardened sshd_config.d Drop-In
     # --------------------------------------------------------------------------
     local ssh_conf_dir="/etc/ssh/sshd_config.d"
     local ssh_dropin="${ssh_conf_dir}/99-hardening.conf"
@@ -147,13 +124,10 @@ EOF
     if command -v ufw &> /dev/null && ufw status | grep -qi "active"; then
         log_info "Pre-opening port ${TARGET_SSH_PORT} in UFW prior to SSH service reload..."
         ufw allow "${TARGET_SSH_PORT}/tcp" comment "Pre-open for SSH port migration" 2> /dev/null || true
-    elif command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
-        log_info "Pre-opening port ${TARGET_SSH_PORT} in firewalld prior to SSH service reload..."
-        firewall-cmd --add-port="${TARGET_SSH_PORT}/tcp" 2> /dev/null || true
     fi
 
     # --------------------------------------------------------------------------
-    # 4. Service / Socket Activation Transition
+    # 3. Service / Socket Activation Transition
     # --------------------------------------------------------------------------
     if [[ "${SSH_SOCKET_ACTIVATION}" == "true" ]]; then
         log_info "Migrating from ssh.socket activation to standard ssh.service on hardened port ${TARGET_SSH_PORT}..."

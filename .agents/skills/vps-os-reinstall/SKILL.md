@@ -18,14 +18,7 @@ This skill documents the deterministic, minimal-action procedure for reinstallin
 | Target OS | AdminVPS Template Label |
 | :--- | :--- |
 | Ubuntu 24.04 | `Ubuntu 24.04` |
-| Ubuntu 22.04 | `Ubuntu 22.04` |
 | Ubuntu 26.04 | `Ubuntu 26.04` |
-| Debian 11 | `Debian 11` |
-| Debian 12 | `Debian 12` |
-| Debian 13 | `Debian 13` |
-| AlmaLinux 9 | `Almalinux 9` |
-| AlmaLinux 10.2 | `Almalinux 10.2` |
-| CentOS Stream 9 | `Centos 9 Stream` |
 
 ## Exact Atomic Reinstallation Script (Playwright)
 

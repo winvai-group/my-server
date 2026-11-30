@@ -8,18 +8,14 @@
 
 ## 1. Матрица совместимости с операционными системами и тестирование
 
-Проект спроектирован и актуален для следующих семейств Linux:
+Проект спроектирован и актуален **исключительно** для поддерживаемых LTS-релизов Ubuntu:
 
-| Семейство дистрибутивов | Поддерживаемые версии | Инициализация / Service Manager | Межсетевой экран (Firewall) | Мандатный контроль доступа (MAC) | Пакетный менеджер |
+| Дистрибутив | Поддерживаемые версии | Инициализация / Service Manager | Межсетевой экран (Firewall) | Мандатный контроль доступа (MAC) | Пакетный менеджер |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (активация OpenSSH по сокету) |
-| **Debian** | 13.8 (Trixie) | systemd 256+ | UFW (nftables) | AppArmor | `apt` (бэкенд journald для Fail2ban) |
-| **AlmaLinux / RHEL** | 9.9, 10.3 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **Fedora** | 45 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
+| **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (активация OpenSSH по сокету, бэкенд journald для Fail2ban) |
 
 > [!IMPORTANT]
-> **Гейткипер ветки main (Main Branch Gatekeeper)**: Обновление ветки `main` допускается только после успешного прохождения как Docker-проверок (`docker_smoke`), так и последовательного E2E-тестирования на чистых VMware-клонах (`real_host_e2e`) по всем 8 целевым ОС (`ubuntu-24.04`, `ubuntu-26.04`, `debian-13`, `almalinux-9`, `almalinux-10.3`, `centos-9-stream`, `centos-10-stream`, `fedora-45`) для актуального `code_tree_hash`.
+> **Гейткипер ветки main (Main Branch Gatekeeper)**: Обновление ветки `main` допускается только после успешного прохождения как Docker-проверок (`docker_smoke`), так и последовательного E2E-тестирования на чистых VMware-клонах (`real_host_e2e`) по обоим каноническим релизам Ubuntu LTS (`ubuntu-24.04`, `ubuntu-26.04`) для актуального `code_tree_hash`.
 
 ---
 
@@ -37,7 +33,7 @@ linux-hardening-setup/
 │   ├── common.sh                 # Общие утилиты, атомарный бэкап, откат, валидация конфигурации, swap и ожидание apt lock
 │   ├── detect_os.sh              # Автоопределение ОС и учет специфики дистрибутивов
 │   ├── phase1_iam.sh             # Фаза 1: Базовые обновления, авто-swap, синхронизация cloud-init, IAM, SSH-ключи, NTP, часовой пояс, hostname
-│   ├── phase2_ssh.sh             # Фаза 2: Харденинг OpenSSH, drop-in конфигурации, активация по сокету, SELinux
+│   ├── phase2_ssh.sh             # Фаза 2: Харденинг OpenSSH, drop-in конфигурации, миграция с сокет-активации
 │   ├── phase3_perimeter.sh       # Фаза 3: Строгий межсетевой экран на 3 порта (80, 443, кастомный SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter
 │   ├── phase5_doh_nginx.sh       # Фаза 5: Исходящий DoH (dnscrypt-proxy), блокировка 53 порта, реверс-прокси Nginx
@@ -68,14 +64,14 @@ linux-hardening-setup/
 | `SSH_PORT` | `22` | Active SSH connection port used by deploy.sh for remote connection. Set to 22 (or INITIAL_SSH_PORT) for initial deployment on a fresh server. For repeated execution / re-runs on an already hardened server, change to your hardened port (e.g., 2222 or TARGET_SSH_PORT). If left empty, deploy.sh defaults to INITIAL_SSH_PORT. |
 | `INITIAL_SSH_PORT` | `22` | Initial SSH port currently active on the target server prior to hardening. Examples: 22, 2222 |
 | `SSH_USER` | *(empty)* | Active user account to establish SSH connection: Set to TARGET_ADMIN_USER for repeated runs after hardening when root login is disabled. If empty, deploy.sh defaults to INITIAL_USER. |
-| `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Cloud VM defaults: "ubuntu" (Ubuntu), "debian" (Debian), "ec2-user" (AWS), "rocky" (Rocky Linux), "fedora" (Fedora), "root" (Bare-metal / DigitalOcean). |
+| `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Ubuntu defaults: "ubuntu" (Cloud VM), "root" (Bare-metal / DigitalOcean), or your pre-provisioned sudo administrator account. |
 | `INITIAL_AUTH_METHOD` | `password` | Authentication method for the initial connection: - "key": Use an SSH private key located at INITIAL_SSH_KEY_PATH. - "password": Use password authentication (read securely from prompt or INITIAL_PASSWORD). - "key_with_passphrase": Use an SSH private key with passphrase prompt. - "interactive": OpenSSH prompts interactively. |
 | `INITIAL_SSH_KEY_PATH` | *(empty)* | Path to the private SSH key on the local machine (if INITIAL_AUTH_METHOD="key"). Example: "${HOME}/.ssh/id_ed25519" |
 | `INITIAL_PASSWORD` | *(empty)* | Initial login password for INITIAL_USER. SECURITY TIP: Leave this empty to trigger a secure hidden interactive prompt (read -s), or pass via environment variable INITIAL_PASSWORD=... |
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
+| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted `sudo` (if only `root` exists). Root login will be completely disabled. |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
@@ -103,7 +99,7 @@ linux-hardening-setup/
 - Динамически меняющиеся параметры задаются только в `config/server.conf`:
   - `SERVER_IP`: IP-адрес или FQDN целевого сервера.
   - `SSH_PORT`: Порт подключения SSH для повторных запусков.
-  - `INITIAL_USER`: Пользователь для первичного подключения (`root`, `ubuntu`, `debian` и т.д.).
+  - `INITIAL_USER`: Пользователь для первичного подключения (`ubuntu`, `root` или существующий sudo-администратор).
   - `INITIAL_AUTH_METHOD`: Метод аутентификации (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (sudo без пароля, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`). Как удаленный деплой (`deploy.sh`), так и локальная установка (`setup.sh`) строго соблюдают это правило разрешения.
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
@@ -219,32 +215,26 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 После завершения настройки автоматически проверяются 12 доменов безопасности:
 1. **Сетевые порты**: Закрыт стандартный порт 22, открыты только 80, 443 и `TARGET_SSH_PORT`.
 2. **Конфигурация OpenSSH**: Проверка `sshd -T` (`PermitRootLogin no`, `PasswordAuthentication no`).
-3. **Межсетевой экран**: Активность UFW / firewalld с политикой запрета входящего трафика по умолчанию.
+3. **Межсетевой экран**: Активность UFW с политикой запрета входящего трафика по умолчанию.
 4. **Исходящий DoH и блокировка 53 порта**: Запросы `dig @127.0.0.1` проходят, открытые `dig @8.8.8.8` на WAN блокируются.
 5. **Параметры ядра sysctl**: Проверка `tcp_syncookies`, `kptr_restrict`, `bbr`, `rp_filter`.
-6. **Мандатный контроль доступа**: Активность AppArmor или SELinux в режиме Enforcing.
+6. **Мандатный контроль доступа**: Активность AppArmor в режиме enforcing.
 7. **Nginx Reverse Proxy**: Успешный синтаксис `nginx -t`, песочница systemd и современный TLS.
 8. **Fail2ban**: Статус джейлов с бэкендом `systemd`.
 9. **Подсистема аудита**: Правила `auditctl` для отслеживания изменений учетных записей.
 10. **Целостность бэкапа**: Проверка архива и `manifest.log`.
-11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы sudo/wheel, файла sudoers, ключей SSH и ограничений root.
+11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы `sudo`, файла sudoers, ключей SSH и ограничений root.
 12. **Аудит соответствия Lynis**: Быстрая проверка безопасности.
 
 ---
 
-## 8. Проверенная матрица стендов (8 канонических целей Docker и VMware)
+## 8. Проверенная матрица стендов (Ubuntu 24.04 и 26.04 LTS — Docker и VMware)
 
 | ID цели | Клон VMware | ОС | Служба SSH | Фаервол и MAC | Контур верификации |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
-| `debian-13` | `clone-test-d138ser64b` | Debian 13.8 (Trixie) | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
-| `almalinux-9` | `clone-test-al99ser64b` | AlmaLinux 9.9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `almalinux-10.3` | `clone-test-al103ser64b` | AlmaLinux 10.3 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `centos-9-stream` | `clone-test-cos9ser64b` | CentOS Stream 9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `centos-10-stream` | `clone-test-cos10ser64b` | CentOS Stream 10 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `fedora-45` | `clone-test-f45ser64b` | Fedora 45 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| **CD-сервер** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Доставка контента после релиза |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| **CD-сервер** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Доставка контента после релиза |
 
 > [!NOTE]
 > Локальные параметры подключения и учётные данные VMware хранятся исключительно в файле `config/vmware-lab.conf`, добавленном в `.gitignore` (шаблон: `config/vmware-lab.conf.example`). Скрипт `.agents/scripts/run-vmware-matrix.sh` запускает строго одну чистую ВМ `clone-*` за раз и блокирует любые действия с эталонами `test-*`.
@@ -262,8 +252,8 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 2. **Этап 2 — Модульные тесты, покрытие и сканирование безопасности**:
    - **Автоматизированные тесты**: прохождение всех тестовых модулей (`tests/run_tests.sh`) и отчёт покрытия `kcov` в виде артефакта CI (`.agents/scripts/run-coverage.sh`).
    - **Trivy-сканирование**: проверка файловой системы, конфигураций и шаблонов на уязвимости, мисконфигурации и утечки секретов.
-3. **Этап 3 — Docker-матрица 8 ОС и последовательный VMware-гейткипер**:
-   - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов во всех 8 целевых Linux-контейнерах.
+3. **Этап 3 — Docker-матрица Ubuntu LTS и последовательный VMware-гейткипер**:
+   - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов в обоих целевых контейнерах (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: последовательный E2E-прогон на чистых клонах VMware (`.agents/scripts/run-vmware-matrix.sh`) с проверкой `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Локальные инструменты разработчика (`Makefile` и `pre-commit`)
@@ -281,14 +271,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 flowchart TD
     subgraph Development ["Разработка и поставка через Worktree"]
         F1["New worktree от origin/develop"] --> PR1["PR в develop (Squash & Merge)"]
-        PR1 --> CI1["GitHub CI контроль качества<br/>• bash -n, shfmt, ShellCheck<br/>• Unit-тесты + kcov + Trivy<br/>• Docker-матрица 8 ОС<br/>• Автоудаление ветки после мерджа"]
+        PR1 --> CI1["GitHub CI контроль качества<br/>• bash -n, shfmt, ShellCheck<br/>• Unit-тесты + kcov + Trivy<br/>• Docker-проверка Ubuntu 24.04 и 26.04<br/>• Автоудаление ветки после мерджа"]
         CI1 --> DEV["Ветка develop<br/>(Интеграция / Release Candidate)"]
     end
 
     subgraph ReleasePromotion ["Последовательный VMware E2E и промоушен"]
-        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон 8 чистых VMware-клонов (по 1 ВМ)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
+        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон чистых VMware-клонов Ubuntu 24.04 и 26.04 (по 1 ВМ)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
         REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
-        PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• Проверка code_tree_hash"]
+        PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh (2/2 Docker + 2/2 VMware)<br/>• Проверка code_tree_hash"]
         GATE --> MAIN["Ветка main<br/>(Неизменяемый production-источник)"]
     end
 
@@ -301,7 +291,7 @@ flowchart TD
 
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
-- **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `8/8 docker_smoke` + `8/8 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
+- **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `2/2 docker_smoke` + `2/2 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
@@ -311,5 +301,5 @@ flowchart TD
 
 ### Стандартные операционные процедуры (SOP)
 - **SOP-1: Задача в Worktree**: Синхронизация с `origin/develop` -> реализация -> локальные проверки (`make lint test audit audit-secrets`) -> PR в `develop` (Squash & Merge с автоудалением ветки) -> `make worktree-clean`.
-- **SOP-2: Промоушен релиза и CD**: Прогон 8-OS Docker + последовательный VMware E2E (`run-vmware-matrix.sh --reclone`) -> бамп версии (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> тег `vX.Y.Z` на `main` -> CD деплой (`run-vmware-matrix.sh --cd`).
+- **SOP-2: Промоушен релиза и CD**: Прогон Docker + последовательный VMware E2E для Ubuntu 24.04 и 26.04 (`run-vmware-matrix.sh --reclone`) -> бамп версии (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> тег `vX.Y.Z` на `main` -> CD деплой (`run-vmware-matrix.sh --cd`).
 - **SOP-3: Продакшн хотфикс**: Ответвление `hotfix/*` от `main` -> исправление и проверка Docker + VMware -> бамп патч-версии -> PR в `main` (Merge Commit) и тег -> обратный PR в `develop`.

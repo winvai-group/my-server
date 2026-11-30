@@ -57,22 +57,22 @@ audit-secrets: ## Run Gitleaks secret leak scan across repository
 	.agents/scripts/audit-secrets.sh
 
 ##@ OS Matrix & Release Governance
-matrix: ## Run containerized 8-OS matrix validation
+matrix: ## Run containerized Ubuntu 24.04 & 26.04 matrix validation
 	.agents/scripts/run-docker-matrix.sh
 
-matrix-dry-run: ## Preview containerized 8-OS matrix commands without executing
+matrix-dry-run: ## Preview containerized Ubuntu 24.04 & 26.04 matrix commands without executing
 	.agents/scripts/run-docker-matrix.sh --dry-run
 
-vmware-matrix: ## Run sequential 8-OS VMware E2E verification (1 VM at a time)
+vmware-matrix: ## Run sequential Ubuntu 24.04 & 26.04 VMware E2E verification (1 VM at a time)
 	.agents/scripts/run-vmware-matrix.sh --reclone
 
-vmware-dry-run: ## Preview sequential 8-OS VMware orchestration without booting VMs
+vmware-dry-run: ## Preview sequential Ubuntu 24.04 & 26.04 VMware orchestration without booting VMs
 	.agents/scripts/run-vmware-matrix.sh --dry-run
 
 vmware-cd: ## Deploy verified release to Content Delivery VMware clone
 	.agents/scripts/run-vmware-matrix.sh --cd
 
-gatekeeper: ## Display 8-OS dual-tier Main Branch Gatekeeper summary
+gatekeeper: ## Display Ubuntu 24.04 & 26.04 dual-tier Main Branch Gatekeeper summary
 	.agents/scripts/gatekeeper-main.sh --summary
 
 worktree-clean: ## Preview merged/stale agent worktrees (use --prune to remove)

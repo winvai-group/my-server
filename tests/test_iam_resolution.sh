@@ -23,14 +23,14 @@ run_iam_tests() {
     sandbox="$(create_test_sandbox)"
     trap 'cleanup_test_sandbox "${sandbox}"' EXIT
 
-    # Scenario 1: Only root user present on clean VPS (e.g. adminvps.ru CentOS 9)
+    # Scenario 1: Only root user present on clean Ubuntu host
     local passwd_clean_root="${sandbox}/passwd_clean"
     cat << 'EOF' > "${passwd_clean_root}"
 root:x:0:0:root:/root:/bin/bash
-bin:x:1:1:bin:/bin:/sbin/nologin
-daemon:x:2:2:daemon:/sbin:/sbin/nologin
-sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/sbin/nologin
-nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
+bin:x:1:1:bin:/bin:/usr/sbin/nologin
+daemon:x:2:2:daemon:/sbin:/usr/sbin/nologin
+sshd:x:100:65534::/run/sshd:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
 EOF
 
     TARGET_ADMIN_USER="secadmin"
@@ -46,20 +46,20 @@ EOF
     assert_equals "secadmin" "${TARGET_ADMIN_USER}" \
         "Single root user invariant: strictly enforces 'secadmin'"
 
-    # Scenario 2: Existing non-root user present (e.g. VMware Ubuntu 22.04 with test-2204)
-    local passwd_with_user="${sandbox}/passwd_ubuntu2204"
+    # Scenario 2: Existing non-root user present (e.g. VMware Ubuntu 24.04 with test-u2404)
+    local passwd_with_user="${sandbox}/passwd_ubuntu2404"
     cat << 'EOF' > "${passwd_with_user}"
 root:x:0:0:root:/root:/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
-test-2204:x:1000:1000:test-2204:/home/test-2204:/bin/bash
+test-u2404:x:1000:1000:test-u2404:/home/test-u2404:/bin/bash
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
 EOF
 
     TARGET_ADMIN_USER="secadmin"
-    INITIAL_USER="test-2204"
+    INITIAL_USER="test-u2404"
     resolve_target_admin_user "${passwd_with_user}"
-    assert_equals "test-2204" "${TARGET_ADMIN_USER}" \
-        "Existing test-2204 user: retains 'test-2204', avoids creating secadmin"
+    assert_equals "test-u2404" "${TARGET_ADMIN_USER}" \
+        "Existing test-u2404 user: retains 'test-u2404', avoids creating secadmin"
 
     # Scenario 3: Repeat run after hardening where secadmin was created
     local passwd_hardened_secadmin="${sandbox}/passwd_hardened"

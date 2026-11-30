@@ -25,7 +25,7 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Options:
-  --distro <id>        Target distribution (e.g. "ubuntu-24.04", "debian-13", "almalinux-10")
+  --distro <id>        Target distribution (e.g. "ubuntu-24.04", "ubuntu-26.04")
   --title <title>      Short summary title of the observed nuance or edge case
   --desc <description> Detailed description of the behavioral anomaly or error
   --fix <remediation>  Concrete solution or code modification applied

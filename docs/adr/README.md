@@ -6,7 +6,7 @@ This directory records key architectural and DevOps decisions for `linux-hardeni
 
 | ID | Title | Status |
 | :--- | :--- | :--- |
-| [0001](0001-dual-branch-and-os-matrix-gatekeeper.md) | Dual-Branch Strategy & 8-OS Dual-Tier Matrix Gatekeeper | Accepted |
+| [0001](0001-dual-branch-and-os-matrix-gatekeeper.md) | Dual-Branch Strategy & Ubuntu LTS Dual-Tier Matrix Gatekeeper | Accepted |
 | [0002](0002-ci-cd-tiered-architecture.md) | Tiered CI/CD & Supply-Chain Architecture (Tier 2 + Selective Tier 3) | Accepted |
 
 ## Template

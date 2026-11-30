@@ -8,18 +8,14 @@ Production-grade, modular, and idempotent Bash automation suite for provisioning
 
 ## 1. Operating System Compatibility & Test Matrix
 
-The project is engineered and actively testable across the following distributions:
+The project is engineered and validated **exclusively** for the following Ubuntu LTS releases:
 
-| Distribution Family | Supported Versions | Init / Service Manager | Firewall Engine | Mandatory Access Control | Package Manager |
+| Distribution | Supported Versions | Init / Service Manager | Firewall Engine | Mandatory Access Control | Package Manager |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (socket-activated OpenSSH) |
-| **Debian** | 13.8 (Trixie) | systemd 256+ | UFW (nftables) | AppArmor | `apt` (journald backend for Fail2ban) |
-| **AlmaLinux / RHEL** | 9.9, 10.3 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **CentOS Stream** | 9, 10 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf` / `dnf5` |
-| **Fedora** | 45 | systemd | firewalld (nftables) | SELinux (Enforcing) | `dnf5` |
+| **Ubuntu** | 24.04 LTS, 26.04 LTS | systemd 255+ | UFW (nftables) | AppArmor | `apt` (socket-activated OpenSSH, journald Fail2ban) |
 
 > [!IMPORTANT]
-> **Main Branch Gatekeeper Invariant**: Updating or merging into the `main` branch is strictly gated. All 8 canonical targets (`ubuntu-24.04`, `ubuntu-26.04`, `debian-13`, `almalinux-9`, `almalinux-10.3`, `centos-9-stream`, `centos-10-stream`, `fedora-45`) must pass both `docker_smoke` and sequential VMware `real_host_e2e` verification for the active `code_tree_hash`.
+> **Main Branch Gatekeeper Invariant**: Updating or merging into the `main` branch is strictly gated. Both canonical Ubuntu LTS targets (`ubuntu-24.04`, `ubuntu-26.04`) must pass both `docker_smoke` and sequential VMware `real_host_e2e` verification for the active `code_tree_hash`.
 
 ---
 
@@ -37,7 +33,7 @@ linux-hardening-setup/
 │   ├── common.sh                 # Shared helpers, atomic backup, rollback, config validator, swap & apt lock wait
 │   ├── detect_os.sh              # OS auto-detection & distro nuance handlers
 │   ├── phase1_iam.sh             # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, timezone, hostname
-│   ├── phase2_ssh.sh             # Phase 2: OpenSSH hardening, drop-ins, socket activation, SELinux
+│   ├── phase2_ssh.sh             # Phase 2: OpenSSH hardening, drop-ins, systemd socket activation migration
 │   ├── phase3_perimeter.sh       # Phase 3: Strict 3-port firewall (80, 443, custom SSH), Fail2ban
 │   ├── phase4_kernel.sh          # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter
 │   ├── phase5_doh_nginx.sh       # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 block, Nginx reverse proxy
@@ -68,14 +64,14 @@ linux-hardening-setup/
 | `SSH_PORT` | `22` | Active SSH connection port used by deploy.sh for remote connection. Set to 22 (or INITIAL_SSH_PORT) for initial deployment on a fresh server. For repeated execution / re-runs on an already hardened server, change to your hardened port (e.g., 2222 or TARGET_SSH_PORT). If left empty, deploy.sh defaults to INITIAL_SSH_PORT. |
 | `INITIAL_SSH_PORT` | `22` | Initial SSH port currently active on the target server prior to hardening. Examples: 22, 2222 |
 | `SSH_USER` | *(empty)* | Active user account to establish SSH connection: Set to TARGET_ADMIN_USER for repeated runs after hardening when root login is disabled. If empty, deploy.sh defaults to INITIAL_USER. |
-| `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Cloud VM defaults: "ubuntu" (Ubuntu), "debian" (Debian), "ec2-user" (AWS), "rocky" (Rocky Linux), "fedora" (Fedora), "root" (Bare-metal / DigitalOcean). |
+| `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Ubuntu defaults: "ubuntu" (Cloud VM), "root" (Bare-metal / DigitalOcean), or your pre-provisioned sudo administrator account. |
 | `INITIAL_AUTH_METHOD` | `password` | Authentication method for the initial connection: - "key": Use an SSH private key located at INITIAL_SSH_KEY_PATH. - "password": Use password authentication (read securely from prompt or INITIAL_PASSWORD). - "key_with_passphrase": Use an SSH private key with passphrase prompt. - "interactive": OpenSSH prompts interactively. |
 | `INITIAL_SSH_KEY_PATH` | *(empty)* | Path to the private SSH key on the local machine (if INITIAL_AUTH_METHOD="key"). Example: "${HOME}/.ssh/id_ed25519" |
 | `INITIAL_PASSWORD` | *(empty)* | Initial login password for INITIAL_USER. SECURITY TIP: Leave this empty to trigger a secure hidden interactive prompt (read -s), or pass via environment variable INITIAL_PASSWORD=... |
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
+| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted `sudo` (if only `root` exists). Root login will be completely disabled. |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
@@ -103,7 +99,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
 - Dynamic operational parameters are loaded exclusively from `config/server.conf`:
   - `SERVER_IP`: Target host address or FQDN.
   - `SSH_PORT`: Connection SSH port for repeat runs.
-  - `INITIAL_USER`: Initial access username (`root`, `ubuntu`, `debian`, etc.).
+  - `INITIAL_USER`: Initial access username (`ubuntu`, `root`, or existing sudo account).
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (passwordless sudo, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
@@ -220,10 +216,10 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 Post-hardening compliance is automatically validated across 12 critical security domains:
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
 2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`).
-3. **Host Firewall**: Verifies UFW / firewalld active enforcement with default incoming deny.
+3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny.
 4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8 example.com`) are dropped on WAN.
 5. **Kernel Parameters**: Confirms `tcp_syncookies`, `kptr_restrict`, `bbr`, and `rp_filter`.
-6. **MAC Security**: Confirms AppArmor or SELinux (Enforcing) status.
+6. **MAC Security**: Confirms AppArmor enabled/enforcing status.
 7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, and modern TLS.
 8. **Fail2ban**: Validates jail status with `backend = systemd`.
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
@@ -233,19 +229,13 @@ Post-hardening compliance is automatically validated across 12 critical security
 
 ---
 
-## 8. Verified Test Matrix (8 Canonical VMware & Docker Targets)
+## 8. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)
 
 | Target ID | VMware Clone Node | Target OS | SSH Mechanism | Firewall & MAC | Verification Scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
-| `debian-13` | `clone-test-d138ser64b` | Debian 13.8 (Trixie) | `ssh.service` | UFW + AppArmor | Docker CI + VMware E2E |
-| `almalinux-9` | `clone-test-al99ser64b` | AlmaLinux 9.9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `almalinux-10.3` | `clone-test-al103ser64b` | AlmaLinux 10.3 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `centos-9-stream` | `clone-test-cos9ser64b` | CentOS Stream 9 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `centos-10-stream` | `clone-test-cos10ser64b` | CentOS Stream 10 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| `fedora-45` | `clone-test-f45ser64b` | Fedora 45 | `sshd.service` | firewalld + SELinux (Enforcing) | Docker CI + VMware E2E |
-| **CD Target** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` | UFW + AppArmor | Post-release Content Delivery |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| **CD Target** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery |
 
 > [!NOTE]
 > Local VMware connection parameters and clone credentials live strictly in git-ignored `config/vmware-lab.conf` (copy from `config/vmware-lab.conf.example`). `.agents/scripts/run-vmware-matrix.sh` runs strictly one clean `clone-*` VM at a time and blocks any operation against `test-*` golden templates.
@@ -263,9 +253,9 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 2. **Stage 2 — Unit Tests, Coverage & Security Scan**:
    - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`), with `kcov` line coverage uploaded as a CI artifact (`.agents/scripts/run-coverage.sh`).
    - **Trivy Scan**: Filesystem, misconfiguration, and secret scan across templates, workflows, and configurations.
-3. **Stage 3 — 8-OS Docker Matrix & Sequential VMware Gatekeeper**:
-   - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across all 8 target Linux container images.
-   - **PR `develop -> main`**: Sequential E2E verification across clean VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
+3. **Stage 3 — Ubuntu LTS Docker Matrix & Sequential VMware Gatekeeper**:
+   - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
+   - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Local Developer Experience (`Makefile` & `pre-commit`)
 - Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
@@ -282,14 +272,14 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 flowchart TD
     subgraph Development ["Active Development & Worktree Delivery"]
         F1["New worktree from origin/develop"] --> PR1["PR to develop (Squash & Merge)"]
-        PR1 --> CI1["GitHub CI Gate<br/>• bash -n, shfmt, ShellCheck<br/>• Unit Tests + kcov + Trivy<br/>• 8-OS Docker Smoke & Unit<br/>• Auto-delete branch on merge"]
+        PR1 --> CI1["GitHub CI Gate<br/>• bash -n, shfmt, ShellCheck<br/>• Unit Tests + kcov + Trivy<br/>• Ubuntu 24.04 & 26.04 Docker Smoke<br/>• Auto-delete branch on merge"]
         CI1 --> DEV["develop Branch<br/>(Integration / Release Candidate)"]
     end
 
     subgraph ReleasePromotion ["VMware Sequential E2E & Release Promotion"]
-        DEV --> REL_PREP["Release Preparation<br/>1. VMware 8-OS Sequential E2E (1 VM at a time)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
+        DEV --> REL_PREP["Release Preparation<br/>1. VMware Ubuntu 24.04 & 26.04 Sequential E2E (1 VM at a time)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
         REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
-        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• code_tree_hash verified"]
+        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (2/2 Docker + 2/2 VMware)<br/>• code_tree_hash verified"]
         GATE --> MAIN["main Branch<br/>(Production Immutable Source)"]
     end
 
@@ -302,7 +292,7 @@ flowchart TD
 
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
-- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 8/8 `docker_smoke` + 8/8 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
+- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 2/2 `docker_smoke` + 2/2 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
@@ -312,5 +302,5 @@ flowchart TD
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Worktree Feature Delivery**: Sync with `origin/develop` -> implement -> validate (`make lint test audit audit-secrets`) -> PR to `develop` (Squash & Merge, auto-delete branch) -> `make worktree-clean`.
-- **SOP-2: Release Promotion & CD**: Run 8-OS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy (`run-vmware-matrix.sh --cd`).
+- **SOP-2: Release Promotion & CD**: Run Ubuntu LTS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy (`run-vmware-matrix.sh --cd`).
 - **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.

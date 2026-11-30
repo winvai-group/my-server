@@ -219,21 +219,10 @@ restore_backup() {
             cp -a "${backup_source}" "${orig_file}"
             chmod "${orig_perm}" "${orig_file}" 2> /dev/null || true
             chown "${orig_owner}" "${orig_file}" 2> /dev/null || true
-            if command -v restorecon &> /dev/null; then
-                restorecon "${orig_file}" 2> /dev/null || true
-            fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
         fi
     done
-
-    # Remove any firewall egress policies introduced during hardening
-    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
-        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
-            firewall-cmd --reload 2> /dev/null || true
-        fi
-    fi
 
     log_success "Rollback completed successfully from ${backup_dir}."
 }
@@ -533,11 +522,8 @@ ensure_functional_dns() {
 
     # Test if external DNS resolution actually works
     if [[ "${dns_healthy}" == "true" ]]; then
-        if ! getent ahosts mirrors.centos.org &> /dev/null \
-            && ! getent ahosts mirror.stream.centos.org &> /dev/null \
-            && ! getent ahosts archive.ubuntu.com &> /dev/null \
-            && ! getent ahosts deb.debian.org &> /dev/null \
-            && ! getent ahosts dl.fedoraproject.org &> /dev/null; then
+        if ! getent ahosts archive.ubuntu.com &> /dev/null \
+            && ! getent ahosts security.ubuntu.com &> /dev/null; then
             dns_healthy=false
         fi
     fi
@@ -580,90 +566,12 @@ EOF
             log_info "Protected ${resolv_conf} against NetworkManager overwrite."
         fi
     fi
-
-    if command -v restorecon &> /dev/null; then
-        restorecon -Rv /etc/resolv.conf /etc/NetworkManager/conf.d/ 2> /dev/null || true
-    fi
-}
-
-fix_centos_stream_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
-        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
-        for rf in "${repo_files[@]}"; do
-            [[ -f "${rf}" ]] || continue
-            # If metalink was commented out and no baseurl is present, restore metalink
-            if grep -q "^[[:space:]]*#metalink=https://mirrors.centos.org" "${rf}" 2> /dev/null && ! grep -q "^[[:space:]]*baseurl=" "${rf}" 2> /dev/null; then
-                backup_config_file "${rf}"
-                sed -i 's|^[[:space:]]*#metalink=https://mirrors.centos.org|metalink=https://mirrors.centos.org|' "${rf}" 2> /dev/null || true
-            fi
-        done
-        if command -v restorecon &> /dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
-        fi
-    fi
-}
-
-enable_centos_stream_direct_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
-        log_info "Configuring direct mirror.stream.centos.org baseurl for CentOS Stream repositories..."
-        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
-        # Literal $stream and $basearch must not be expanded by bash
-        # shellcheck disable=SC2016
-        for rf in "${repo_files[@]}"; do
-            [[ -f "${rf}" ]] || continue
-            backup_config_file "${rf}"
-            # BaseOS
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-baseos-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # AppStream
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-appstream-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/AppStream/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # CRB
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-crb-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/CRB/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # HighAvailability
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-highavailability-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/HighAvailability/\$basearch/os/|' "${rf}" 2> /dev/null || true
-        done
-        if command -v restorecon &> /dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
-        fi
-        log_success "Direct upstream mirror URLs applied to CentOS Stream repos."
-    fi
-}
-
-#######################################
-# Configures archive.debian.org mirror fallback for EOL Debian releases (e.g. Debian 11 Bullseye).
-# Globals:
-#   OS_ID (read)
-#   OS_VERSION_ID (read)
-#   PERM_PUBLIC_CONFIG (read)
-# Arguments:
-#   None
-# Outputs:
-#   Log notices
-# Returns:
-#   0 on success
-#######################################
-fix_debian_archived_mirrors() {
-    if [[ "${OS_ID:-}" == "debian" && "${OS_VERSION_ID:-}" == "11"* ]]; then
-        local sources_file="/etc/apt/sources.list"
-        local apt_conf="/etc/apt/apt.conf.d/99no-check-valid-until"
-        if [[ -f "${sources_file}" ]] && grep -q "security.debian.org" "${sources_file}" 2> /dev/null; then
-            log_info "Debian 11 EOL archive migration: redirecting repositories to archive.debian.org..."
-            backup_config_file "${sources_file}"
-            cat << 'EOF' > "${sources_file}"
-deb http://archive.debian.org/debian bullseye main contrib non-free
-deb http://archive.debian.org/debian-security bullseye-security main contrib non-free
-EOF
-            chmod "${PERM_PUBLIC_CONFIG}" "${sources_file}"
-            echo 'Acquire::Check-Valid-Until "false";' > "${apt_conf}"
-            chmod "${PERM_PUBLIC_CONFIG}" "${apt_conf}"
-        fi
-    fi
 }
 
 #######################################
 # Waits for package manager locks (/var/lib/dpkg/lock-frontend, etc.) to release
-# on Debian/Ubuntu systems, preventing collisions with background apt/unattended-upgrades.
+# on Ubuntu systems, preventing collisions with background apt/unattended-upgrades.
 # Globals:
-#   OS_FAMILY (read)
 #   APT_LOCK_TIMEOUT_SEC (read)
 # Arguments:
 #   Optional max wait seconds (default: ${APT_LOCK_TIMEOUT_SEC:-60})
@@ -673,7 +581,7 @@ EOF
 #   0 on success
 #######################################
 wait_for_apt_lock() {
-    if [[ "${OS_FAMILY:-}" != "debian" ]]; then
+    if ! command -v apt-get > /dev/null 2>&1; then
         return 0
     fi
 
