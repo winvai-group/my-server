@@ -191,8 +191,23 @@ run_single_vm_entry() {
     ACTIVE_CLONE_VMX="${clone_vmx}"
     ACTIVE_TMP_CONF="${tmp_conf}"
 
-    vm_prepare_clean_clone "${VMRUN_BIN}" "${template_name}" "${template_vmx}" "${clone_name}" "${clone_vmx}" "${CLEAN_MODE}" "${VMWARE_BASELINE_SNAPSHOT}"
-    vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"
+    if ! vm_prepare_clean_clone "${VMRUN_BIN}" "${template_name}" "${template_vmx}" "${clone_name}" "${clone_vmx}" "${CLEAN_MODE}" "${VMWARE_BASELINE_SNAPSHOT}"; then
+        ACTIVE_CLONE_NAME=""
+        ACTIVE_CLONE_VMX=""
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name}" "real"
+        fi
+        return 1
+    fi
+
+    if ! vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
+        ACTIVE_CLONE_NAME=""
+        ACTIVE_CLONE_VMX=""
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real"
+        fi
+        return 1
+    fi
 
     local check_port="${PORT_SSH_DEFAULT}"
     if [[ "${VERIFY_ONLY}" == true ]]; then
@@ -312,8 +327,14 @@ main() {
 
     local passed=0
     local failed=0
+    local entry_rc=0
     for entry in "${selected[@]}"; do
-        if run_single_vm_entry "${entry}" false; then
+        entry_rc=0
+        set +e
+        run_single_vm_entry "${entry}" false
+        entry_rc=$?
+        set -e
+        if [[ "${entry_rc}" -eq 0 ]]; then
             passed=$((passed + 1))
         else
             failed=$((failed + 1))
