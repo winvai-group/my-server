@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/lib/os_matrix_def.sh
-# Purpose: Canonical 8-OS test matrix definitions, content tree hashing,
-#          and dual-tier (docker_smoke + real_host_e2e) state verification.
+# Purpose: Canonical Ubuntu LTS (24.04 & 26.04) test matrix definitions, content
+#          tree hashing, and dual-tier (docker_smoke + real_host_e2e) state verification.
 # ==============================================================================
 
 # Include guard
@@ -15,16 +15,10 @@ _OS_MATRIX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.agents/scripts/lib/common.sh
 source "${_OS_MATRIX_LIB_DIR}/common.sh"
 
-# Canonical list of 8 required test targets (1:1 parity across Docker & VMware)
+# Canonical list of 2 required Ubuntu LTS test targets (1:1 parity across Docker & VMware)
 readonly REQUIRED_OS_TARGETS=(
     "ubuntu-24.04"
     "ubuntu-26.04"
-    "debian-13"
-    "almalinux-9"
-    "almalinux-10.3"
-    "centos-9-stream"
-    "centos-10-stream"
-    "fedora-45"
 )
 
 get_matrix_state_file() {
@@ -112,42 +106,6 @@ init_matrix_state_if_missing() {
     "ubuntu-26.04": {
       "family": "debian",
       "notes": "Ubuntu 26.04 LTS",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "debian-13": {
-      "family": "debian",
-      "notes": "Debian 13.8 (Trixie - no bsdmainutils, systemd backend)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "almalinux-9": {
-      "family": "rhel",
-      "notes": "AlmaLinux 9.9 (RHEL 9 compatible, DNF4, SELinux)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "almalinux-10.3": {
-      "family": "rhel",
-      "notes": "AlmaLinux 10.3 (RHEL 10 baseline, DNF5, SELinux)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "centos-9-stream": {
-      "family": "rhel",
-      "notes": "CentOS Stream 9 (DNF4, SELinux)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "centos-10-stream": {
-      "family": "rhel",
-      "notes": "CentOS Stream 10 (DNF5, SELinux)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
-    },
-    "fedora-45": {
-      "family": "rhel",
-      "notes": "Fedora 45 (DNF5, strict SELinux, firewalld)",
       "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
       "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
     }
@@ -240,12 +198,6 @@ with open(state_file, "r", encoding="utf-8") as f:
 required = [
     "ubuntu-24.04",
     "ubuntu-26.04",
-    "debian-13",
-    "almalinux-9",
-    "almalinux-10.3",
-    "centos-9-stream",
-    "centos-10-stream",
-    "fedora-45",
 ]
 
 targets = data.get("targets", {})

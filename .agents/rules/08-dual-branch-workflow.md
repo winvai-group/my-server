@@ -9,12 +9,12 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
         |
         v (local: make lint test audit audit-secrets)
 [ PR -> develop (Squash & Merge, auto-delete branch) ]
-        |---> GitHub CI Gate: Fast Lint + Unit/kcov + Trivy + 8-OS Docker Smoke & Unit
+        |---> GitHub CI Gate: Fast Lint + Unit/kcov + Trivy + Ubuntu 24.04 & 26.04 Docker Smoke
         v
 [ develop (Integration / Release Candidate) ]
         |
         v (VMware Sequential Matrix: 1 clean clone-test-* VM at a time)
-[ 8/8 real_host_e2e PASS + release-version.sh bump ]
+[ 2/2 real_host_e2e PASS + release-version.sh bump ]
         |
         v (PR develop -> main via Merge Commit + Gatekeeper Check)
 [ main (Production Immutable) ] ---> Tag vX.Y.Z ---> GitHub Release + SBOM ---> CD (clone-dev-*)
@@ -30,20 +30,20 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
   3. `shellcheck -x -e SC1090,SC1091` across scripts, hooks, and `tests/*.sh`.
   4. Automated unit tests (`tests/run_tests.sh`) + `kcov` coverage report.
   5. Gitleaks + Trivy security scans, Zero Magic Numbers, Doc Sync, and GitHub Readiness audits.
-  6. 8-OS Docker container smoke (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) & unit tests.
+  6. Ubuntu 24.04 & 26.04 Docker container smoke (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) & unit tests.
 
 ### B. The `main` Branch (Production & Distribution Line)
 - **Role**: Canonical, immutable, production-ready source of truth.
 - **Rules**:
   - **Zero Direct Commits / Force-Pushes**: Blocked by `.agents/hooks/git-hooks/{pre-commit,pre-push}` and `.agents/hooks/pre-tool-check.sh`.
   - **Promotion via PR (Merge Commit)**: Promote `develop` -> `main` via Pull Request using **Merge Commit** (`required_linear_history: false` so `develop` and `main` never diverge due to rewritten commit SHAs).
-  - **8-OS Dual-Tier Gatekeeper**: Blocked by `.agents/scripts/gatekeeper-main.sh --branch main` unless all 8 OS targets record `PASS` in both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
+  - **Ubuntu LTS Dual-Tier Gatekeeper**: Blocked by `.agents/scripts/gatekeeper-main.sh --branch main` unless both Ubuntu LTS targets (`24.04`, `26.04`) record `PASS` in both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
 
 ---
 
 ## 2. Semantic Versioning, Tagging, Releases & CD
 
-1. Bump version on `develop` (after 8/8 VMware verification):
+1. Bump version on `develop` (after 2/2 VMware verification):
    ```bash
    .agents/scripts/release-version.sh --bump <major|minor|patch>
    ```
@@ -73,7 +73,7 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
 
 ### SOP-2: Staging Verification & Release Promotion (`develop -> main -> CD`)
 1. Ensure local `develop` is up to date (`git checkout develop && git pull origin develop`).
-2. Record 8-OS Docker status (`run-docker-matrix.sh --record` or from CI validation) and run sequential real-VM verification (1 clean `clone-test-*` VM at a time):
+2. Record Ubuntu 24.04 & 26.04 Docker status (`run-docker-matrix.sh --record` or from CI validation) and run sequential real-VM verification (1 clean `clone-test-*` VM at a time):
    ```bash
    .agents/scripts/run-vmware-matrix.sh --reclone
    ```

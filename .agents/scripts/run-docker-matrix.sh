@@ -1,8 +1,9 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/run-docker-matrix.sh
-# Purpose: Execute containerized dry-run & unit tests across the 8 canonical
-#          Linux OS targets. Records only 'docker_smoke' tier when --record is set.
+# Purpose: Execute containerized dry-run & unit tests across the 2 canonical
+#          Ubuntu LTS OS targets (24.04 & 26.04). Records only 'docker_smoke'
+#          tier when --record is set.
 # ==============================================================================
 set -euo pipefail
 
@@ -22,7 +23,7 @@ usage() {
     cat << EOF
 Usage: $0 [OPTIONS]
 
-Run containerized dry-run and unit checks across the 8 canonical OS targets.
+Run containerized dry-run and unit checks across the 2 canonical Ubuntu LTS targets.
 By default, does NOT modify os-matrix-state.json (avoids merge conflicts in worktrees).
 
 Options:
@@ -32,15 +33,9 @@ Options:
       --no-record             Run tests without recording state (default)
   -h, --help                  Show this help message
 
-Supported OS Targets (8):
+Supported OS Targets (2):
   ubuntu-24.04     -> ubuntu:24.04
-  ubuntu-26.04     -> ubuntu:rolling
-  debian-13        -> debian:testing-slim
-  almalinux-9      -> almalinux:9
-  almalinux-10.3   -> almalinux:10-kitten
-  centos-9-stream  -> quay.io/centos/centos:stream9
-  centos-10-stream -> quay.io/centos/centos:stream10
-  fedora-45        -> fedora:latest
+  ubuntu-26.04     -> ubuntu:26.04
 EOF
     exit "${exit_code}"
 }
@@ -81,25 +76,7 @@ get_target_image() {
     local target="$1"
     case "${target}" in
         ubuntu-24.04) echo "ubuntu:24.04" ;;
-        ubuntu-26.04)
-            if command -v docker > /dev/null 2>&1 && docker image inspect "ubuntu:26.04" > /dev/null 2>&1; then
-                echo "ubuntu:26.04"
-            else
-                echo "ubuntu:rolling"
-            fi
-            ;;
-        debian-13) echo "debian:testing-slim" ;;
-        almalinux-9) echo "almalinux:9" ;;
-        almalinux-10.3)
-            if command -v docker > /dev/null 2>&1 && docker image inspect "almalinux:10.3" > /dev/null 2>&1; then
-                echo "almalinux:10.3"
-            else
-                echo "almalinux:10-kitten"
-            fi
-            ;;
-        centos-9-stream) echo "quay.io/centos/centos:stream9" ;;
-        centos-10-stream) echo "quay.io/centos/centos:stream10" ;;
-        fedora-45) echo "fedora:latest" ;;
+        ubuntu-26.04) echo "ubuntu:26.04" ;;
         *) echo "" ;;
     esac
 }
@@ -135,7 +112,7 @@ TOTAL_TESTS="${#TARGETS_TO_RUN[@]}"
 PASSED_TESTS=0
 FAILED_TESTS=0
 
-log_info "Starting 8-OS Containerized Smoke & Unit Runner (${TOTAL_TESTS} target(s), record=${RECORD})..."
+log_info "Starting Ubuntu LTS (2-OS) Containerized Smoke & Unit Runner (${TOTAL_TESTS} target(s), record=${RECORD})..."
 
 for target in "${TARGETS_TO_RUN[@]}"; do
     img="$(get_target_image "${target}")"

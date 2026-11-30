@@ -10,19 +10,10 @@ body:
     id: target-os
     attributes:
       label: Target Operating System
-      description: Select the exact Linux distribution where the failure occurred.
+      description: Select the exact supported Ubuntu LTS release where the failure occurred.
       options:
-        - Ubuntu 22.04 LTS
         - Ubuntu 24.04 LTS
         - Ubuntu 26.04 LTS
-        - Debian 11 (Bullseye)
-        - Debian 12 (Bookworm)
-        - Debian 13 (Trixie)
-        - AlmaLinux 9
-        - AlmaLinux 10.2
-        - CentOS Stream 9
-        - Fedora 45+
-        - Other (Specify in description)
     validations:
       required: true
   - type: dropdown

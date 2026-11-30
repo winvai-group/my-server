@@ -3,15 +3,10 @@
 Extracted and indexed from `D:\my-dev-drive\docs\prompts\server.md` for fast, offline agent reference.
 
 ## 1. Operating System Targets & Support Matrix
-- **Debian / Ubuntu Family**:
-  - Debian 11 (Bullseye), Debian 12 (Bookworm), Debian 13 (Trixie)
-  - Ubuntu 22.04 LTS, Ubuntu 24.04 LTS, Ubuntu 26.04 LTS
-  - Key Nuances: Systemd OpenSSH socket activation (`ssh.socket`), `journald` backend for Fail2ban (`python3-systemd`), `ufw` on `nftables`, `AppArmor`, `systemd-timesyncd` or `chrony`.
-- **RHEL / CentOS / Fedora Family**:
-  - AlmaLinux 9, AlmaLinux 10.2
-  - CentOS Stream 9, CentOS Stream 10
-  - Fedora 41, Fedora 45+
-  - Key Nuances: DNF5 vs DNF4 (`dnf5-plugin-automatic` vs `dnf-automatic`), Enforcing SELinux (`semanage port`, `httpd_can_network_connect`), `firewalld` on `nftables`, `chronyd`.
+- **Ubuntu LTS Family (Exclusive Active Targets)**:
+  - Ubuntu 24.04 LTS (`ubuntu-24.04`)
+  - Ubuntu 26.04 LTS (`ubuntu-26.04`)
+  - Key Nuances: Systemd OpenSSH socket activation (`ssh.socket`), `journald` backend for Fail2ban (`python3-systemd`), `ufw` on `nftables`, `AppArmor`, `systemd-timesyncd` or `chrony`, `apt-daily` / `unattended-upgrades` lock contention handling.
 
 ## 2. Hardening Architecture & Invariants
 - **Universal External Configuration**:

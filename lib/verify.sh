@@ -133,18 +133,10 @@ run_verification_suite() {
     echo ""
     echo "--- 3. Host Firewall Status ---"
 
-    if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
-        if command -v ufw &> /dev/null && ufw status 2> /dev/null | grep -qi "Status: active"; then
-            report_result "UFW Status" "PASS" "UFW firewall is active and enforcing."
-        else
-            report_result "UFW Status" "FAIL" "UFW firewall is inactive."
-        fi
-    elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
-        if firewall-cmd --state 2> /dev/null | grep -qi "running"; then
-            report_result "firewalld Status" "PASS" "firewalld daemon is running."
-        else
-            report_result "firewalld Status" "FAIL" "firewalld is inactive."
-        fi
+    if command -v ufw &> /dev/null && ufw status 2> /dev/null | grep -qi "Status: active"; then
+        report_result "UFW Status" "PASS" "UFW firewall is active and enforcing."
+    else
+        report_result "UFW Status" "FAIL" "UFW firewall is inactive."
     fi
 
     # --------------------------------------------------------------------------
@@ -202,20 +194,10 @@ run_verification_suite() {
     echo ""
     echo "--- 6. MAC & Filesystem Hardening ---"
 
-    if [[ "${MAC_TOOL}" == "apparmor" ]]; then
-        if command -v aa-status &> /dev/null && aa-status --enabled 2> /dev/null; then
-            report_result "AppArmor Status" "PASS" "AppArmor is enabled and enforcing."
-        else
-            report_result "AppArmor Status" "FAIL" "AppArmor is disabled."
-        fi
-    elif [[ "${MAC_TOOL}" == "selinux" ]]; then
-        if command -v getenforce &> /dev/null && [[ "$(getenforce)" =~ ^(Enforcing|Permissive)$ ]]; then
-            report_result "SELinux Status" "PASS" "SELinux mode: $(getenforce)"
-        elif grep -Eq '^SELINUX=(enforcing|permissive)' /etc/selinux/config 2> /dev/null; then
-            report_result "SELinux Status" "PASS" "SELinux configured in /etc/selinux/config (reboot required for kernel activation)."
-        else
-            report_result "SELinux Status" "FAIL" "SELinux is disabled."
-        fi
+    if command -v aa-status &> /dev/null && aa-status --enabled 2> /dev/null; then
+        report_result "AppArmor Status" "PASS" "AppArmor is enabled and enforcing."
+    else
+        report_result "AppArmor Status" "FAIL" "AppArmor is disabled."
     fi
 
     if mount | grep '/dev/shm' | grep -q 'noexec' && mount | grep '/dev/shm' | grep -q 'nosuid'; then

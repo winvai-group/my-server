@@ -154,12 +154,12 @@ ensure_remote_prerequisites() {
         local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
         if [[ "${active_user}" != "root" ]]; then
             if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-                install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+                install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'apt-get update && apt-get install -y tar'"
             else
-                install_tar_cmd="sudo sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+                install_tar_cmd="sudo sh -c 'apt-get update && apt-get install -y tar'"
             fi
         else
-            install_tar_cmd="sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            install_tar_cmd="sh -c 'apt-get update && apt-get install -y tar'"
         fi
 
         if ! run_remote_ssh "${install_tar_cmd}" 180; then

@@ -41,8 +41,8 @@ INITIAL_SSH_PORT=22
 SSH_USER=""
 
 # Initial user account to establish the first connection.
-# Cloud VM defaults: "ubuntu" (Ubuntu), "debian" (Debian), "ec2-user" (AWS),
-# "rocky" (Rocky Linux), "fedora" (Fedora), "root" (Bare-metal / DigitalOcean).
+# Ubuntu defaults: "ubuntu" (Cloud VM), "root" (Bare-metal / DigitalOcean),
+# or your pre-provisioned sudo administrator account.
 INITIAL_USER="ubuntu"
 
 # Authentication method for the initial connection:

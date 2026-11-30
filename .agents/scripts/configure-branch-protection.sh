@@ -114,13 +114,7 @@ configure_main_protection() {
       "Security Scan (Trivy)",
       "Main Branch Gatekeeper",
       "Cross-OS Matrix Smoke (ubuntu-24.04)",
-      "Cross-OS Matrix Smoke (ubuntu-26.04)",
-      "Cross-OS Matrix Smoke (debian-13)",
-      "Cross-OS Matrix Smoke (almalinux-9)",
-      "Cross-OS Matrix Smoke (almalinux-10.3)",
-      "Cross-OS Matrix Smoke (centos-9-stream)",
-      "Cross-OS Matrix Smoke (centos-10-stream)",
-      "Cross-OS Matrix Smoke (fedora-45)"
+      "Cross-OS Matrix Smoke (ubuntu-26.04)"
     ]
   },
   "enforce_admins": true,

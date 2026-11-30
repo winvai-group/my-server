@@ -22,39 +22,20 @@ run_phase5_doh_nginx() {
     # --------------------------------------------------------------------------
     log_info "Configuring Outgoing DNS-over-HTTPS (DoH) via dnscrypt-proxy..."
 
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
+    wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+    local dns_pkg="bind9-dnsutils"
+    if ! apt-cache show bind9-dnsutils &> /dev/null; then
+        dns_pkg="dnsutils"
+    fi
+    DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
+    if apt-cache show dnscrypt-proxy &> /dev/null; then
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-        local dns_pkg="bind9-dnsutils"
-        if ! apt-cache show bind9-dnsutils &> /dev/null; then
-            dns_pkg="dnsutils"
-        fi
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
-        if apt-cache show dnscrypt-proxy &> /dev/null; then
-            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" dnscrypt-proxy
-        fi
-    else
-        ensure_functional_dns
-        fix_centos_stream_mirrors
-        if ! rpm -q epel-release &> /dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null || true
-        fi
-        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
-            log_warn "Initial installation failed. Re-validating DNS and retrying dnscrypt-proxy and dependencies..."
-            ensure_functional_dns
-            fix_centos_stream_mirrors
-            "${PACKAGE_MANAGER}" clean expire-cache 2> /dev/null || true
-            if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl; then
-                enable_centos_stream_direct_mirrors
-                "${PACKAGE_MANAGER}" clean all 2> /dev/null || true
-                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y dnscrypt-proxy bind-utils nginx openssl
-            fi
-        fi
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" dnscrypt-proxy
     fi
 
-    # Upstream binary installation fallback if package is absent in current distro repositories (e.g. Debian 12 Bookworm)
+    # Upstream binary installation fallback if package is absent in current APT repositories
     if ! command -v dnscrypt-proxy &> /dev/null; then
         log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
         local tmp_doh_dir="/tmp/dnscrypt-install-$$"
@@ -122,7 +103,7 @@ EOF
         -e "s|{{DOH_BOOTSTRAP_RESOLVERS}}|${bootstrap_formatted}|g" \
         "${dnscrypt_template}" > "${dnscrypt_conf}"
 
-    if [[ "${OS_FAMILY}" == "rhel" ]] || ! systemctl list-unit-files dnscrypt-proxy.socket &> /dev/null; then
+    if ! systemctl list-unit-files dnscrypt-proxy.socket &> /dev/null; then
         sed -i "s|^listen_addresses = \[\]|listen_addresses = ['${LOOPBACK_IPV4}:${DOH_LISTEN_PORT}']|" "${dnscrypt_conf}"
     fi
 
@@ -146,7 +127,7 @@ EOF
         systemctl restart systemd-resolved
     fi
 
-    # Configure socket override if dnscrypt-proxy.socket exists (Debian/Ubuntu socket activation)
+    # Configure socket override if dnscrypt-proxy.socket exists (Ubuntu socket activation)
     if systemctl list-unit-files dnscrypt-proxy.socket &> /dev/null; then
         local dnscrypt_socket_dropin="/etc/systemd/system/dnscrypt-proxy.socket.d/override.conf"
         mkdir -p "/etc/systemd/system/dnscrypt-proxy.socket.d"
@@ -168,7 +149,7 @@ EOF
     systemctl enable dnscrypt-proxy.service
     systemctl restart dnscrypt-proxy.service
 
-    # Prevent NetworkManager from overwriting /etc/resolv.conf on Debian/RHEL systems
+    # Prevent NetworkManager from overwriting /etc/resolv.conf if active
     if systemctl is-active --quiet NetworkManager 2> /dev/null; then
         local nm_conf_dir="/etc/NetworkManager/conf.d"
         local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
@@ -215,74 +196,34 @@ EOF
     wan_iface="$(detect_wan_interface)"
     log_info "Detected primary WAN egress interface: ${wan_iface}"
 
-    # Block outbound plaintext DNS (Port 53) strictly on WAN interface
-    if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
-        log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
+    # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
+    log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
 
-        # Allow bootstrap resolvers for initial DoH TLS bootstrap
-        for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
-            local res_ip="${resolver%%:*}"
-            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
-            ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
-        done
+    # Allow bootstrap resolvers for initial DoH TLS bootstrap
+    for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
+        local res_ip="${resolver%%:*}"
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
+    done
 
-        if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
-            log_info "Allowing exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2> /dev/null || true
-            ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2> /dev/null || true
-        fi
-
-        ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
-        ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
-        ufw reload
-        log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
-
-    elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
-        log_info "Configuring firewalld egress policy to block outbound plaintext DNS..."
-        firewall-cmd --permanent --new-policy=egress-dns-block 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --set-target=CONTINUE 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-ingress-zone=HOST 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-egress-zone=ANY 2> /dev/null || true
-
-        # Allow bootstrap resolvers for initial DoH TLS bootstrap
-        for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
-            local res_ip="${resolver%%:*}"
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2> /dev/null || true
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${res_ip}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2> /dev/null || true
-        done
-
-        if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
-            log_info "Allowing firewalld exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' accept" 2> /dev/null || true
-            firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination address='${ALLOW_CLOUD_DNS_IP}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' accept" 2> /dev/null || true
-        fi
-
-        # Drop all other outbound plaintext port 53 traffic to non-loopback destinations
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv4' destination not address='${LOOPBACK_IPV4}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='udp' drop" 2> /dev/null || true
-        firewall-cmd --permanent --policy=egress-dns-block --add-rich-rule="rule family='ipv6' destination not address='${LOOPBACK_IPV6}' port port='${PORT_DNS_PLAINTEXT}' protocol='tcp' drop" 2> /dev/null || true
-        firewall-cmd --reload
-        log_success "firewalld egress block applied via native policy."
+    if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
+        log_info "Allowing exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
+        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2> /dev/null || true
+        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2> /dev/null || true
     fi
 
-    # --------------------------------------------------------------------------
-    # 5.2 Mandatory Access Control (MAC) & Filesystem Security
-    # --------------------------------------------------------------------------
-    log_info "Verifying Mandatory Access Control (MAC) and hardening /dev/shm..."
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
+    ufw reload
+    log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
 
-    if [[ "${MAC_TOOL}" == "apparmor" ]]; then
-        if command -v aa-status &> /dev/null; then
-            log_info "AppArmor profiles active: $(aa-status --profiled 2> /dev/null || echo 'active')"
-        fi
-    elif [[ "${MAC_TOOL}" == "selinux" ]]; then
-        if [[ -f /etc/selinux/config ]]; then
-            backup_config_file "/etc/selinux/config"
-            sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config 2> /dev/null || true
-        fi
-        if command -v sestatus &> /dev/null; then
-            log_info "SELinux status: $(sestatus | grep 'SELinux status' | awk '{print $3}')"
-        fi
+    # --------------------------------------------------------------------------
+    # 5.2 Mandatory Access Control (AppArmor) & Filesystem Security
+    # --------------------------------------------------------------------------
+    log_info "Verifying Mandatory Access Control (AppArmor) and hardening /dev/shm..."
+
+    if command -v aa-status &> /dev/null; then
+        log_info "AppArmor profiles active: $(aa-status --profiled 2> /dev/null || echo 'active')"
     fi
 
     # Harden /dev/shm mount options in /etc/fstab

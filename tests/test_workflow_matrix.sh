@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # linux-hardening-setup: tests/test_workflow_matrix.sh
-# Purpose: Unit tests for the 8-OS dual-tier matrix, code_tree_hash gatekeeper,
-#          and VMware clone/RAM safety guards.
+# Purpose: Unit tests for the Ubuntu LTS (24.04 & 26.04) dual-tier matrix,
+#          code_tree_hash gatekeeper, and VMware clone/RAM safety guards.
 # ==============================================================================
 
 set -euo pipefail
@@ -17,26 +17,20 @@ source "${REPO_ROOT}/.agents/scripts/lib/os_matrix_def.sh"
 # shellcheck source=.agents/scripts/lib/vmware_ctl.sh
 source "${REPO_ROOT}/.agents/scripts/lib/vmware_ctl.sh"
 
-test_eight_os_matrix_definition() {
-    echo "=== Running 8-OS Matrix Definition Tests ==="
+test_ubuntu_lts_matrix_definition() {
+    echo "=== Running Ubuntu LTS (24.04 & 26.04) Matrix Definition Tests ==="
 
-    assert_equals "8" "${#REQUIRED_OS_TARGETS[@]}" \
-        "REQUIRED_OS_TARGETS contains exactly 8 canonical targets"
+    assert_equals "2" "${#REQUIRED_OS_TARGETS[@]}" \
+        "REQUIRED_OS_TARGETS contains exactly 2 canonical Ubuntu LTS targets"
 
     local joined=" ${REQUIRED_OS_TARGETS[*]} "
     assert_match " ubuntu-24\.04 " "${joined}" "Matrix includes ubuntu-24.04"
     assert_match " ubuntu-26\.04 " "${joined}" "Matrix includes ubuntu-26.04"
-    assert_match " debian-13 " "${joined}" "Matrix includes debian-13"
-    assert_match " almalinux-9 " "${joined}" "Matrix includes almalinux-9"
-    assert_match " almalinux-10\.3 " "${joined}" "Matrix includes almalinux-10.3"
-    assert_match " centos-9-stream " "${joined}" "Matrix includes centos-9-stream"
-    assert_match " centos-10-stream " "${joined}" "Matrix includes centos-10-stream"
-    assert_match " fedora-45 " "${joined}" "Matrix includes fedora-45"
 
-    if [[ "${joined}" =~ ubuntu-22\.04|debian-11|debian-12 ]]; then
-        log_test_fail "Legacy Docker-only distros removed from REQUIRED_OS_TARGETS" "Found legacy distro in ${joined}"
+    if [[ "${joined}" =~ ubuntu-22\.04|debian-|almalinux-|centos-|fedora- ]]; then
+        log_test_fail "Non-Ubuntu and legacy distros removed from REQUIRED_OS_TARGETS" "Found unexpected distro in ${joined}"
     else
-        log_test_pass "Legacy Docker-only distros removed from REQUIRED_OS_TARGETS"
+        log_test_pass "Non-Ubuntu and legacy distros removed from REQUIRED_OS_TARGETS"
     fi
 }
 
@@ -53,16 +47,13 @@ test_dual_tier_gatekeeper_hash() {
     local now_utc
     now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
-    # Build a synthetic state JSON where all 8 docker_smoke PASS, but 1 real_host_e2e is PENDING
+    # Build a synthetic state JSON where both docker_smoke PASS, but 1 real_host_e2e is PENDING
     python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" << 'PYEOF'
 import json
 import sys
 
 out_path, tree_hash, now_utc = sys.argv[1:4]
-targets = [
-    "ubuntu-24.04", "ubuntu-26.04", "debian-13", "almalinux-9",
-    "almalinux-10.3", "centos-9-stream", "centos-10-stream", "fedora-45"
-]
+targets = ["ubuntu-24.04", "ubuntu-26.04"]
 data = {
     "last_updated": now_utc,
     "commit_sha": "abc1234",
@@ -71,7 +62,7 @@ data = {
 }
 for i, t in enumerate(targets):
     data["targets"][t] = {
-        "family": "debian" if "ubuntu" in t or "debian" in t else "rhel",
+        "family": "debian",
         "docker_smoke": {"tested": True, "status": "PASS", "code_tree_hash": tree_hash},
         "real_host_e2e": {
             "tested": i != 0,
@@ -90,13 +81,13 @@ PYEOF
 
     local rc=0
     verify_all_targets_passed "abc1234" > /dev/null 2>&1 || rc=$?
-    assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING target even if docker_smoke is 8/8 PASS"
+    assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING target even if docker_smoke is 2/2 PASS"
 
     # Mark remaining target PASS with matching hash
     update_os_test_status "ubuntu-24.04" "PASS" "def5678" "Verified on clone-test-u2404ser64b" "real" > /dev/null 2>&1
     rc=0
     verify_all_targets_passed "def5678" > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 8/8 PASS for active tree hash"
+    assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 2/2 PASS for active tree hash"
 
     # Simulate stale hash on 1 target
     python3 - "${tmp_state}" << 'PYEOF'
@@ -104,7 +95,7 @@ import json, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["fedora-45"]["real_host_e2e"]["code_tree_hash"] = "0" * 64
+d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = "0" * 64
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
@@ -139,7 +130,8 @@ test_vmware_safety_guards() {
     rc=0
     dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
-    assert_match "clone-test-cos10ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes centos-10-stream clone"
+    assert_match "clone-test-u2404ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
+    assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
     # Regression: vm_wait_ssh must emit ONLY IPv4 on stdout (logs go to stderr)
     vm_resolve_reachable_ip() {
@@ -151,7 +143,7 @@ test_vmware_safety_guards() {
 }
 
 main() {
-    test_eight_os_matrix_definition
+    test_ubuntu_lts_matrix_definition
     test_dual_tier_gatekeeper_hash
     test_vmware_safety_guards
 

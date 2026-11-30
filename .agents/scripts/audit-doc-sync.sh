@@ -55,7 +55,7 @@ if grep -q -- "--local" "${REPO_ROOT}/deploy.sh"; then
 fi
 
 # 3. Check Target OS coverage in documentation
-REQUIRED_DISTRO_NAMES=("Ubuntu" "Debian" "AlmaLinux" "CentOS" "Fedora")
+REQUIRED_DISTRO_NAMES=("Ubuntu" "24.04" "26.04")
 for distro in "${REQUIRED_DISTRO_NAMES[@]}"; do
     if ! grep -qi "${distro}" "${DOC_EN}"; then
         log_warn "README.md does not mention supported distribution family: ${distro}"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/hooks/git-hooks/pre-push
-# Git pre-push hook enforcing Main Branch Gatekeeper (8 OS targets).
+# Git pre-push hook enforcing Main Branch Gatekeeper (Ubuntu 24.04 & 26.04).
 # ==============================================================================
 set -euo pipefail
 

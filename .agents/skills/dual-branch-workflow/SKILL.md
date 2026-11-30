@@ -2,8 +2,8 @@
 name: dual-branch-workflow
 description: >-
   Use this skill to execute the dual-branch workflow (develop & main), manage
-  ephemeral agent worktrees, run 8-OS Docker + VMware sequential gates, and
-  promote releases or hotfixes.
+  ephemeral agent worktrees, run Ubuntu 24.04 & 26.04 Docker + VMware sequential
+  gates, and promote releases or hotfixes.
 ---
 
 # Dual-Branch Strategy, Worktree Lifecycle & Release Governance
@@ -12,7 +12,7 @@ description: >-
 
 - **Long-lived branches**: Only `develop` (integration / release candidate) and `main` (immutable production).
 - **Short-lived worktree branches**: Created from `origin/develop`, merged via **Squash & Merge** PR into `develop`, auto-deleted on GitHub, and pruned locally via `.agents/scripts/worktree-cleanup.sh --prune`.
-- **Gatekeeper**: Merges into `main` are blocked unless all **8 canonical OS targets** pass both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
+- **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) pass both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
 
 ---
 
@@ -29,7 +29,7 @@ description: >-
    ```bash
    make lint test audit audit-secrets
    ```
-4. Push branch, open PR into `develop`, verify `CI Quality Gate` (including 8-OS Docker matrix), and **Squash & Merge**.
+4. Push branch, open PR into `develop`, verify `CI Quality Gate` (including Ubuntu 24.04 & 26.04 Docker matrix), and **Squash & Merge**.
 5. Prune finished worktree:
    ```bash
    .agents/scripts/worktree-cleanup.sh --prune
@@ -52,7 +52,7 @@ description: >-
    ```bash
    git checkout main && git pull origin main
    RELEASE_TAG="v$(tr -d '[:space:]' < VERSION)"
-   git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}: 8-OS verified hardening suite"
+   git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}: Ubuntu 24.04 & 26.04 verified hardening suite"
    git push origin "${RELEASE_TAG}"
    ```
 5. Deploy to CD server (`clone-dev-*`):
