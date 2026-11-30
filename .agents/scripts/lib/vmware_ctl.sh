@@ -72,15 +72,17 @@ vm_stop_clean() {
     fi
 
     log_info "Stopping VM '${vm_name}' gracefully (soft)..."
+    local start_ts now_ts waited=0
+    start_ts="$(date +%s)"
     if timeout "${stop_timeout}s" "${vmrun_bin}" stop "${vmx_path}" soft > /dev/null 2>&1; then
-        local waited=0
-        while [[ "${waited}" -lt "${stop_timeout}" ]]; do
+        while ((waited < stop_timeout)); do
             if ! vm_is_running "${vmrun_bin}" "${vmx_path}"; then
                 log_success "VM '${vm_name}' powered off cleanly."
                 return 0
             fi
             sleep 2
-            waited=$((waited + 2))
+            now_ts="$(date +%s)"
+            waited=$((now_ts - start_ts))
         done
     fi
 
@@ -94,7 +96,7 @@ vm_has_snapshot() {
     local vmx_path="$2"
     local snap_name="$3"
     local snaps
-    snaps="$(timeout 10s "${vmrun_bin}" listSnapshots "${vmx_path}" 2> /dev/null | tr -d '\r' || true)"
+    snaps="$(timeout 15s "${vmrun_bin}" listSnapshots "${vmx_path}" 2> /dev/null | tr -d '\r' || true)"
     grep -Fxq "${snap_name}" <<< "${snaps}"
 }
 
@@ -117,10 +119,30 @@ vm_prepare_clean_clone() {
         if vm_is_running "${vmrun_bin}" "${clone_vmx}"; then
             vm_stop_clean "${vmrun_bin}" "${clone_name}" "${clone_vmx}"
         fi
-        log_info "Deleting previous clone '${clone_name}' (if present)..."
-        timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" > /dev/null 2>&1 || true
+        local clone_vmx_unix=""
+        if command -v wslpath > /dev/null 2>&1; then
+            clone_vmx_unix="$(wslpath -u "${clone_vmx}" 2> /dev/null || true)"
+        fi
+        if [[ -z "${clone_vmx_unix}" || -e "${clone_vmx_unix}" ]]; then
+            log_info "Deleting previous clone '${clone_name}' (if present)..."
+            timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" > /dev/null 2>&1 || true
+            sleep 2
+            if [[ -n "${clone_vmx_unix}" && -e "${clone_vmx_unix}" ]]; then
+                log_warn "Retry deleting locked clone '${clone_name}'..."
+                timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" || true
+                sleep 2
+                if [[ -e "${clone_vmx_unix}" ]]; then
+                    log_error "Failed to delete existing clone '${clone_name}' at '${clone_vmx}'. Ensure it is closed in VMware GUI."
+                    return 1
+                fi
+            fi
+        fi
+
         log_info "Creating fresh Full Clone '${clone_name}' from '${template_name}'..."
-        timeout 600s "${vmrun_bin}" clone "${template_vmx}" "${clone_vmx}" full -cloneName="${clone_name}"
+        if ! timeout 600s "${vmrun_bin}" clone "${template_vmx}" "${clone_vmx}" full -cloneName="${clone_name}"; then
+            log_error "Full Clone failed for '${clone_name}' from '${template_name}'."
+            return 1
+        fi
         if ! vm_has_snapshot "${vmrun_bin}" "${clone_vmx}" "${snapshot_name}"; then
             log_info "Creating baseline snapshot '${snapshot_name}' on fresh clone '${clone_name}'..."
             timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}" > /dev/null 2>&1 || true
@@ -134,10 +156,16 @@ vm_prepare_clean_clone() {
         fi
         if vm_has_snapshot "${vmrun_bin}" "${clone_vmx}" "${snapshot_name}"; then
             log_info "Reverting '${clone_name}' to snapshot '${snapshot_name}'..."
-            timeout 60s "${vmrun_bin}" revertToSnapshot "${clone_vmx}" "${snapshot_name}"
+            if ! timeout 60s "${vmrun_bin}" revertToSnapshot "${clone_vmx}" "${snapshot_name}"; then
+                log_error "Failed to revert '${clone_name}' to snapshot '${snapshot_name}'."
+                return 1
+            fi
         else
             log_warn "Snapshot '${snapshot_name}' not found on '${clone_name}'; creating baseline snapshot now."
-            timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}"
+            if ! timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}"; then
+                log_error "Failed to create baseline snapshot '${snapshot_name}' on '${clone_name}'."
+                return 1
+            fi
         fi
         return 0
     fi
@@ -154,7 +182,10 @@ vm_start_nogui() {
     assert_zero_running_vms "${vmrun_bin}"
 
     log_info "Starting VM '${clone_name}' (headless nogui)..."
-    timeout 60s "${vmrun_bin}" start "${clone_vmx}" nogui
+    if ! timeout 60s "${vmrun_bin}" start "${clone_vmx}" nogui; then
+        log_error "Failed to start VM '${clone_name}'."
+        return 1
+    fi
 }
 
 tcp_port_open() {
@@ -200,12 +231,6 @@ vm_resolve_reachable_ip() {
             ;;
     esac
 
-    local guest_ip=""
-    guest_ip="$(timeout 5s "${vmrun_bin}" getGuestIPAddress "${clone_vmx}" 2> /dev/null | tr -d '[:space:]\r' || true)"
-    if [[ "${guest_ip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        candidates+=("${guest_ip}")
-    fi
-
     local ip
     for ip in "${candidates[@]}"; do
         if tcp_port_open "${ip}" "${ssh_port}"; then
@@ -213,6 +238,15 @@ vm_resolve_reachable_ip() {
             return 0
         fi
     done
+
+    local guest_ip=""
+    guest_ip="$(timeout 4s "${vmrun_bin}" getGuestIPAddress "${clone_vmx}" 2> /dev/null | tr -d '[:space:]\r' || true)"
+    if [[ "${guest_ip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ " ${candidates[*]} " != *" ${guest_ip} "* ]]; then
+        if tcp_port_open "${guest_ip}" "${ssh_port}"; then
+            echo "${guest_ip}"
+            return 0
+        fi
+    fi
     return 1
 }
 
@@ -227,18 +261,27 @@ vm_wait_ssh() {
     local timeout_sec="${8:-180}"
 
     log_info "Waiting up to ${timeout_sec}s for SSH on '${clone_name}' (port ${ssh_port})..." >&2
-    local elapsed=0
+    local start_ts now_ts elapsed=0
+    local next_report=30
     local active_ip=""
-    while [[ "${elapsed}" -lt "${timeout_sec}" ]]; do
+    start_ts="$(date +%s)"
+    while ((elapsed < timeout_sec)); do
         if active_ip="$(vm_resolve_reachable_ip "${vmrun_bin}" "${clone_vmx}" "${host_only_ip}" "${nat_ip}" "${ssh_port}" "${net_mode}")"; then
+            now_ts="$(date +%s)"
+            elapsed=$((now_ts - start_ts))
             log_success "SSH ready on '${clone_name}' at ${active_ip}:${ssh_port} (${elapsed}s)." >&2
             echo "${active_ip}"
             return 0
         fi
         sleep 3
-        elapsed=$((elapsed + 3))
+        now_ts="$(date +%s)"
+        elapsed=$((now_ts - start_ts))
+        if ((elapsed >= next_report && elapsed < timeout_sec)); then
+            log_info "Still waiting for SSH on '${clone_name}' (${elapsed}s/${timeout_sec}s)..." >&2
+            next_report=$((next_report + 30))
+        fi
     done
 
-    log_error "Timed out waiting for SSH on '${clone_name}' after ${timeout_sec}s." >&2
+    log_error "Timed out waiting for SSH on '${clone_name}' after ${elapsed}s (limit: ${timeout_sec}s)." >&2
     return 1
 }
