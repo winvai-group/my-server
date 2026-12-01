@@ -144,35 +144,7 @@ validate_cd_config_dry_run() {
     abs_base="$(basename "${target_conf}")"
     abs_target_conf="${abs_dir}/${abs_base}"
 
-    # Run validation in a clean child bash process so .agents/scripts/lib/common.sh
-    # readonly color variables do not collide with lib/common.sh.
-    # shellcheck disable=SC2016
-    bash -c '
-        set -euo pipefail
-        repo_root="$1"
-        conf_file="$2"
-        source "${repo_root}/lib/constants.sh"
-        source "${repo_root}/lib/common.sh"
-        source "${conf_file}"
-        validate_config
-
-        if [[ -z "${SERVER_IP:-}" ]]; then
-            log_fatal "SERVER_IP cannot be empty for remote CD deployment."
-        fi
-        if [[ "${EXECUTION_MODE:-remote}" != "local" ]]; then
-            for bin in ssh scp tar; do
-                if ! command -v "${bin}" > /dev/null 2>&1; then
-                    log_warn "Local deployment tool '\''${bin}'\'' is not installed (required for live remote CD execution)."
-                fi
-            done
-        fi
-
-        log_info "[DRY-RUN] CD Target Host       : ${SERVER_IP}"
-        log_info "[DRY-RUN] Initial Connect User : ${INITIAL_USER:-root} (port ${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}})"
-        log_info "[DRY-RUN] Target Admin User    : ${TARGET_ADMIN_USER}"
-        log_info "[DRY-RUN] Hardened SSH Port    : ${TARGET_SSH_PORT}"
-        log_info "[DRY-RUN] Web Primary Domain   : ${PRIMARY_DOMAIN}"
-    ' _ "${REPO_ROOT}" "${abs_target_conf}"
+    "${SCRIPT_DIR}/lib/cd_dry_run_validate.sh" "${REPO_ROOT}" "${abs_target_conf}"
 }
 
 main() {

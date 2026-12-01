@@ -1,6 +1,6 @@
 {
-  "last_updated": "2026-12-01T16:18:14Z",
-  "commit_sha": "a700382f62ece68502689c8e2fdda9bdb51cbf5b",
+  "last_updated": "2026-12-01T16:36:47Z",
+  "commit_sha": "24c9468e8bf23aa0df7ca347063b933e6aa988d4",
   "code_tree_hash": "a5476737aabd3f56ccf15ed8c594dbd90e3921040297c575b1d1f63e8b72fb86",
   "targets": {
     "ubuntu-24.04": {
@@ -9,7 +9,7 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-01T16:18:03Z",
+        "last_run": "2026-12-01T16:36:38Z",
         "code_tree_hash": "a5476737aabd3f56ccf15ed8c594dbd90e3921040297c575b1d1f63e8b72fb86",
         "details": "Docker smoke dry-run & tests passed in ubuntu:24.04"
       },
@@ -27,7 +27,7 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-01T16:18:14Z",
+        "last_run": "2026-12-01T16:36:47Z",
         "code_tree_hash": "a5476737aabd3f56ccf15ed8c594dbd90e3921040297c575b1d1f63e8b72fb86",
         "details": "Docker smoke dry-run & tests passed in ubuntu:26.04"
       },
