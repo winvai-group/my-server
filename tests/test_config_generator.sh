@@ -64,6 +64,19 @@ run_config_generator_tests() {
     assert_equals "600" "${file_perm}" \
         "Generated configuration file has restricted permissions (600)"
 
+    # Test 5: Password hash override preserves literal '$' via single quotes when sourced
+    local hash_conf="${sandbox}/test_hash.conf"
+    local sample_hash="\$6\$testsalt\$abcdefghijklmnop"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --template "${template}" \
+        --output "${hash_conf}" \
+        --set "TARGET_ADMIN_PASSWORD_HASH=${sample_hash}" > /dev/null
+    local sourced_hash=""
+    # shellcheck disable=SC1090
+    sourced_hash="$(bash -c "source '${hash_conf}'; printf '%s' \"\${TARGET_ADMIN_PASSWORD_HASH}\"")"
+    assert_equals "${sample_hash}" "${sourced_hash}" \
+        "Generated TARGET_ADMIN_PASSWORD_HASH preserves literal '\$6\$...' when sourced by Bash"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }

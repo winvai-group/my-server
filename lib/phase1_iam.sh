@@ -26,6 +26,50 @@ cleanup_phase1_policy_rc() {
     fi
 }
 
+#######################################
+# Applies a pre-hashed password to TARGET_ADMIN_USER via chpasswd -e if set.
+# Never logs or echoes the password hash.
+# Arguments:
+#   Target username
+#   Optional pre-hashed password ($6$... or $y$...)
+#######################################
+apply_target_admin_password_hash() {
+    local target_user="$1"
+    local password_hash="${2:-}"
+
+    if [[ -z "${password_hash}" ]]; then
+        return 0
+    fi
+
+    log_info "Applying configured password hash for administrator '${target_user}'..."
+    if ! printf '%s:%s\n' "${target_user}" "${password_hash}" | chpasswd -e; then
+        log_fatal "Failed to apply configured password hash for administrator '${target_user}' via chpasswd -e."
+    fi
+    log_success "Password hash applied for '${target_user}'."
+}
+
+#######################################
+# Anti-lockout guard before sudoers/SSH hardening: aborts if passwordless sudo
+# is disabled and the admin account has a locked (L) or empty (NP) password.
+# Arguments:
+#   Target username
+#   ALLOW_PASSWORDLESS_SUDO ("true" or "false")
+#######################################
+ensure_sudo_anti_lockout() {
+    local target_user="$1"
+    local allow_nopasswd="${2:-false}"
+
+    if [[ "${allow_nopasswd}" == "true" ]]; then
+        return 0
+    fi
+
+    local passwd_status
+    passwd_status="$(passwd -S "${target_user}" 2> /dev/null | awk '{print $2}')"
+    if [[ -z "${passwd_status}" || "${passwd_status}" == "L" || "${passwd_status}" == "LK" || "${passwd_status}" == "NP" ]]; then
+        log_fatal "Anti-Lockout Safeguard: User '${target_user}' has password status '${passwd_status:-unknown}' (locked, empty, or unavailable) while ALLOW_PASSWORDLESS_SUDO='false'. Phase 2 disables root login, which would permanently lock out sudo! Either set TARGET_ADMIN_PASSWORD_HASH in server.conf, pre-set a password on '${target_user}', or set ALLOW_PASSWORDLESS_SUDO='true'."
+    fi
+}
+
 run_phase1_iam() {
     log_info "================================================================="
     log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
@@ -103,6 +147,8 @@ EOF
         usermod -aG "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
     fi
 
+    apply_target_admin_password_hash "${TARGET_ADMIN_USER}" "${TARGET_ADMIN_PASSWORD_HASH:-}"
+
     # Apply root account security restrictions
     log_info "Applying root security restrictions and environment baseline..."
     if [[ -d "/root/.ssh" ]]; then
@@ -162,7 +208,8 @@ EOF
     fi
     log_success "SSH public key verified in ${auth_keys}."
 
-    # Configure sudoers drop-in
+    # Configure sudoers drop-in (enforce anti-lockout password guard first)
+    ensure_sudo_anti_lockout "${TARGET_ADMIN_USER}" "${ALLOW_PASSWORDLESS_SUDO:-false}"
     local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
     backup_config_file "${sudoers_dropin}"
     local sudo_rule="${TARGET_ADMIN_USER} ALL=(ALL:ALL) ALL"

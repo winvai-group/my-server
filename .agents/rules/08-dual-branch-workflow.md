@@ -17,7 +17,7 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
 [ 2/2 real_host_e2e PASS + release-version.sh bump ]
         |
         v (PR develop -> main via Merge Commit + Gatekeeper Check)
-[ main (Production Immutable) ] ---> Tag vX.Y.Z ---> GitHub Release + SBOM ---> CD (clone-dev-*)
+[ main (Production Immutable) ] ---> Tag vX.Y.Z ---> GitHub Release + SBOM ---> CD (*.conf / clone-dev-*)
 ```
 
 ### A. Ephemeral Worktree Branches & `develop`
@@ -49,9 +49,11 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
    ```
 2. Open and merge Release PR `develop -> main` (Merge Commit) once `Main Branch Gatekeeper` passes.
 3. Pull `main` and push annotated SemVer tag `vMAJOR.MINOR.PATCH` -> triggers `.github/workflows/release.yml` (tarball + CycloneDX SBOM + `SHA256SUMS` + GitHub Release).
-4. Deploy verified production build to the Content Delivery target (`clone-dev-*`):
+4. Deploy verified production build to any target Content Delivery server (VPS, bare-metal, cloud VM, or local VM) using its `*.conf` file:
    ```bash
-   .agents/scripts/run-vmware-matrix.sh --cd
+   .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
+   # Or via Makefile: make cd CD_CONFIG=<path/to/server.conf>
+   # Optional local VMware lab CD clone: .agents/scripts/run-vmware-matrix.sh --cd
    ```
 
 ---
@@ -79,7 +81,7 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
    ```
 3. Bump SemVer on `develop` (`release-version.sh --bump <type>`), push `develop`, open PR `develop -> main`, verify `gatekeeper-main.sh --branch main`, and merge via **Merge Commit**.
 4. Tag `main` (`v$(cat VERSION)`) and push tag to trigger `.github/workflows/release.yml`.
-5. Deliver to CD server: `.agents/scripts/run-vmware-matrix.sh --cd`.
+5. Deliver to CD server: `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (or `make cd CD_CONFIG=<path/to/server.conf>`; optional VMware lab CD: `.agents/scripts/run-vmware-matrix.sh --cd`).
 
 ### SOP-3: Production Hotfix
 1. Branch `hotfix/<fix-name>` from `main`.

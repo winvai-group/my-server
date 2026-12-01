@@ -208,6 +208,9 @@ jobs:
                 tests/test_backup_timestamp.sh \
                 tests/test_iam_resolution.sh \
                 tests/test_port_conflict.sh \
+                tests/test_verify_checks.sh \
+                tests/test_dns_bootstrap.sh \
+                tests/test_template_rendering.sh \
                 tests/test_cli_flags.sh \
                 tests/test_style_guide.sh; do
                 bash "${mod}"

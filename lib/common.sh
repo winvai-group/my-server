@@ -444,6 +444,13 @@ validate_config() {
         log_fatal "ALLOW_PASSWORDLESS_SUDO must be 'true' or 'false' (got '${ALLOW_PASSWORDLESS_SUDO}')."
     fi
 
+    TARGET_ADMIN_PASSWORD_HASH="${TARGET_ADMIN_PASSWORD_HASH:-}"
+    if [[ -n "${TARGET_ADMIN_PASSWORD_HASH}" ]]; then
+        if [[ ! "${TARGET_ADMIN_PASSWORD_HASH}" =~ ^\$(6|y)[$][^[:space:]:$]+([$][^[:space:]:$]+)+$ ]]; then
+            log_fatal "TARGET_ADMIN_PASSWORD_HASH must be a valid SHA-512 (\$6\$...) or yescrypt (\$y\$...) password hash (generated via 'openssl passwd -6' or 'mkpasswd -m sha-512')."
+        fi
+    fi
+
     SSH_ALLOW_TCP_FORWARDING="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
     case "${SSH_ALLOW_TCP_FORWARDING}" in
         true) SSH_ALLOW_TCP_FORWARDING="yes" ;;

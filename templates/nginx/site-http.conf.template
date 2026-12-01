@@ -20,7 +20,7 @@ server {
     }
 }
 
-# 2. Known Virtual Host: Redirect configured domains safely to primary HTTPS domain
+# 2. Known Virtual Host: Redirect each configured domain to its own HTTPS host
 server {
     listen {{PORT_HTTP}};
     listen [::]:{{PORT_HTTP}};
@@ -33,8 +33,8 @@ server {
         allow all;
     }
 
-    # Redirect known domain traffic to HTTPS without reflecting untrusted Host headers
+    # Redirect matched known domain traffic to HTTPS (unknown Host headers are dropped above)
     location / {
-        return 301 https://{{PRIMARY_DOMAIN}}$request_uri;
+        return 301 https://$host$request_uri;
     }
 }
