@@ -246,6 +246,11 @@ run_single_vm_entry() {
     local privkey_path="${VMWARE_TARGET_ADMIN_PUBKEY_FILE%.pub}"
     privkey_path="${privkey_path/#\~/${HOME}}"
 
+    local verify_priv_esc="${priv_esc}"
+    if [[ "${verify_priv_esc}" == "none" || "${verify_priv_esc}" == "su" ]]; then
+        verify_priv_esc="sudo_password"
+    fi
+
     local verify_args=(
         --output "${tmp_conf}"
         --set "SERVER_IP=${active_ip}"
@@ -255,7 +260,8 @@ run_single_vm_entry() {
         --set "INITIAL_AUTH_METHOD=key"
         --set "INITIAL_SSH_KEY_PATH=${privkey_path}"
         --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
-        --set "INITIAL_PRIVILEGE_ESCALATION=sudo_nopasswd"
+        --set "INITIAL_PRIVILEGE_ESCALATION=${verify_priv_esc}"
+        --set "SUDO_PASSWORD=${init_pass}"
         --set "TARGET_ADMIN_USER=${post_admin_user}"
         --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
         --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
