@@ -226,9 +226,11 @@ test_fail2ban_and_nginx_templates() {
         "site-https.conf uses dynamic \$connection_upgrade header"
     assert_match 'return 444;' "${http_txt}" \
         "site-http.conf drops unknown Host headers with return 444"
+    assert_match 'server_name app\.example\.com www\.example\.com;' "${http_txt}" \
+        "site-http.conf includes primary and additional domains in server_name"
     # shellcheck disable=SC2016
-    assert_match 'return 301 https://app\.example\.com\$request_uri;' "${http_txt}" \
-        "site-http.conf redirects known domains to primary HTTPS domain"
+    assert_match 'return 301 https://\$host\$request_uri;' "${http_txt}" \
+        "site-http.conf redirects matched known domains to their own HTTPS host"
 
     # Security headers template
     local headers_out="${sandbox}/security-headers.conf"

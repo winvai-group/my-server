@@ -17,6 +17,9 @@ run_style_tests() {
 
     local script_list=()
     mapfile -t script_list < <(cd "${REPO_ROOT}" && find . -maxdepth 3 -name "*.sh" -not -path "./.*/*" -not -path "./coverage/*" | sed 's|^\./||' | sort)
+    if [[ -f "${REPO_ROOT}/.agents/scripts/run-cd-deploy.sh" ]]; then
+        script_list+=(".agents/scripts/run-cd-deploy.sh")
+    fi
 
     if ((${#script_list[@]} > 0)); then
         log_test_pass "Discovered ${#script_list[@]} shell scripts in workspace to validate"

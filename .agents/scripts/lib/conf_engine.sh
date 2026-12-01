@@ -68,8 +68,16 @@ for line in lines:
         if key in overrides:
             assigned_keys.add(key)
             new_val = overrides[key]
-            # Use quotes if original was quoted or if value is a string needing quotes
-            quote = '\"' if (open_quote or not str(new_val).isdigit()) else ''
+            new_val_str = str(new_val)
+            dollar = chr(36)
+            squote = chr(39)
+            # Preserve literal '$' in password hashes by using single quotes when safe
+            if (key == 'TARGET_ADMIN_PASSWORD_HASH' or new_val_str.startswith((dollar + '6' + dollar, dollar + 'y' + dollar))) and new_val_str and squote not in new_val_str:
+                quote = squote
+            elif open_quote or not new_val_str.isdigit():
+                quote = '\"'
+            else:
+                quote = ''
             new_line = f'{key}={quote}{new_val}{quote}{inline_comment}\n'
             output_lines.append(new_line)
         else:

@@ -41,5 +41,9 @@ description: >-
 
 5. **Content Delivery (CD) After Main Release**:
    ```bash
+   # Server-agnostic CD using any standard *.conf file (VPS, bare-metal, VM)
+   .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
+
+   # Optional local VMware lab CD clone
    .agents/scripts/run-vmware-matrix.sh --cd
    ```

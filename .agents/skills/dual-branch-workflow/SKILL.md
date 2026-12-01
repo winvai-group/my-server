@@ -55,9 +55,11 @@ description: >-
    git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}: Ubuntu 24.04 & 26.04 verified hardening suite"
    git push origin "${RELEASE_TAG}"
    ```
-5. Deploy to CD server (`clone-dev-*`):
+5. Deploy to any target CD server (VPS, bare-metal, cloud VM, or local VM) via `*.conf`:
    ```bash
-   .agents/scripts/run-vmware-matrix.sh --cd
+   .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
+   # Or via Makefile: make cd CD_CONFIG=<path/to/server.conf>
+   # Optional VMware lab CD clone: .agents/scripts/run-vmware-matrix.sh --cd
    ```
 
 ### SOP-3: Production Hotfix

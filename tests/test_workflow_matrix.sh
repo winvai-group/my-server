@@ -142,10 +142,104 @@ test_vmware_safety_guards() {
     assert_equals "192.0.2.55" "${resolved_stdout}" "vm_wait_ssh stdout emits strictly IPv4 without log lines"
 }
 
+test_generic_cd_orchestrator() {
+    echo "=== Running Server-Agnostic CD Orchestrator Tests ==="
+
+    local cd_script="${REPO_ROOT}/.agents/scripts/run-cd-deploy.sh"
+    local example_conf="${REPO_ROOT}/config/server.conf.example"
+
+    local dummy_key_created=false
+    if [[ ! -f "${HOME}/.ssh/id_ed25519.pub" ]]; then
+        mkdir -p "${HOME}/.ssh"
+        chmod 700 "${HOME}/.ssh"
+        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
+        chmod 644 "${HOME}/.ssh/id_ed25519.pub"
+        dummy_key_created=true
+    fi
+
+    # 1. Dry-run with --verify-only and --reset-host-keys flags
+    local out=""
+    local rc=0
+    out="$("${cd_script}" --config "${example_conf}" --verify-only --reset-host-keys --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "run-cd-deploy.sh --dry-run --verify-only --reset-host-keys exits 0"
+    assert_match "deploy\.sh --config .* --verify --reset-host-keys" "${out}" \
+        "run-cd-deploy.sh --dry-run previews deploy.sh flags accurately"
+
+    # 1b. Dry-run in full deploy mode previews single deploy.sh invocation (no redundant --verify)
+    rc=0
+    out="$("${cd_script}" --config "${example_conf}" --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "run-cd-deploy.sh --dry-run full mode exits 0"
+    assert_match "Would execute: .*/deploy\.sh --config " "${out}" \
+        "run-cd-deploy.sh --dry-run full mode previews deploy.sh command"
+    assert_match "Target Admin User[[:space:]]*:[[:space:]]*secadmin" "${out}" \
+        "run-cd-deploy.sh --dry-run preserves configured TARGET_ADMIN_USER rather than local workstation user"
+    if grep -q "Post-deploy verification:" <<< "${out}"; then
+        log_test_fail "run-cd-deploy.sh --dry-run omits redundant post-deploy --verify" "Found redundant Post-deploy verification line"
+    else
+        log_test_pass "run-cd-deploy.sh --dry-run omits redundant post-deploy --verify"
+    fi
+
+    # 1c. Dry-run rejects empty SERVER_IP and invalid TARGET_ADMIN_PASSWORD_HASH
+    local bad_ip_conf bad_hash_conf
+    bad_ip_conf="$(mktemp --suffix=.conf)"
+    bad_hash_conf="$(mktemp --suffix=.conf)"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${bad_ip_conf}" \
+        --set SERVER_IP="" > /dev/null
+    rc=0
+    out="$("${cd_script}" --config "${bad_ip_conf}" --dry-run 2>&1)" || rc=$?
+    assert_equals "7" "${rc}" "run-cd-deploy.sh --dry-run rejects empty SERVER_IP"
+    assert_match "SERVER_IP cannot be empty" "${out}" "run-cd-deploy.sh --dry-run explains empty SERVER_IP error"
+
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${bad_hash_conf}" \
+        --set TARGET_ADMIN_PASSWORD_HASH="plaintext-bad" > /dev/null
+    rc=0
+    out="$("${cd_script}" --config "${bad_hash_conf}" --dry-run 2>&1)" || rc=$?
+    assert_equals "7" "${rc}" "run-cd-deploy.sh --dry-run rejects plaintext TARGET_ADMIN_PASSWORD_HASH"
+    rm -f "${bad_ip_conf}" "${bad_hash_conf}"
+
+    # 2. Live mode rejects using server.conf.example directly
+    rc=0
+    out="$("${cd_script}" --config "${example_conf}" --skip-gatekeeper 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "run-cd-deploy.sh rejects server.conf.example in live mode"
+    assert_match "Refusing to use template" "${out}" \
+        "run-cd-deploy.sh emits clear error when template is passed for live CD"
+
+    # 3. Live mode rejects missing config file
+    rc=0
+    out="$("${cd_script}" --config "${REPO_ROOT}/config/nonexistent-cd-test.conf" --skip-gatekeeper 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "run-cd-deploy.sh aborts when target *.conf file does not exist"
+
+    # 4. CD_CONFIG environment variable works with --dry-run
+    rc=0
+    out="$(CD_CONFIG="${example_conf}" "${cd_script}" --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "run-cd-deploy.sh accepts CD_CONFIG environment variable"
+
+    # 5. Live mode enforces Main Branch Gatekeeper unless --skip-gatekeeper is set
+    local tmp_conf
+    tmp_conf="$(mktemp --suffix=.conf)"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${tmp_conf}" \
+        --set SERVER_IP="203.0.113.10" > /dev/null
+    if ! "${REPO_ROOT}/.agents/scripts/gatekeeper-main.sh" --branch main > /dev/null 2>&1; then
+        rc=0
+        out="$("${cd_script}" --config "${tmp_conf}" 2>&1)" || rc=$?
+        assert_equals "2" "${rc}" "run-cd-deploy.sh blocks live CD with EXIT_CODE_GATE_BLOCKED (2) when gatekeeper fails"
+        assert_match "Gatekeeper" "${out}" "run-cd-deploy.sh explains gatekeeper block"
+    fi
+    rm -f "${tmp_conf}"
+
+    if [[ "${dummy_key_created}" == true ]]; then
+        rm -f "${HOME}/.ssh/id_ed25519.pub"
+    fi
+}
+
 main() {
     test_ubuntu_lts_matrix_definition
     test_dual_tier_gatekeeper_hash
     test_vmware_safety_guards
+    test_generic_cd_orchestrator
 
     echo ""
     echo "Workflow & Matrix Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

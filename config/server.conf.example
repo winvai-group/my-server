@@ -92,6 +92,12 @@ TARGET_ADMIN_USER="secadmin"
 # (or ensure TARGET_ADMIN_USER has an interactive password configured).
 ALLOW_PASSWORDLESS_SUDO="false"
 
+# Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext).
+# Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works.
+# Generate with: openssl passwd -6  (or: mkpasswd -m sha-512)
+# Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'.
+TARGET_ADMIN_PASSWORD_HASH=""
+
 # Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER.
 # Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead.
 # Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation"

@@ -73,6 +73,7 @@ linux-hardening-setup/
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
 | `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
+| `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
@@ -238,10 +239,10 @@ Post-hardening compliance is automatically validated across 12 critical security
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
 | `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
-| **CD Target** | `clone-dev-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery |
+| **CD Target** | Any `*.conf` server (VPS / bare-metal / VM) or `clone-dev-u2604ser64b` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
 
 > [!NOTE]
-> Local VMware connection parameters and clone credentials live strictly in git-ignored `config/vmware-lab.conf` (copy from `config/vmware-lab.conf.example`). `.agents/scripts/run-vmware-matrix.sh` runs strictly one clean `clone-*` VM at a time and blocks any operation against `test-*` golden templates.
+> Local VMware connection parameters and clone credentials live strictly in git-ignored `config/vmware-lab.conf` (copy from `config/vmware-lab.conf.example`). `.agents/scripts/run-vmware-matrix.sh` runs strictly one clean `clone-*` VM at a time and blocks any operation against `test-*` golden templates. For server-agnostic Continuous Delivery to any VPS, bare-metal host, cloud VM, or local VM, use `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (`make cd CD_CONFIG=<path/to/server.conf>`).
 
 ---
 
@@ -261,7 +262,7 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Local Developer Experience (`Makefile` & `pre-commit`)
-- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
+- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make cd CD_CONFIG=<path>`, `make cd-dry-run CD_CONFIG=<path>`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
 - Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
 - Clean up merged agent worktrees via `.agents/scripts/worktree-cleanup.sh --prune`.
@@ -289,7 +290,7 @@ flowchart TD
     subgraph Distribution ["Distribution, Releases & CD"]
         MAIN --> TAG["Annotated Git Tag (vMAJOR.MINOR.PATCH)"]
         TAG --> GH_REL["GitHub Release + SBOM + SHA256SUMS"]
-        MAIN --> CD["CD Deploy: clone-dev-u2604ser64b"]
+        MAIN --> CD["Generic CD: run-cd-deploy.sh --config server.conf"]
     end
 ```
 
@@ -301,9 +302,9 @@ flowchart TD
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
 - Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates `VERSION` parity, packages `linux-hardening-setup.tar.gz`, generates a CycloneDX SBOM, computes `SHA-256` checksums into `SHA256SUMS`, attests build provenance (for public repositories), and publishes the GitHub Release.
-- Sequential VMware E2E & CD runner (`.agents/scripts/run-vmware-matrix.sh`) plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
+- Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Worktree Feature Delivery**: Sync with `origin/develop` -> implement -> validate (`make lint test audit audit-secrets`) -> PR to `develop` (Squash & Merge, auto-delete branch) -> `make worktree-clean`.
-- **SOP-2: Release Promotion & CD**: Run Ubuntu LTS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy (`run-vmware-matrix.sh --cd`).
+- **SOP-2: Release Promotion & CD**: Run Ubuntu LTS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
 - **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.

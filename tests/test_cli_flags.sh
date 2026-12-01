@@ -226,6 +226,7 @@ test_agent_scripts_cli_flags() {
         ".agents/scripts/format-code.sh"
         ".agents/scripts/gatekeeper-main.sh"
         ".agents/scripts/run-coverage.sh"
+        ".agents/scripts/run-cd-deploy.sh"
         ".agents/scripts/run-docker-matrix.sh"
         ".agents/scripts/run-os-matrix.sh"
         ".agents/scripts/run-vmware-matrix.sh"
@@ -255,6 +256,35 @@ test_agent_scripts_cli_flags() {
         output="$("${script_path}" -z 2>&1)" || code=$?
         assert_equals "3" "${code}" "${sname} -z exits with EXIT_CODE_INVALID_ARGS (3)"
     done
+
+    # run-cd-deploy.sh missing --config / empty --config / --dry-run
+    local cd_script="${REPO_ROOT}/.agents/scripts/run-cd-deploy.sh"
+    code=0
+    output="$(CD_CONFIG="" "${cd_script}" 2>&1)" || code=$?
+    assert_equals "3" "${code}" "run-cd-deploy.sh without --config exits with EXIT_CODE_INVALID_ARGS (3)"
+    assert_match "required" "${output}" "run-cd-deploy.sh reports missing config path"
+
+    code=0
+    output="$("${cd_script}" --config 2>&1)" || code=$?
+    assert_equals "3" "${code}" "run-cd-deploy.sh --config without arg exits with EXIT_CODE_INVALID_ARGS (3)"
+
+    local dummy_key_created=false
+    if [[ ! -f "${HOME}/.ssh/id_ed25519.pub" ]]; then
+        mkdir -p "${HOME}/.ssh"
+        chmod 700 "${HOME}/.ssh"
+        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
+        chmod 644 "${HOME}/.ssh/id_ed25519.pub"
+        dummy_key_created=true
+    fi
+
+    code=0
+    output="$("${cd_script}" --config "${REPO_ROOT}/config/server.conf.example" --dry-run 2>&1)" || code=$?
+    assert_equals "0" "${code}" "run-cd-deploy.sh --dry-run exits with code 0"
+    assert_match "DRY-RUN" "${output}" "run-cd-deploy.sh --dry-run outputs dry-run preview"
+
+    if [[ "${dummy_key_created}" == true ]]; then
+        rm -f "${HOME}/.ssh/id_ed25519.pub"
+    fi
 }
 
 main() {

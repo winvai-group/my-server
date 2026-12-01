@@ -467,6 +467,15 @@ main() {
     # Validate privilege escalation capability early before staging or deployment
     if [[ "${CONNECT_USER}" != "root" ]]; then
         log_info "Verifying remote privilege escalation for user '${CONNECT_USER}'..."
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "none" || "${INITIAL_PRIVILEGE_ESCALATION}" == "su" ]]; then
+            if run_remote_ssh "sudo -n true" 2> /dev/null; then
+                log_info "Notice: Switched to non-root user '${CONNECT_USER}' with passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
+                INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+            else
+                log_info "Notice: Switched to non-root user '${CONNECT_USER}' requiring sudo authentication. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_password'."
+                INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+            fi
+        fi
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
             if ! run_remote_ssh "sudo -n true" 2> /dev/null; then
                 local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"

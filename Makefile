@@ -9,7 +9,7 @@ SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.s
 
 .PHONY: help lint syntax shellcheck yamllint format format-fix test coverage \
         audit audit-secrets matrix matrix-dry-run vmware-matrix vmware-dry-run \
-        vmware-cd gatekeeper worktree-clean hooks github-bootstrap clean
+        vmware-cd cd cd-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
@@ -71,6 +71,12 @@ vmware-dry-run: ## Preview sequential Ubuntu 24.04 & 26.04 VMware orchestration 
 
 vmware-cd: ## Deploy verified release to Content Delivery VMware clone
 	.agents/scripts/run-vmware-matrix.sh --cd
+
+cd: ## Deploy verified release to any target server (CD_CONFIG=path/to/server.conf)
+	.agents/scripts/run-cd-deploy.sh --config "$(CD_CONFIG)"
+
+cd-dry-run: ## Preview server-agnostic CD deployment (CD_CONFIG=path/to/server.conf)
+	.agents/scripts/run-cd-deploy.sh --config "$(CD_CONFIG)" --dry-run
 
 gatekeeper: ## Display Ubuntu 24.04 & 26.04 dual-tier Main Branch Gatekeeper summary
 	.agents/scripts/gatekeeper-main.sh --summary
