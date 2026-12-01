@@ -5,6 +5,21 @@
 # ==============================================================================
 set -euo pipefail
 
+# Optional webhook failure notification (configure RESTIC_FAILURE_WEBHOOK_URL in /etc/restic/restic.env)
+notify_on_exit() {
+    local exit_code=$?
+    if [[ "${exit_code}" -ne 0 && -n "${RESTIC_FAILURE_WEBHOOK_URL:-}" ]]; then
+        if command -v curl > /dev/null 2>&1; then
+            curl -fsS --max-time 10 --connect-timeout 5 \
+                -H "Content-Type: application/json" \
+                -d "{\"text\":\"restic-backup failed on $(hostname -f 2> /dev/null || hostname) with exit code ${exit_code}\"}" \
+                "${RESTIC_FAILURE_WEBHOOK_URL}" > /dev/null 2>&1 || \
+                echo "WARN: Failed to send restic failure webhook notification." >&2
+        fi
+    fi
+}
+trap notify_on_exit EXIT
+
 # NOTE: The repository password MUST be passed securely via environment
 # variable RESTIC_PASSWORD or credential file, NEVER hardcoded!
 if [[ -z "${RESTIC_PASSWORD:-}" && ! -f /etc/restic/password ]]; then

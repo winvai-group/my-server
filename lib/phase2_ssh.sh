@@ -34,7 +34,7 @@ sanitize_sshd_directives() {
 #######################################
 render_ssh_hardening_dropin() {
     local output_path="$1"
-    local allow_tcp_fwd="${SSH_ALLOW_TCP_FORWARDING:-no}"
+    local allow_tcp_fwd="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
 
     cat << EOF > "${output_path}"
 # linux-hardening-setup: OpenSSH Server Hardening
@@ -50,6 +50,7 @@ KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 PermitEmptyPasswords no
 AllowUsers ${TARGET_ADMIN_USER}
+LogLevel ${SSH_LOG_LEVEL}
 
 # Security Limits & Session Parameters
 MaxAuthTries ${SSH_MAX_AUTH_TRIES}
@@ -57,6 +58,11 @@ MaxSessions ${SSH_MAX_SESSIONS}
 LoginGraceTime ${SSH_LOGIN_GRACE_TIME}
 ClientAliveInterval ${SSH_CLIENT_ALIVE_INTERVAL}
 ClientAliveCountMax ${SSH_CLIENT_ALIVE_COUNT_MAX}
+
+# Modern Cryptographic Algorithms
+KexAlgorithms ${SSH_KEX_ALGORITHMS}
+Ciphers ${SSH_CIPHERS}
+MACs ${SSH_MACS}
 
 # Forwarding Restrictions
 X11Forwarding no

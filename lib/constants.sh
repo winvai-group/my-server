@@ -32,6 +32,11 @@ readonly EPHEMERAL_PORT_MIN=32768
 readonly EPHEMERAL_PORT_MAX=60999
 
 # OpenSSH Baseline Security Constants
+readonly DEFAULT_SSH_ALLOW_TCP_FORWARDING="no"
+readonly SSH_LOG_LEVEL="VERBOSE"
+readonly SSH_KEX_ALGORITHMS="sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
+readonly SSH_CIPHERS="chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
+readonly SSH_MACS="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com"
 readonly SSH_MAX_AUTH_TRIES=3
 readonly SSH_MAX_SESSIONS=2
 readonly SSH_LOGIN_GRACE_TIME=30
@@ -77,7 +82,7 @@ readonly FAIL2BAN_BANTIME=3600
 readonly FAIL2BAN_FINDTIME=600
 readonly FAIL2BAN_MAXRETRY=5
 
-# Nginx Hardening Defaults & Advisory Mitigations (CVE-2026-123007, CVE-2026-123633, CVE-2026-118899)
+# Nginx Hardening Defaults (Slowloris/DoS timeouts, connection draining & worker isolation)
 readonly NGINX_WORKER_CONNECTIONS=4096
 readonly NGINX_RATE_LIMIT_ZONE_SIZE="10m"
 readonly NGINX_RATE_LIMIT_GENERAL_RATE="20r/s"

@@ -136,7 +136,7 @@ render_nginx_site_configs() {
 configure_nginx_reverse_proxy() {
     log_info "Configuring hardened Nginx reverse proxy..."
 
-    # Clean default directives from main nginx.conf and tune worker capacity (CVE-2026-123633)
+    # Clean default directives from main nginx.conf and tune worker connection capacity
     local main_nginx_conf="/etc/nginx/nginx.conf"
     if [[ -f "${main_nginx_conf}" ]]; then
         backup_config_file "${main_nginx_conf}"

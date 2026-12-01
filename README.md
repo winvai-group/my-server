@@ -76,6 +76,7 @@ linux-hardening-setup/
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
@@ -217,7 +218,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 Post-hardening compliance is automatically validated across 12 critical security domains using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
-2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`).
+2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowTcpForwarding`, `LogLevel VERBOSE`, and modern Kex/Ciphers/MACs via `00-hardening.conf`).
 3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny (isolated `--phase 3` re-runs automatically preserve Phase 5 DoH port-53 egress rules when active).
 4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8 example.com`) are dropped on WAN.
 5. **Kernel Parameters**: Confirms `tcp_syncookies`, `kptr_restrict`, `bbr`, and `rp_filter`.
@@ -225,7 +226,7 @@ Post-hardening compliance is automatically validated across 12 critical security
 7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS.
 8. **Fail2ban**: Validates jail status (`systemd` backend for `sshd`, file-based log monitoring for Nginx).
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
-10. **Backup Integrity**: Confirms snapshot and manifest validity.
+10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts).
 11. **Identity & Access Management (IAM)**: Validates administrator account existence, group membership, sudoers drop-in (`ALLOW_PASSWORDLESS_SUDO`), authorized SSH keys, and root baseline security.
 12. **Lynis Compliance Audit**: Automated quick security assessment.
 

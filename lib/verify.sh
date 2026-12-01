@@ -334,6 +334,27 @@ run_verification_suite() {
         report_result "Backup Snapshot" "FAIL" "No valid backup snapshot with non-empty manifest.log found in ${backup_base}."
     fi
 
+    if [[ -x "/usr/local/bin/restic-backup.sh" ]]; then
+        local restic_creds=false
+        if [[ -s "/etc/restic/password" ]] \
+            || [[ -n "${RESTIC_PASSWORD:-}" ]] \
+            || { [[ -f "/etc/restic/restic.env" ]] && grep -Eq '^[[:space:]]*RESTIC_PASSWORD=.+' /etc/restic/restic.env; }; then
+            restic_creds=true
+        fi
+
+        if [[ "${restic_creds}" == "true" ]]; then
+            if systemctl is-active --quiet restic-backup.timer 2> /dev/null; then
+                report_result "Restic Backup Readiness" "PASS" "Restic credentials configured and restic-backup.timer is active."
+            else
+                report_result "Restic Backup Readiness" "FAIL" "Restic credentials exist, but restic-backup.timer is inactive."
+            fi
+        else
+            report_result "Restic Backup Readiness" "WARN" "Restic script deployed, but /etc/restic/password is not configured (timer deferred)."
+        fi
+    else
+        report_result "Restic Backup Readiness" "FAIL" "Restic backup runner /usr/local/bin/restic-backup.sh is missing."
+    fi
+
     # --------------------------------------------------------------------------
     # Check 11: Identity & Access Management (IAM)
     # --------------------------------------------------------------------------

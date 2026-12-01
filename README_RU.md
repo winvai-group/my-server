@@ -76,6 +76,7 @@ linux-hardening-setup/
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
@@ -216,7 +217,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 После завершения настройки автоматически проверяются 12 доменов безопасности со строгими статусами `PASS` / `WARN` / `FAIL` (возврат `EXIT_ERR_SECURITY` при наличии хотя бы одного `FAIL`):
 1. **Сетевые порты**: Закрыт стандартный порт 22, открыты только 80, 443 и `TARGET_SSH_PORT`.
-2. **Конфигурация OpenSSH**: Проверка `sshd -T` (`PermitRootLogin no`, `PasswordAuthentication no`).
+2. **Конфигурация OpenSSH**: Проверка `sshd -T` (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowTcpForwarding`, `LogLevel VERBOSE`, современные алгоритмы Kex/Ciphers/MACs через `00-hardening.conf`).
 3. **Межсетевой экран**: Активность UFW с политикой запрета входящего трафика по умолчанию (повторный изолированный запуск `--phase 3` автоматически сохраняет правила исходящей блокировки 53 порта из Фазы 5).
 4. **Исходящий DoH и блокировка 53 порта**: Запросы `dig @127.0.0.1` проходят, открытые `dig @8.8.8.8` на WAN блокируются.
 5. **Параметры ядра sysctl**: Проверка `tcp_syncookies`, `kptr_restrict`, `bbr`, `rp_filter`.
@@ -224,7 +225,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 7. **Nginx Reverse Proxy**: Успешный синтаксис `nginx -t`, песочница systemd, защита от Host-header injection и современный ECDHE TLS.
 8. **Fail2ban**: Статус джейлов (бэкенд `systemd` для `sshd`, файловый мониторинг логов для Nginx).
 9. **Подсистема аудита**: Правила `auditctl` для отслеживания изменений учетных записей.
-10. **Целостность бэкапа**: Проверка архива и `manifest.log`.
+10. **Целостность бэкапа и готовность Restic**: Проверка `manifest.log` и готовности Restic/таймера (откладывает запуск таймера с инструкцией при отсутствии `/etc/restic/password`; поддерживает оповещения через `RESTIC_FAILURE_WEBHOOK_URL`).
 11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы `sudo`, файла sudoers (`ALLOW_PASSWORDLESS_SUDO`), ключей SSH и ограничений root.
 12. **Аудит соответствия Lynis**: Быстрая проверка безопасности.
 

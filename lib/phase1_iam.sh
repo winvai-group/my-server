@@ -37,15 +37,6 @@ run_phase1_iam() {
     # Ensure sufficient swap is available to prevent OOM termination during heavy package operations
     ensure_sufficient_swap
 
-    # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
-    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
-        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
-            log_info "Removing lingering egress DNS block policy prior to package operations..."
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
-            firewall-cmd --reload 2> /dev/null || true
-        fi
-    fi
-
     # --------------------------------------------------------------------------
     # 1. Package Upgrade & Automatic Security Updates
     # --------------------------------------------------------------------------

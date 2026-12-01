@@ -4,6 +4,8 @@
 [Unit]
 Description=Automated Encrypted System Backup (Restic)
 After=network.target
+# Optional: configure a systemd failure notification unit (e.g. OnFailure=notify-failure@%n.service)
+# or set RESTIC_FAILURE_WEBHOOK_URL in /etc/restic/restic.env for webhook alerts.
 
 [Service]
 Type=oneshot

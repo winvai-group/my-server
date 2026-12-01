@@ -444,6 +444,16 @@ validate_config() {
         log_fatal "ALLOW_PASSWORDLESS_SUDO must be 'true' or 'false' (got '${ALLOW_PASSWORDLESS_SUDO}')."
     fi
 
+    SSH_ALLOW_TCP_FORWARDING="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
+    case "${SSH_ALLOW_TCP_FORWARDING}" in
+        true) SSH_ALLOW_TCP_FORWARDING="yes" ;;
+        false) SSH_ALLOW_TCP_FORWARDING="no" ;;
+        yes | no) ;;
+        *)
+            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'yes' or 'no' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            ;;
+    esac
+
     log_success "Configuration validation passed successfully."
 }
 
