@@ -30,6 +30,7 @@ test_help_flags() {
     output="$("${REPO_ROOT}/deploy.sh" --help 2>&1)" || code=$?
     assert_equals "0" "${code}" "deploy.sh --help exits with code 0"
     assert_match "Usage: .*deploy\.sh \[OPTIONS\]" "${output}" "deploy.sh --help outputs usage text"
+    assert_match "--reset-host-keys" "${output}" "deploy.sh --help documents --reset-host-keys flag"
 
     # setup.sh -h
     code=0
