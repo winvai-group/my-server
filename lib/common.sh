@@ -119,6 +119,30 @@ get_user_home() {
     return 0
 }
 
+#######################################
+# Detects whether the current process is running inside a container (Docker/LXC).
+# Globals:
+#   None
+# Arguments:
+#   None
+# Returns:
+#   0 if running inside a container, 1 on a real host/VM
+#######################################
+is_container_env() {
+    if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
+        return 0
+    fi
+    if command -v systemd-detect-virt &> /dev/null; then
+        if systemd-detect-virt --container --quiet 2> /dev/null; then
+            return 0
+        fi
+    fi
+    if [[ -r /proc/1/cgroup ]] && grep -qE '(docker|lxc|kubepods|containerd)' /proc/1/cgroup 2> /dev/null; then
+        return 0
+    fi
+    return 1
+}
+
 # ------------------------------------------------------------------------------
 # Backup Subsystem
 # ------------------------------------------------------------------------------

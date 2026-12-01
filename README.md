@@ -183,6 +183,7 @@ sudo ./setup.sh --help
 | `deploy.sh` | `--verify` | Run automated compliance verification test suite on target server |
 | `deploy.sh` | `--phase <1-6>` | Execute a single hardening phase remotely |
 | `deploy.sh` | `--rollback <dir>`| Rollback changes using remote backup snapshot directory |
+| `deploy.sh` | `--reset-host-keys`| Remove stale `~/.ssh/known_hosts` entries for the target host before connecting |
 | `deploy.sh` | `--help` | Display usage instructions and available flags |
 | `setup.sh` | `--config <path>` | Path to external `server.conf` configuration file |
 | `setup.sh` | `--dry-run` | Simulate setup and template rendering without modifying system |
@@ -213,7 +214,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 7. Automated Verification Suite (`lib/verify.sh`)
 
-Post-hardening compliance is automatically validated across 12 critical security domains:
+Post-hardening compliance is automatically validated across 12 critical security domains using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
 2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`).
 3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny.

@@ -20,20 +20,34 @@ RESTIC_REPO="{{RESTIC_REPOSITORY}}"
 RETENTION_DAYS="{{BACKUP_RETENTION_DAYS}}"
 
 # Initialize repository if not already initialized
-if ! restic -r "${RESTIC_REPO}" snapshots &>/dev/null; then
+if ! restic -r "${RESTIC_REPO}" cat config > /dev/null 2>&1; then
     echo "Initializing new restic repository at ${RESTIC_REPO}..."
     restic -r "${RESTIC_REPO}" init
 fi
 
+# Clear any stale repository locks before starting backup
+echo "Checking repository availability and clearing stale locks..."
+restic -r "${RESTIC_REPO}" unlock
+
 # Run backup of critical system states and configurations
 echo "Starting restic backup snapshot..."
+backup_rc=0
 restic -r "${RESTIC_REPO}" backup \
     --exclude-caches \
     /etc \
     /var/backups \
     /root \
     /home \
-    /var/www 2>/dev/null || true
+    /var/www || backup_rc=$?
+
+if [[ "${backup_rc}" -eq 0 ]]; then
+    echo "Restic backup snapshot completed successfully (exit code 0)."
+elif [[ "${backup_rc}" -eq 3 ]]; then
+    echo "WARN: Restic backup completed with exit code 3 (some source files could not be read); proceeding to retention pruning." >&2
+else
+    echo "ERROR: Restic backup failed with exit code ${backup_rc}. Aborting without running forget --prune." >&2
+    exit "${backup_rc}"
+fi
 
 # Apply retention policy
 echo "Pruning older snapshots beyond retention threshold (${RETENTION_DAYS} days)..."
