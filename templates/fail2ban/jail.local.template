@@ -16,15 +16,17 @@ port     = {{TARGET_SSH_PORT}}
 backend  = systemd
 maxretry = {{FAIL2BAN_MAXRETRY}}
 
-# Nginx HTTP Authentication Failure Jail
+# Nginx HTTP Authentication Failure Jail (file-backed Nginx error log)
 [nginx-http-auth]
 enabled  = true
 port     = {{PORT_HTTP}},{{PORT_HTTPS}}
-backend  = systemd
+backend  = auto
+logpath  = %(nginx_error_log)s
 
-# Nginx Bot / Scanner Mitigation Jail
+# Nginx Bot / Scanner Mitigation Jail (file-backed Nginx access log)
 [nginx-botsearch]
 enabled  = true
 port     = {{PORT_HTTP}},{{PORT_HTTPS}}
-backend  = systemd
+backend  = auto
+logpath  = %(nginx_access_log)s
 maxretry = 2

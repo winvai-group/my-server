@@ -114,9 +114,25 @@ run_phase6_audit() {
     chown root:root "${service_file}" "${timer_file}" 2> /dev/null || true
 
     systemctl daemon-reload
-    systemctl enable restic-backup.timer
-    systemctl start restic-backup.timer
-    log_success "Restic backup script and daily systemd timer configured."
+    local restic_configured=false
+    if [[ -s /etc/restic/password ]] \
+        || [[ -n "${RESTIC_PASSWORD:-}" ]] \
+        || { [[ -f /etc/restic/restic.env ]] && grep -Eq '^[[:space:]]*RESTIC_PASSWORD=.+' /etc/restic/restic.env; }; then
+        restic_configured=true
+    fi
+
+    if [[ "${restic_configured}" == "true" ]]; then
+        systemctl enable restic-backup.timer
+        systemctl start restic-backup.timer
+        log_success "Restic backup script and daily systemd timer configured and enabled."
+    else
+        systemctl disable --now restic-backup.timer 2> /dev/null || true
+        log_warn "Restic password not configured (/etc/restic/password or RESTIC_PASSWORD absent)."
+        log_warn "Skipping restic-backup.timer activation so systemd does not run daily failing jobs."
+        log_info "To initialize Restic backups later, run:"
+        log_info "  printf '%s\\n' '<strong-passphrase>' > /etc/restic/password && chmod ${PERM_SECURE_CONFIG} /etc/restic/password"
+        log_info "  systemctl enable --now restic-backup.timer"
+    fi
 
     # Re-enable and start unattended-upgrades and background update timers after package operations complete
     systemctl enable --now unattended-upgrades.service 2> /dev/null || true

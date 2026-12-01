@@ -119,6 +119,30 @@ get_user_home() {
     return 0
 }
 
+#######################################
+# Detects whether the current process is running inside a container (Docker/LXC).
+# Globals:
+#   None
+# Arguments:
+#   None
+# Returns:
+#   0 if running inside a container, 1 on a real host/VM
+#######################################
+is_container_env() {
+    if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
+        return 0
+    fi
+    if command -v systemd-detect-virt &> /dev/null; then
+        if systemd-detect-virt --container --quiet 2> /dev/null; then
+            return 0
+        fi
+    fi
+    if [[ -r /proc/1/cgroup ]] && grep -qE '(docker|lxc|kubepods|containerd)' /proc/1/cgroup 2> /dev/null; then
+        return 0
+    fi
+    return 1
+}
+
 # ------------------------------------------------------------------------------
 # Backup Subsystem
 # ------------------------------------------------------------------------------
@@ -415,6 +439,20 @@ validate_config() {
     RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
     DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
     TEST_EXTERNAL_DNS_IP="${TEST_EXTERNAL_DNS_IP:-${DEFAULT_TEST_EXTERNAL_DNS_IP}}"
+    ALLOW_PASSWORDLESS_SUDO="${ALLOW_PASSWORDLESS_SUDO:-${DEFAULT_ALLOW_PASSWORDLESS_SUDO}}"
+    if [[ "${ALLOW_PASSWORDLESS_SUDO}" != "true" && "${ALLOW_PASSWORDLESS_SUDO}" != "false" ]]; then
+        log_fatal "ALLOW_PASSWORDLESS_SUDO must be 'true' or 'false' (got '${ALLOW_PASSWORDLESS_SUDO}')."
+    fi
+
+    SSH_ALLOW_TCP_FORWARDING="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
+    case "${SSH_ALLOW_TCP_FORWARDING}" in
+        true) SSH_ALLOW_TCP_FORWARDING="yes" ;;
+        false) SSH_ALLOW_TCP_FORWARDING="no" ;;
+        yes | no) ;;
+        *)
+            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'yes' or 'no' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            ;;
+    esac
 
     log_success "Configuration validation passed successfully."
 }
@@ -505,12 +543,65 @@ get_external_tcp_port_owner() {
     ' <<< "${ss_output}"
 }
 
+#######################################
+# Applies idempotent UFW rules blocking outbound plaintext DNS (port 53) on WAN
+# while allowing configured DoH bootstrap resolvers and optional cloud DNS IP.
+# Globals:
+#   DOH_BOOTSTRAP_RESOLVERS, DEFAULT_BOOTSTRAP_RESOLVERS, ALLOW_CLOUD_DNS_IP,
+#   PORT_DNS_PLAINTEXT
+# Arguments:
+#   Optional WAN interface name (auto-detected if omitted)
+#######################################
+apply_doh_egress_ufw_rules() {
+    local wan_iface="${1:-}"
+    if [[ -z "${wan_iface}" ]]; then
+        wan_iface="$(detect_wan_interface)"
+    fi
+
+    local bootstrap_list="${DOH_BOOTSTRAP_RESOLVERS:-${DEFAULT_BOOTSTRAP_RESOLVERS}}"
+
+    # Remove existing matching rules first to keep repeated phase runs idempotent
+    ufw delete deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+    ufw delete deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+
+    for resolver in ${bootstrap_list//,/ }; do
+        local res_ip="${resolver%%:*}"
+        [[ -z "${res_ip}" ]] && continue
+        ufw delete allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+        ufw delete allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+    done
+
+    if [[ -n "${ALLOW_CLOUD_DNS_IP:-}" ]]; then
+        ufw delete allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+        ufw delete allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+    fi
+
+    # Add deny-out rules first so subsequent 'ufw insert 1' rules always have rule #1 present
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
+
+    for resolver in ${bootstrap_list//,/ }; do
+        local res_ip="${resolver%%:*}"
+        [[ -z "${res_ip}" ]] && continue
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
+    done
+
+    if [[ -n "${ALLOW_CLOUD_DNS_IP:-}" ]]; then
+        log_info "Allowing plaintext DNS egress exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow Cloud DNS" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow Cloud DNS" 2> /dev/null || true
+    fi
+
+    ufw reload
+}
+
 # ------------------------------------------------------------------------------
 # DNS Resilience & Cross-Distro Mirror Fallback Helpers
 # ------------------------------------------------------------------------------
 ensure_functional_dns() {
     local dns_healthy=true
-    local resolv_conf="/etc/resolv.conf"
+    local resolv_conf="${1:-/etc/resolv.conf}"
 
     # Check if /etc/resolv.conf is pointing to loopback while dnscrypt-proxy is NOT active
     if grep -Eq '^[[:space:]]*nameserver[[:space:]]+(127\.0\.0\.1|::1)\b' "${resolv_conf}" 2> /dev/null; then
@@ -586,8 +677,11 @@ wait_for_apt_lock() {
     fi
 
     local max_wait="${1:-${APT_LOCK_TIMEOUT_SEC:-60}}"
+    local extended_wait
+    extended_wait=$((max_wait + APT_LOCK_GRACE_TIMEOUT_SEC))
     local waited=0
     local sleep_step=2
+    local grace_signaled=false
 
     while true; do
         local lock_held=false
@@ -604,12 +698,15 @@ wait_for_apt_lock() {
             break
         fi
 
-        if ((waited >= max_wait)); then
-            log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Stopping background update services..."
+        if ((waited >= extended_wait)); then
+            log_fatal "Timed out after ${extended_wait}s waiting for apt/dpkg locks to clear; aborting to prevent dpkg database corruption."
+        fi
+
+        if ((waited >= max_wait)) && [[ "${grace_signaled}" == "false" ]]; then
+            log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Gracefully stopping background update services (SIGTERM)..."
             systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2> /dev/null || true
-            pkill -9 -f "unattended-upgrade" 2> /dev/null || true
-            sleep 1
-            break
+            pkill -TERM -f "unattended-upgrade" 2> /dev/null || true
+            grace_signaled=true
         fi
 
         if ((waited == 0)); then

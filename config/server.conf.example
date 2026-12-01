@@ -86,6 +86,12 @@ SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
 # Root login will be completely disabled.
 TARGET_ADMIN_USER="secadmin"
 
+# Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER.
+# SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password.
+# Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required
+# (or ensure TARGET_ADMIN_USER has an interactive password configured).
+ALLOW_PASSWORDLESS_SUDO="false"
+
 # Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER.
 # Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead.
 # Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation"
@@ -99,6 +105,10 @@ TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
 # MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999).
 # Recommended values: 2222, 5022, 52222
 TARGET_SSH_PORT=2222
+
+# Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes").
+# Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed.
+SSH_ALLOW_TCP_FORWARDING="no"
 
 # System FQDN hostname.
 # Examples: "web01.example.com", "gateway.infra.internal"

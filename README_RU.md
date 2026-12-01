@@ -71,10 +71,12 @@ linux-hardening-setup/
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted `sudo` (if only `root` exists). Root login will be completely disabled. |
+| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
+| `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
@@ -101,7 +103,7 @@ linux-hardening-setup/
   - `SSH_PORT`: Порт подключения SSH для повторных запусков.
   - `INITIAL_USER`: Пользователь для первичного подключения (`ubuntu`, `root` или существующий sudo-администратор).
   - `INITIAL_AUTH_METHOD`: Метод аутентификации (`key`, `password`, `key_with_passphrase`).
-  - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (sudo без пароля, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`). Как удаленный деплой (`deploy.sh`), так и локальная установка (`setup.sh`) строго соблюдают это правило разрешения.
+  - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (настраиваемый sudo через `ALLOW_PASSWORDLESS_SUDO`, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`). Как удаленный деплой (`deploy.sh`), так и локальная установка (`setup.sh`) строго соблюдают это правило разрешения.
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
   - `PRIMARY_DOMAIN`: Основной домен для Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Внутренний адрес бэкенда (по умолчанию `127.0.0.1`).
@@ -183,6 +185,7 @@ sudo ./setup.sh --help
 | `deploy.sh` | `--verify` | Запуск верификационного набора тестов на целевом сервере |
 | `deploy.sh` | `--phase <1-6>` | Выполнение только одной указанной фазы удаленно |
 | `deploy.sh` | `--rollback <дир>`| Выполнить откат на удаленном сервере из каталога бэкапа |
+| `deploy.sh` | `--reset-host-keys`| Удалить устаревшие записи `~/.ssh/known_hosts` для целевого хоста перед подключением |
 | `deploy.sh` | `--help` | Показать справку по доступным параметрам |
 | `setup.sh` | `--config <путь>` | Путь к внешнему конфигурационному файлу `server.conf` |
 | `setup.sh` | `--dry-run` | Имитация установки и рендеринга шаблонов |
@@ -212,18 +215,18 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 7. Автоматизированная верификация (`lib/verify.sh`)
 
-После завершения настройки автоматически проверяются 12 доменов безопасности:
+После завершения настройки автоматически проверяются 12 доменов безопасности со строгими статусами `PASS` / `WARN` / `FAIL` (возврат `EXIT_ERR_SECURITY` при наличии хотя бы одного `FAIL`):
 1. **Сетевые порты**: Закрыт стандартный порт 22, открыты только 80, 443 и `TARGET_SSH_PORT`.
-2. **Конфигурация OpenSSH**: Проверка `sshd -T` (`PermitRootLogin no`, `PasswordAuthentication no`).
-3. **Межсетевой экран**: Активность UFW с политикой запрета входящего трафика по умолчанию.
+2. **Конфигурация OpenSSH**: Проверка `sshd -T` (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowTcpForwarding`, `LogLevel VERBOSE`, современные алгоритмы Kex/Ciphers/MACs через `00-hardening.conf`).
+3. **Межсетевой экран**: Активность UFW с политикой запрета входящего трафика по умолчанию (повторный изолированный запуск `--phase 3` автоматически сохраняет правила исходящей блокировки 53 порта из Фазы 5).
 4. **Исходящий DoH и блокировка 53 порта**: Запросы `dig @127.0.0.1` проходят, открытые `dig @8.8.8.8` на WAN блокируются.
 5. **Параметры ядра sysctl**: Проверка `tcp_syncookies`, `kptr_restrict`, `bbr`, `rp_filter`.
 6. **Мандатный контроль доступа**: Активность AppArmor в режиме enforcing.
-7. **Nginx Reverse Proxy**: Успешный синтаксис `nginx -t`, песочница systemd и современный TLS.
-8. **Fail2ban**: Статус джейлов с бэкендом `systemd`.
+7. **Nginx Reverse Proxy**: Успешный синтаксис `nginx -t`, песочница systemd, защита от Host-header injection и современный ECDHE TLS.
+8. **Fail2ban**: Статус джейлов (бэкенд `systemd` для `sshd`, файловый мониторинг логов для Nginx).
 9. **Подсистема аудита**: Правила `auditctl` для отслеживания изменений учетных записей.
-10. **Целостность бэкапа**: Проверка архива и `manifest.log`.
-11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы `sudo`, файла sudoers, ключей SSH и ограничений root.
+10. **Целостность бэкапа и готовность Restic**: Проверка `manifest.log` и готовности Restic/таймера (откладывает запуск таймера с инструкцией при отсутствии `/etc/restic/password`; поддерживает оповещения через `RESTIC_FAILURE_WEBHOOK_URL`).
+11. **Управление доступом (IAM)**: Проверка учетной записи администратора, группы `sudo`, файла sudoers (`ALLOW_PASSWORDLESS_SUDO`), ключей SSH и ограничений root.
 12. **Аудит соответствия Lynis**: Быстрая проверка безопасности.
 
 ---

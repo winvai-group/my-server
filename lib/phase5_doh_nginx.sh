@@ -41,15 +41,37 @@ run_phase5_doh_nginx() {
         local tmp_doh_dir="/tmp/dnscrypt-install-$$"
         mkdir -p "${tmp_doh_dir}"
         local arch="x86_64"
+        local expected_sha256="${DNSCRYPT_SHA256_X86_64}"
         case "$(uname -m)" in
-            x86_64 | amd64) arch="x86_64" ;;
-            aarch64 | arm64) arch="arm64" ;;
-            armv7l | armhf) arch="arm" ;;
-            i386 | i686) arch="i386" ;;
+            x86_64 | amd64)
+                arch="x86_64"
+                expected_sha256="${DNSCRYPT_SHA256_X86_64}"
+                ;;
+            aarch64 | arm64)
+                arch="arm64"
+                expected_sha256="${DNSCRYPT_SHA256_ARM64}"
+                ;;
+            armv7l | armhf)
+                arch="arm"
+                expected_sha256="${DNSCRYPT_SHA256_ARM}"
+                ;;
+            i386 | i686)
+                arch="i386"
+                expected_sha256="${DNSCRYPT_SHA256_I386}"
+                ;;
+            *)
+                log_fatal "Unsupported CPU architecture '$(uname -m)' for upstream dnscrypt-proxy binary."
+                ;;
         esac
         local doh_tar="dnscrypt-proxy-linux_${arch}-${DNSCRYPT_UPSTREAM_VERSION}.tar.gz"
         local doh_url="https://github.com/DNSCrypt/dnscrypt-proxy/releases/download/${DNSCRYPT_UPSTREAM_VERSION}/${doh_tar}"
-        if curl -sSL -f "${doh_url}" -o "${tmp_doh_dir}/${doh_tar}"; then
+        if curl -sSL -f --max-time "${APT_LOCK_TIMEOUT_SEC}" --connect-timeout "${CONNECT_TIMEOUT_SEC}" "${doh_url}" -o "${tmp_doh_dir}/${doh_tar}"; then
+            if ! printf '%s  %s\n' "${expected_sha256}" "${tmp_doh_dir}/${doh_tar}" | sha256sum -c - &> /dev/null; then
+                rm -rf "${tmp_doh_dir}"
+                log_fatal "SHA-256 verification failed for ${doh_tar} downloaded from ${doh_url}!"
+            fi
+            log_success "SHA-256 checksum verified for ${doh_tar}."
+
             tar -xzf "${tmp_doh_dir}/${doh_tar}" -C "${tmp_doh_dir}"
             mkdir -p /usr/local/bin /usr/sbin /etc/dnscrypt-proxy
             cp -f "${tmp_doh_dir}/linux-${arch}/dnscrypt-proxy" /usr/local/bin/dnscrypt-proxy
@@ -69,6 +91,18 @@ Type=simple
 ExecStart=/usr/local/bin/dnscrypt-proxy -config /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 Restart=always
 RestartSec=5s
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StateDirectory=dnscrypt-proxy
+CacheDirectory=dnscrypt-proxy
 
 [Install]
 WantedBy=multi-user.target
@@ -77,6 +111,7 @@ EOF
                 systemctl daemon-reload
             fi
         else
+            rm -rf "${tmp_doh_dir}"
             log_fatal "Failed to download upstream dnscrypt-proxy release from ${doh_url}"
         fi
         rm -rf "${tmp_doh_dir}"
@@ -198,23 +233,7 @@ EOF
 
     # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
     log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
-
-    # Allow bootstrap resolvers for initial DoH TLS bootstrap
-    for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
-        local res_ip="${resolver%%:*}"
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
-    done
-
-    if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
-        log_info "Allowing exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2> /dev/null || true
-        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2> /dev/null || true
-    fi
-
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
-    ufw reload
+    apply_doh_egress_ufw_rules "${wan_iface}"
     log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
 
     # --------------------------------------------------------------------------

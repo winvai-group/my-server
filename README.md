@@ -71,10 +71,12 @@ linux-hardening-setup/
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted `sudo` (if only `root` exists). Root login will be completely disabled. |
+| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
+| `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
@@ -101,7 +103,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `SSH_PORT`: Connection SSH port for repeat runs.
   - `INITIAL_USER`: Initial access username (`ubuntu`, `root`, or existing sudo account).
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
-  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (passwordless sudo, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
+  - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (configurable sudo via `ALLOW_PASSWORDLESS_SUDO`, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
   - `PRIMARY_DOMAIN`: Primary domain served by Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Internal backend reverse proxy address (default: `127.0.0.1`).
@@ -183,6 +185,7 @@ sudo ./setup.sh --help
 | `deploy.sh` | `--verify` | Run automated compliance verification test suite on target server |
 | `deploy.sh` | `--phase <1-6>` | Execute a single hardening phase remotely |
 | `deploy.sh` | `--rollback <dir>`| Rollback changes using remote backup snapshot directory |
+| `deploy.sh` | `--reset-host-keys`| Remove stale `~/.ssh/known_hosts` entries for the target host before connecting |
 | `deploy.sh` | `--help` | Display usage instructions and available flags |
 | `setup.sh` | `--config <path>` | Path to external `server.conf` configuration file |
 | `setup.sh` | `--dry-run` | Simulate setup and template rendering without modifying system |
@@ -213,18 +216,18 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 7. Automated Verification Suite (`lib/verify.sh`)
 
-Post-hardening compliance is automatically validated across 12 critical security domains:
+Post-hardening compliance is automatically validated across 12 critical security domains using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
-2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`).
-3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny.
+2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowTcpForwarding`, `LogLevel VERBOSE`, and modern Kex/Ciphers/MACs via `00-hardening.conf`).
+3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny (isolated `--phase 3` re-runs automatically preserve Phase 5 DoH port-53 egress rules when active).
 4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8 example.com`) are dropped on WAN.
 5. **Kernel Parameters**: Confirms `tcp_syncookies`, `kptr_restrict`, `bbr`, and `rp_filter`.
 6. **MAC Security**: Confirms AppArmor enabled/enforcing status.
-7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, and modern TLS.
-8. **Fail2ban**: Validates jail status with `backend = systemd`.
+7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS.
+8. **Fail2ban**: Validates jail status (`systemd` backend for `sshd`, file-based log monitoring for Nginx).
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
-10. **Backup Integrity**: Confirms snapshot and manifest validity.
-11. **Identity & Access Management (IAM)**: Validates administrator account existence, group membership, passwordless sudo drop-in, authorized SSH keys, and root baseline security.
+10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts).
+11. **Identity & Access Management (IAM)**: Validates administrator account existence, group membership, sudoers drop-in (`ALLOW_PASSWORDLESS_SUDO`), authorized SSH keys, and root baseline security.
 12. **Lynis Compliance Audit**: Automated quick security assessment.
 
 ---

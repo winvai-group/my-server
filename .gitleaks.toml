@@ -7,6 +7,5 @@
 description = "Repository operational file allowlist"
 paths = [
   '''^coverage/''',
-  '''^id_.*''',
-  '''^config/server\.conf$'''
+  '''^id_.*'''
 ]

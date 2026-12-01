@@ -22,9 +22,14 @@ source "${LIB_DIR}/common.sh"
 build_nginx_catchall_ssl_block() {
     local ssl_cert_path="$1"
     local ssl_key_path="$2"
+    local nginx_ver_override="${3:-}"
     local nginx_ver nginx_major nginx_minor nginx_patch
 
-    nginx_ver="$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)"
+    if [[ -n "${nginx_ver_override}" ]]; then
+        nginx_ver="${nginx_ver_override}"
+    else
+        nginx_ver="$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)"
+    fi
     nginx_major="$(echo "${nginx_ver}" | cut -d. -f1)"
     nginx_minor="$(echo "${nginx_ver}" | cut -d. -f2)"
     nginx_patch="$(echo "${nginx_ver}" | cut -d. -f3)"
@@ -37,6 +42,83 @@ build_nginx_catchall_ssl_block() {
         log_info "Nginx version ${nginx_ver:-unknown} (< 1.19.4) detected: configuring certificate fallback with return 444." >&2
         printf '    ssl_certificate %s;\n    ssl_certificate_key %s;\n    return 444;' "${ssl_cert_path}" "${ssl_key_path}"
     fi
+}
+
+#######################################
+# Checks whether Nginx supports the standalone 'http2 on;' directive (>= 1.25.1).
+# Arguments:
+#   Optional Nginx version string override (for testing)
+# Returns:
+#   0 if standalone 'http2 on;' is supported, 1 otherwise
+#######################################
+nginx_supports_http2_directive() {
+    local nginx_ver="${1:-}"
+    if [[ -z "${nginx_ver}" ]]; then
+        nginx_ver="$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)"
+    fi
+    local nginx_major nginx_minor nginx_patch
+    nginx_major="$(echo "${nginx_ver}" | cut -d. -f1)"
+    nginx_minor="$(echo "${nginx_ver}" | cut -d. -f2)"
+    nginx_patch="$(echo "${nginx_ver}" | cut -d. -f3)"
+    nginx_patch="${nginx_patch:-0}"
+
+    if [[ -n "${nginx_major}" && -n "${nginx_minor}" ]] \
+        && ((nginx_major > 1 || (nginx_major == 1 && nginx_minor >= 26) || (nginx_major == 1 && nginx_minor == 25 && nginx_patch >= 1))); then
+        return 0
+    fi
+    return 1
+}
+
+#######################################
+# Renders Nginx HTTP and HTTPS site virtual host templates to target paths.
+# Arguments:
+#   HTTP site output path
+#   HTTPS site output path
+#   SSL certificate path
+#   SSL private key path
+#   Optional Nginx version override (for testing)
+#######################################
+render_nginx_site_configs() {
+    local site_http_target="$1"
+    local site_https_target="$2"
+    local ssl_cert_path="$3"
+    local ssl_key_path="$4"
+    local nginx_ver_override="${5:-}"
+
+    local site_http_content
+    site_http_content="$(< "${LIB_DIR}/../templates/nginx/site-http.conf.template")"
+    site_http_content="${site_http_content//\{\{PORT_HTTP\}\}/${PORT_HTTP}}"
+    site_http_content="${site_http_content//\{\{PRIMARY_DOMAIN\}\}/${PRIMARY_DOMAIN}}"
+    site_http_content="${site_http_content//\{\{ADDITIONAL_DOMAINS\}\}/${ADDITIONAL_DOMAINS}}"
+    printf '%s\n' "${site_http_content}" > "${site_http_target}"
+
+    local catchall_ssl_block
+    catchall_ssl_block="$(build_nginx_catchall_ssl_block "${ssl_cert_path}" "${ssl_key_path}" "${nginx_ver_override}")"
+
+    local http2_listen_opt=""
+    local http2_directive=""
+    if nginx_supports_http2_directive "${nginx_ver_override}"; then
+        http2_directive="    http2 on;"
+    else
+        http2_listen_opt=" http2"
+    fi
+
+    local site_https_content
+    site_https_content="$(< "${LIB_DIR}/../templates/nginx/site-https.conf.template")"
+    site_https_content="${site_https_content//\{\{PORT_HTTPS\}\}/${PORT_HTTPS}}"
+    site_https_content="${site_https_content//\{\{NGINX_HTTP2_LISTEN_OPT\}\}/${http2_listen_opt}}"
+    site_https_content="${site_https_content//\{\{NGINX_HTTP2_DIRECTIVE\}\}/${http2_directive}}"
+    site_https_content="${site_https_content//\{\{PRIMARY_DOMAIN\}\}/${PRIMARY_DOMAIN}}"
+    site_https_content="${site_https_content//\{\{ADDITIONAL_DOMAINS\}\}/${ADDITIONAL_DOMAINS}}"
+    site_https_content="${site_https_content//\{\{SSL_CERT_PATH\}\}/${ssl_cert_path}}"
+    site_https_content="${site_https_content//\{\{SSL_KEY_PATH\}\}/${ssl_key_path}}"
+    site_https_content="${site_https_content//\{\{NGINX_BURST_GENERAL\}\}/${NGINX_BURST_GENERAL}}"
+    site_https_content="${site_https_content//\{\{NGINX_CONN_PER_IP\}\}/${NGINX_CONN_PER_IP}}"
+    site_https_content="${site_https_content//\{\{NGINX_BACKEND_HOST\}\}/${NGINX_BACKEND_HOST}}"
+    site_https_content="${site_https_content//\{\{NGINX_BACKEND_PORT\}\}/${NGINX_BACKEND_PORT}}"
+    site_https_content="${site_https_content//\{\{NGINX_CATCHALL_SSL_DIRECTIVE\}\}/${catchall_ssl_block}}"
+
+    printf '%s\n' "${site_https_content}" > "${site_https_target}"
 }
 
 #######################################
@@ -54,7 +136,7 @@ build_nginx_catchall_ssl_block() {
 configure_nginx_reverse_proxy() {
     log_info "Configuring hardened Nginx reverse proxy..."
 
-    # Clean default directives from main nginx.conf and tune worker capacity (CVE-2026-123633)
+    # Clean default directives from main nginx.conf and tune worker connection capacity
     local main_nginx_conf="/etc/nginx/nginx.conf"
     if [[ -f "${main_nginx_conf}" ]]; then
         backup_config_file "${main_nginx_conf}"
@@ -174,26 +256,7 @@ EOF
     backup_config_file "${site_http_target}"
     backup_config_file "${site_https_target}"
 
-    sed -e "s|{{PORT_HTTP}}|${PORT_HTTP}|g" \
-        "${LIB_DIR}/../templates/nginx/site-http.conf.template" > "${site_http_target}"
-
-    local catchall_ssl_block
-    catchall_ssl_block="$(build_nginx_catchall_ssl_block "${ssl_cert_path}" "${ssl_key_path}")"
-
-    local site_https_content
-    site_https_content="$(< "${LIB_DIR}/../templates/nginx/site-https.conf.template")"
-    site_https_content="${site_https_content//\{\{PORT_HTTPS\}\}/${PORT_HTTPS}}"
-    site_https_content="${site_https_content//\{\{PRIMARY_DOMAIN\}\}/${PRIMARY_DOMAIN}}"
-    site_https_content="${site_https_content//\{\{ADDITIONAL_DOMAINS\}\}/${ADDITIONAL_DOMAINS}}"
-    site_https_content="${site_https_content//\{\{SSL_CERT_PATH\}\}/${ssl_cert_path}}"
-    site_https_content="${site_https_content//\{\{SSL_KEY_PATH\}\}/${ssl_key_path}}"
-    site_https_content="${site_https_content//\{\{NGINX_BURST_GENERAL\}\}/${NGINX_BURST_GENERAL}}"
-    site_https_content="${site_https_content//\{\{NGINX_CONN_PER_IP\}\}/${NGINX_CONN_PER_IP}}"
-    site_https_content="${site_https_content//\{\{NGINX_BACKEND_HOST\}\}/${NGINX_BACKEND_HOST}}"
-    site_https_content="${site_https_content//\{\{NGINX_BACKEND_PORT\}\}/${NGINX_BACKEND_PORT}}"
-    site_https_content="${site_https_content//\{\{NGINX_CATCHALL_SSL_DIRECTIVE\}\}/${catchall_ssl_block}}"
-
-    echo "${site_https_content}" > "${site_https_target}"
+    render_nginx_site_configs "${site_http_target}" "${site_https_target}" "${ssl_cert_path}" "${ssl_key_path}"
 
     if [[ "${enable_http_site}" == "true" ]]; then
         ln -sf "${site_http_target}" /etc/nginx/sites-enabled/
@@ -240,6 +303,10 @@ EOF
         [[ "${enable_http_site}" == "true" ]] && active_ports+=("${PORT_HTTP}")
         [[ "${enable_https_site}" == "true" ]] && active_ports+=("${PORT_HTTPS}")
         log_success "Nginx reverse proxy active and validated on port(s): ${active_ports[*]}."
+
+        if systemctl is-active --quiet fail2ban 2> /dev/null; then
+            systemctl restart fail2ban 2> /dev/null || true
+        fi
     else
         log_warn "Both ports ${PORT_HTTP} and ${PORT_HTTPS} are occupied by external services. Deferring nginx.service startup."
         systemctl stop nginx 2> /dev/null || true

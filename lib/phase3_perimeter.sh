@@ -26,6 +26,13 @@ run_phase3_perimeter() {
             -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" ufw
     fi
 
+    # Detect whether Phase 5 DoH egress rules are already active so isolated --phase 3 re-runs preserve them
+    local preserve_doh_egress=false
+    if ufw status 2> /dev/null | grep -qE "${PORT_DNS_PLAINTEXT}/(udp|tcp)[[:space:]]+DENY OUT" \
+        || systemctl is-active --quiet dnscrypt-proxy 2> /dev/null; then
+        preserve_doh_egress=true
+    fi
+
     # Reset / default policy
     ufw --force reset > /dev/null 2>&1 || true
     ufw default deny incoming
@@ -50,6 +57,10 @@ run_phase3_perimeter() {
     # Enable UFW
     log_info "Enabling UFW with strict perimeter rules..."
     ufw --force enable
+    if [[ "${preserve_doh_egress}" == "true" ]]; then
+        log_info "Preserving active Phase 5 DoH plaintext DNS egress block rules..."
+        apply_doh_egress_ufw_rules
+    fi
     log_success "UFW active with strict 3-port configuration."
 
     # --------------------------------------------------------------------------
@@ -82,9 +93,13 @@ run_phase3_perimeter() {
 
     chmod "${PERM_PUBLIC_CONFIG}" "${jail_conf}"
 
+    # Ensure Nginx log paths exist before Fail2ban starts file-backed Nginx jails
+    mkdir -p /var/log/nginx
+    touch /var/log/nginx/error.log /var/log/nginx/access.log
+
     systemctl enable fail2ban
     systemctl restart fail2ban
-    log_success "Fail2ban configured and restarted with systemd backend."
+    log_success "Fail2ban configured and restarted (systemd backend for sshd, file backend for Nginx)."
 
     # --------------------------------------------------------------------------
     # 3. Socket Audit for Internal Bindings

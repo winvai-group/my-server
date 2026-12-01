@@ -59,7 +59,7 @@ run_style_tests() {
 
         # Test 5: Prohibition of 'eval' keyword (Google Style Guide: 'eval is evil. Avoid eval.')
         local eval_count
-        eval_count="$(grep -cE '^[[:space:]]*eval[[:space:]]+' "${script_path}" || true)"
+        eval_count="$(grep -vE '^[[:space:]]*#' "${script_path}" | grep -cE '(^|[[:space:];|&!{(])eval[[:space:]]+' || true)"
         assert_equals 0 "${eval_count}" \
             "${rel_path}: Zero 'eval' keyword usage (Google Style: Avoid eval)"
 
