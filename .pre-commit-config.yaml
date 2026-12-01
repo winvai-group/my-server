@@ -1,0 +1,67 @@
+# ==============================================================================
+# .pre-commit-config.yaml
+# Pre-commit framework configuration (Tier 2 DX & DevSecOps guardrails)
+# ==============================================================================
+default_stages: [pre-commit]
+fail_fast: true
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: trailing-whitespace
+        exclude: '\.md$'
+
+  - repo: https://github.com/koalaman/shellcheck-precommit
+    rev: 99470f5e12208ff0fb17ab81c3c494f7620a1d8d  # v0.11.0
+    hooks:
+      - id: shellcheck
+        args: ["-x", "-e", "SC1090,SC1091"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: cba56bcde1fdd01c1deb3f945e69764c291a6530  # v1.38.0
+    hooks:
+      - id: yamllint
+        args: ["-c", ".yamllint.yml"]
+
+  - repo: local
+    hooks:
+      - id: shfmt-check
+        name: Check shell formatting (shfmt)
+        entry: .agents/scripts/format-code.sh --check
+        language: system
+        pass_filenames: false
+        types: [shell]
+
+      - id: audit-magic-numbers
+        name: Audit Zero Magic Numbers invariant
+        entry: .agents/scripts/audit-magic-numbers.sh
+        language: system
+        pass_filenames: false
+
+      - id: audit-doc-sync
+        name: Audit README.md / README_RU.md synchronization
+        entry: .agents/scripts/audit-doc-sync.sh
+        language: system
+        pass_filenames: false
+
+      - id: audit-github
+        name: Audit GitHub repository standards
+        entry: .agents/scripts/audit-github.sh
+        language: system
+        pass_filenames: false

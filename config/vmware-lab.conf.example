@@ -1,0 +1,75 @@
+# ==============================================================================
+# linux-hardening-setup: VMware Lab & Matrix Configuration Template
+# File: config/vmware-lab.conf.example
+#
+# INSTRUCTIONS:
+# 1. Copy this file to 'config/vmware-lab.conf':
+#    cp config/vmware-lab.conf.example config/vmware-lab.conf
+# 2. Adjust all paths, clone targets, IPs, and credentials for your VMware lab.
+# 3. Restrict permissions:
+#    chmod 600 config/vmware-lab.conf
+#
+# NOTE: 'config/vmware-lab.conf' is git-ignored to prevent credential exposure.
+# ==============================================================================
+
+# ==============================================================================
+# SECTION 1: VMware Workstation Control & Network Preferences
+# Used by .agents/scripts/run-vmware-matrix.sh and lib/vmware_ctl.sh.
+# ==============================================================================
+
+# Path to VMware Workstation vmrun.exe binary (WSL2 mount path).
+VMRUN_BIN="/mnt/c/Program Files/VMware/VMware Workstation/vmrun.exe"
+
+# Windows base directory containing VMware VM folders (backslashes for vmrun.exe).
+VMWARE_VM_ROOT_WIN="C:\\Users\\PLACEHOLDER_USER\\Documents\\Virtual Machines"
+
+# Preferred network route from WSL2 to VMware guests:
+# - "nat": Try NAT IP first, then host-only IP.
+# - "host_only": Try host-only IP first, then NAT IP.
+# - "auto": Try NAT, host-only, then vmrun getGuestIPAddress.
+VMWARE_NETWORK_MODE="auto"
+
+# Baseline snapshot name used when --snapshot-revert mode is selected.
+VMWARE_BASELINE_SNAPSHOT="clean-baseline"
+
+# Maximum wait timeout (seconds) for VM boot + SSH port availability.
+VMWARE_BOOT_TIMEOUT_SEC=180
+
+# Maximum wait timeout (seconds) for graceful VM shutdown (soft stop).
+VMWARE_STOP_TIMEOUT_SEC=60
+
+
+# ==============================================================================
+# SECTION 2: Target Hardening Profile Applied During VMware Tests
+# Passed into temporary config files generated from config/server.conf.example.
+# ==============================================================================
+
+# Dedicated non-root administrator account used when target OS only has root.
+VMWARE_TARGET_ADMIN_USER="secadmin"
+
+# Hardened SSH port configured by setup.sh during E2E tests.
+VMWARE_TARGET_SSH_PORT=2222
+
+# Local operator SSH public key authorized on hardened VMware clones.
+VMWARE_TARGET_ADMIN_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+
+# Domain suffix appended to clone hostname for PRIMARY_DOMAIN in test configs.
+VMWARE_PRIMARY_DOMAIN_SUFFIX="lab.example.invalid"
+
+
+# ==============================================================================
+# SECTION 3: 2 Canonical Ubuntu LTS VMware Test Targets & CD Target
+# Format: "os_id|golden_template|clone_name|user|password|host_only_ip|nat_ip|priv_esc"
+# - priv_esc: "none" (when user=root), "sudo_password", or "sudo_nopasswd"
+# - SAFETY RULE: golden_template is ONLY used for Full Clone creation;
+#                clone_name MUST start with "clone-".
+# ==============================================================================
+
+# 2 canonical Ubuntu LTS test clones executed sequentially (strictly 1 running VM at a time).
+VMWARE_TEST_TARGETS=(
+    "ubuntu-24.04|test-u2404ser64b|clone-test-u2404ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.10|198.51.100.10|sudo_password"
+    "ubuntu-26.04|test-u2604ser64b|clone-test-u2604ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.11|198.51.100.11|sudo_password"
+)
+
+# Content Delivery (CD) target deployed after release gatekeeper passes on 'main'.
+VMWARE_CD_TARGET="ubuntu-26.04|dev-u2604ser64b|clone-dev-u2604ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.20|198.51.100.20|sudo_password"

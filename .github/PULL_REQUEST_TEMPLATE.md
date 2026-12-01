@@ -1,25 +1,26 @@
 ## Description
 Provide a concise explanation of the changes introduced in this pull request and the problem they solve.
 
-## Type of Change
-- [ ] Bug fix (non-breaking change fixing an issue)
-- [ ] New feature (non-breaking change adding functionality or OS support)
-- [ ] Hardening enhancement (alignment with CIS / NIST benchmark updates)
-- [ ] Documentation update (README.md, README_RU.md, runbooks)
+## Target Branch & Type of Change
+- [ ] **Integration PR (`worktree/*` -> `develop`)** — Squash & Merge, auto-delete source branch
+- [ ] **Release Promotion PR (`develop` -> `main`)** — Merge Commit, requires 2/2 Docker + 2/2 VMware Gatekeeper PASS
+- [ ] **Hotfix PR (`hotfix/*` -> `main`)** — Requires full verification and backport PR into `develop`
 
-## Production Invariants & Pre-Commit Checklist
-- [ ] **Zero Magic Numbers**: Verified zero hardcoded IPs, ports, accounts, or magic numbers (`.agents/scripts/audit-magic-numbers.sh` passes).
-- [ ] **Documentation Sync**: Both `README.md` and `README_RU.md` have been updated and synchronized (`.agents/scripts/audit-doc-sync.sh` passes).
-- [ ] **GitHub Readiness**: Repository standards verified (`.agents/scripts/audit-github.sh` passes).
-- [ ] **OS Compatibility Matrix Tested**:
-  - [ ] Ubuntu 22.04 LTS
-  - [ ] Ubuntu 24.04 LTS
-  - [ ] Ubuntu 26.04 LTS
-  - [ ] Debian 11 (Bullseye)
-  - [ ] Debian 12 (Bookworm)
-  - [ ] Debian 13 (Trixie)
-  - [ ] AlmaLinux 9
-  - [ ] AlmaLinux 10.2
-  - [ ] CentOS Stream 9
-  - [ ] Fedora 45+
-- [ ] **Gatekeeper Clearance**: Verified clearance via `.agents/scripts/gatekeeper-main.sh`.
+### Change Category
+- [ ] Bug fix (non-breaking change fixing an issue)
+- [ ] New feature (non-breaking change adding functionality or Ubuntu hardening improvement)
+- [ ] Hardening enhancement (alignment with CIS / NIST benchmark updates)
+- [ ] CI/CD, governance, or documentation update (`README.md`, `README_RU.md`, runbooks)
+
+## Production Invariants & Integration Checklist (`-> develop`)
+- [ ] **Zero Magic Numbers**: `.agents/scripts/audit-magic-numbers.sh` passes (zero hardcoded IPs, ports, accounts, passwords).
+- [ ] **Documentation Sync**: Both `README.md` and `README_RU.md` updated and synchronized (`.agents/scripts/audit-doc-sync.sh` passes).
+- [ ] **Lint & Unit Tests**: `make lint`, `make test`, and `make audit-secrets` pass cleanly.
+- [ ] **Ubuntu 24.04 & 26.04 Docker Smoke & Unit Gate** (automated in GitHub Actions `CI Quality Gate`).
+
+## Release Promotion Checklist (`-> main` only)
+- [ ] **VMware Sequential E2E Verified** (clean `clone-test-*` VMs, 1 VM at a time, `deploy.sh` + `--verify`):
+  - [ ] `ubuntu-24.04` (`clone-test-u2404ser64b`)
+  - [ ] `ubuntu-26.04` (`clone-test-u2604ser64b`)
+- [ ] **Release Metadata**: `VERSION` and `CHANGELOG.md` updated via `.agents/scripts/release-version.sh`.
+- [ ] **Gatekeeper Clearance**: `.agents/scripts/gatekeeper-main.sh --branch main` returns PASS (`2/2 docker_smoke` + `2/2 real_host_e2e` for active `code_tree_hash`).

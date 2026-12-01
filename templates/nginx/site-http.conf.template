@@ -1,6 +1,7 @@
 # linux-hardening-setup: Port 80 HTTP ACME & Redirection
 # File: /etc/nginx/sites-available/hardening-http.conf
 
+# 1. Default Catch-All Server: Allow ACME challenges, drop unknown Host headers
 server {
     listen {{PORT_HTTP}} default_server;
     listen [::]:{{PORT_HTTP}} default_server;
@@ -13,7 +14,26 @@ server {
         allow all;
     }
 
-    # Redirect all other traffic to HTTPS
+    # Drop requests with unrecognized Host headers to mitigate Host header injection
+    location / {
+        return 444;
+    }
+}
+
+# 2. Known Virtual Host: Redirect each configured domain to its own HTTPS host
+server {
+    listen {{PORT_HTTP}};
+    listen [::]:{{PORT_HTTP}};
+    server_name {{PRIMARY_DOMAIN}} {{ADDITIONAL_DOMAINS}};
+
+    # Allow Let's Encrypt / ACME HTTP-01 challenges
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+        default_type "text/plain";
+        allow all;
+    }
+
+    # Redirect matched known domain traffic to HTTPS (unknown Host headers are dropped above)
     location / {
         return 301 https://$host$request_uri;
     }

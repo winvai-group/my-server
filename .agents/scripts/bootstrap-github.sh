@@ -1,0 +1,317 @@
+#!/bin/bash
+# ==============================================================================
+# .agents/scripts/bootstrap-github.sh
+# Purpose: Idempotently bootstrap GitHub CI/CD governance via GitHub CLI (gh):
+#          create the 'staging' Environment, upload environment secrets/vars
+#          from a local git-ignored config or env vars, and apply branch
+#          protection rules for 'main' and 'develop'.
+# ==============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.agents/scripts/lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+REPO_SLUG=""
+ENV_NAME="staging"
+CONF_FILE=""
+DRY_RUN=false
+SKIP_SECRETS=false
+SKIP_PROTECTION=false
+
+usage() {
+    local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Automate GitHub Environment ('staging') creation, secret/variable upload, and
+branch protection configuration using GitHub CLI ('gh').
+
+Options:
+  -r, --repo <owner/repo>     GitHub repository slug (auto-detected from origin)
+  -e, --env <name>            GitHub Environment name (default: staging)
+  -c, --config <path>         Local git-ignored server.conf to read staging values
+  -n, --dry-run               Preview API and CLI actions without modifying GitHub
+      --skip-secrets          Skip uploading environment secrets and variables
+      --skip-protection       Skip applying branch protection rules
+  -h, --help                  Show this help message
+EOF
+    exit "${exit_code}"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -r | --repo)
+            REPO_SLUG="$2"
+            shift 2
+            ;;
+        -e | --env)
+            ENV_NAME="$2"
+            shift 2
+            ;;
+        -c | --config)
+            CONF_FILE="$2"
+            shift 2
+            ;;
+        -n | --dry-run)
+            DRY_RUN=true
+            shift 1
+            ;;
+        --skip-secrets)
+            SKIP_SECRETS=true
+            shift 1
+            ;;
+        --skip-protection)
+            SKIP_PROTECTION=true
+            shift 1
+            ;;
+        -h | --help)
+            usage "${EXIT_CODE_SUCCESS}"
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            usage "${EXIT_CODE_INVALID_ARGS}"
+            ;;
+    esac
+done
+
+resolve_repo_slug() {
+    local origin_url=""
+    if [[ -n "${REPO_SLUG}" ]]; then
+        return 0
+    fi
+
+    origin_url="$(git -C "${REPO_ROOT}" config --get remote.origin.url 2> /dev/null || true)"
+    if [[ -n "${origin_url}" ]]; then
+        REPO_SLUG="$(echo "${origin_url}" | sed -E 's#(.*github\.com[:/])(.*)(\.git)?$#\2#' | sed 's/\.git$//')"
+    fi
+    if [[ -z "${REPO_SLUG}" ]]; then
+        REPO_SLUG="owner/linux-hardening-setup"
+    fi
+}
+
+expand_conf_path() {
+    local raw_path="$1"
+    raw_path="${raw_path//\$\{HOME\}/${HOME}}"
+    raw_path="${raw_path//\$HOME/${HOME}}"
+    raw_path="${raw_path/#\~/${HOME}}"
+    echo "${raw_path}"
+}
+
+load_conf_defaults() {
+    local conf_path="$1"
+    if [[ ! -f "${conf_path}" ]]; then
+        log_fatal "Configuration file not found: ${conf_path}"
+    fi
+
+    local conf_ssh_user=""
+    local conf_initial_user=""
+    local conf_ssh_port=""
+    local conf_initial_port=""
+    local conf_pubkey_file=""
+
+    # Read operational keys safely without executing arbitrary shell code
+    local key val
+    while IFS='=' read -r key val || [[ -n "${key}" ]]; do
+        [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
+        key="$(echo "${key}" | xargs)"
+        val="${val%%#*}"
+        val="$(echo "${val}" | xargs | sed -e 's/^"//' -e 's/"$//')"
+        case "${key}" in
+            SERVER_IP) STAGING_SERVER_IP="${STAGING_SERVER_IP:-${val}}" ;;
+            SSH_PORT) conf_ssh_port="${val}" ;;
+            INITIAL_SSH_PORT) conf_initial_port="${val}" ;;
+            TARGET_SSH_PORT) STAGING_TARGET_SSH_PORT="${STAGING_TARGET_SSH_PORT:-${val}}" ;;
+            SSH_USER) conf_ssh_user="${val}" ;;
+            INITIAL_USER) conf_initial_user="${val}" ;;
+            TARGET_ADMIN_USER) STAGING_TARGET_ADMIN_USER="${STAGING_TARGET_ADMIN_USER:-${val}}" ;;
+            INITIAL_AUTH_METHOD) STAGING_INITIAL_AUTH_METHOD="${STAGING_INITIAL_AUTH_METHOD:-${val}}" ;;
+            INITIAL_PRIVILEGE_ESCALATION) STAGING_PRIVILEGE_ESCALATION="${STAGING_PRIVILEGE_ESCALATION:-${val}}" ;;
+            INITIAL_PASSWORD) STAGING_INITIAL_PASSWORD="${STAGING_INITIAL_PASSWORD:-${val}}" ;;
+            SUDO_PASSWORD) STAGING_SUDO_PASSWORD="${STAGING_SUDO_PASSWORD:-${val}}" ;;
+            INITIAL_SSH_KEY_PATH) STAGING_SSH_KEY_PATH="${STAGING_SSH_KEY_PATH:-${val}}" ;;
+            TARGET_ADMIN_SSH_PUBKEY) STAGING_ADMIN_PUBKEY="${STAGING_ADMIN_PUBKEY:-${val}}" ;;
+            TARGET_ADMIN_SSH_PUBKEY_FILE) conf_pubkey_file="${val}" ;;
+            PRIMARY_DOMAIN) STAGING_PRIMARY_DOMAIN="${STAGING_PRIMARY_DOMAIN:-${val}}" ;;
+            TARGET_HOSTNAME) STAGING_TARGET_HOSTNAME="${STAGING_TARGET_HOSTNAME:-${val}}" ;;
+            NGINX_BACKEND_HOST) STAGING_NGINX_BACKEND_HOST="${STAGING_NGINX_BACKEND_HOST:-${val}}" ;;
+            NGINX_BACKEND_PORT) STAGING_NGINX_BACKEND_PORT="${STAGING_NGINX_BACKEND_PORT:-${val}}" ;;
+        esac
+    done < "${conf_path}"
+
+    if [[ -z "${STAGING_SSH_PORT:-}" ]]; then
+        STAGING_SSH_PORT="${conf_ssh_port:-${conf_initial_port}}"
+    fi
+    if [[ -z "${STAGING_SSH_USER:-}" ]]; then
+        STAGING_SSH_USER="${conf_ssh_user:-${conf_initial_user}}"
+    fi
+    if [[ -z "${STAGING_ADMIN_PUBKEY:-}" && -n "${conf_pubkey_file}" ]]; then
+        conf_pubkey_file="$(expand_conf_path "${conf_pubkey_file}")"
+        if [[ -f "${conf_pubkey_file}" ]]; then
+            STAGING_ADMIN_PUBKEY="$(cat "${conf_pubkey_file}")"
+        else
+            log_warn "Admin SSH public key file not found at '${conf_pubkey_file}'."
+        fi
+    fi
+}
+
+check_gh_prerequisites() {
+    if [[ "${DRY_RUN}" == true ]]; then
+        return 0
+    fi
+    if ! command -v gh > /dev/null 2>&1; then
+        log_fatal "GitHub CLI ('gh') is required. Install from https://cli.github.com/ and run 'gh auth login'."
+    fi
+    if ! gh auth status > /dev/null 2>&1; then
+        log_fatal "GitHub CLI is not authenticated. Run 'gh auth login' first."
+    fi
+}
+
+ensure_repository_settings() {
+    local endpoint="repos/${REPO_SLUG}"
+    log_info "Configuring repository merge hygiene (delete_branch_on_merge=true) on ${REPO_SLUG}..."
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] gh api -X PATCH \"${endpoint}\" -f delete_branch_on_merge=true -f allow_squash_merge=true -f allow_merge_commit=true"
+        return 0
+    fi
+    gh api -X PATCH "${endpoint}" \
+        -f delete_branch_on_merge=true \
+        -f allow_squash_merge=true \
+        -f allow_merge_commit=true > /dev/null
+    log_success "Repository merge settings updated (auto-delete head branches enabled)."
+}
+
+ensure_environment() {
+    local endpoint="repos/${REPO_SLUG}/environments/${ENV_NAME}"
+    log_info "Ensuring GitHub Environment '${ENV_NAME}' exists on ${REPO_SLUG}..."
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] gh api -X PUT \"${endpoint}\""
+        return 0
+    fi
+    gh api -X PUT "${endpoint}" > /dev/null
+    log_success "Environment '${ENV_NAME}' is ready."
+}
+
+set_env_secret() {
+    local name="$1"
+    local value="$2"
+    if [[ -z "${value}" ]]; then
+        return 0
+    fi
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] gh secret set \"${name}\" --repo \"${REPO_SLUG}\" --env \"${ENV_NAME}\" (value redacted)"
+        return 0
+    fi
+    printf '%s' "${value}" | gh secret set "${name}" --repo "${REPO_SLUG}" --env "${ENV_NAME}"
+}
+
+set_env_variable() {
+    local name="$1"
+    local value="$2"
+    if [[ -z "${value}" ]]; then
+        return 0
+    fi
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] gh variable set \"${name}\" --repo \"${REPO_SLUG}\" --env \"${ENV_NAME}\" --body \"${value}\""
+        return 0
+    fi
+    gh variable set "${name}" --repo "${REPO_SLUG}" --env "${ENV_NAME}" --body "${value}"
+}
+
+upload_staging_configuration() {
+    if [[ "${SKIP_SECRETS}" == true ]]; then
+        log_info "Skipping environment secret/variable upload (--skip-secrets)."
+        return 0
+    fi
+
+    local server_ip="${STAGING_SERVER_IP:-}"
+    local ssh_port="${STAGING_SSH_PORT:-}"
+    local target_ssh_port="${STAGING_TARGET_SSH_PORT:-}"
+    local ssh_user="${STAGING_SSH_USER:-}"
+    local target_admin_user="${STAGING_TARGET_ADMIN_USER:-}"
+    local auth_method="${STAGING_INITIAL_AUTH_METHOD:-}"
+    local priv_esc="${STAGING_PRIVILEGE_ESCALATION:-}"
+    local init_pass="${STAGING_INITIAL_PASSWORD:-}"
+    local sudo_pass="${STAGING_SUDO_PASSWORD:-}"
+    local key_path="${STAGING_SSH_KEY_PATH:-}"
+    local priv_key="${STAGING_SSH_PRIVATE_KEY:-}"
+    local known_hosts="${STAGING_SSH_KNOWN_HOSTS:-}"
+    local admin_pubkey="${STAGING_ADMIN_PUBKEY:-}"
+    local primary_domain="${STAGING_PRIMARY_DOMAIN:-}"
+    local target_hostname="${STAGING_TARGET_HOSTNAME:-}"
+    local backend_host="${STAGING_NGINX_BACKEND_HOST:-}"
+    local backend_port="${STAGING_NGINX_BACKEND_PORT:-}"
+
+    if [[ -z "${priv_key}" && -n "${key_path}" ]]; then
+        key_path="$(expand_conf_path "${key_path}")"
+        if [[ -f "${key_path}" ]]; then
+            priv_key="$(cat "${key_path}")"
+        else
+            log_warn "SSH private key file not found at '${key_path}'."
+        fi
+    fi
+
+    if [[ -z "${known_hosts}" && -n "${server_ip}" && -n "${ssh_port}" && "${DRY_RUN}" == false ]]; then
+        if command -v ssh-keyscan > /dev/null 2>&1; then
+            log_info "Scanning SSH host key for staging target..."
+            known_hosts="$(timeout 8s ssh-keyscan -p "${ssh_port}" -H "${server_ip}" 2> /dev/null || true)"
+            if [[ -z "${known_hosts}" ]]; then
+                log_warn "Could not reach staging host for ssh-keyscan from this network; staging workflow will use StrictHostKeyChecking=accept-new."
+            fi
+        fi
+    fi
+
+    if [[ -z "${server_ip}" && -z "${priv_key}" && -z "${init_pass}" && -z "${ssh_user}" ]]; then
+        log_warn "No staging host parameters provided via --config or environment variables."
+        log_warn "Skipping secret upload; pass --config config/staging.conf or export STAGING_* variables."
+        return 0
+    fi
+
+    log_info "Uploading secrets and variables to GitHub Environment '${ENV_NAME}'..."
+    set_env_secret "STAGING_SERVER_IP" "${server_ip}"
+    set_env_secret "STAGING_SSH_PORT" "${ssh_port}"
+    set_env_secret "STAGING_TARGET_SSH_PORT" "${target_ssh_port}"
+    set_env_secret "STAGING_SSH_USER" "${ssh_user}"
+    set_env_secret "STAGING_TARGET_ADMIN_USER" "${target_admin_user}"
+    set_env_secret "STAGING_INITIAL_PASSWORD" "${init_pass}"
+    set_env_secret "STAGING_SUDO_PASSWORD" "${sudo_pass}"
+    set_env_secret "STAGING_SSH_PRIVATE_KEY" "${priv_key}"
+    set_env_secret "STAGING_SSH_KNOWN_HOSTS" "${known_hosts}"
+    set_env_secret "STAGING_ADMIN_PUBKEY" "${admin_pubkey}"
+    set_env_secret "STAGING_PRIMARY_DOMAIN" "${primary_domain}"
+    set_env_secret "STAGING_TARGET_HOSTNAME" "${target_hostname}"
+    set_env_variable "STAGING_INITIAL_AUTH_METHOD" "${auth_method}"
+    set_env_variable "STAGING_PRIVILEGE_ESCALATION" "${priv_esc}"
+    set_env_variable "STAGING_NGINX_BACKEND_HOST" "${backend_host}"
+    set_env_variable "STAGING_NGINX_BACKEND_PORT" "${backend_port}"
+    log_success "Environment '${ENV_NAME}' secrets/variables synchronized."
+}
+
+apply_branch_protection() {
+    if [[ "${SKIP_PROTECTION}" == true ]]; then
+        log_info "Skipping branch protection setup (--skip-protection)."
+        return 0
+    fi
+
+    local args=(--repo "${REPO_SLUG}" --branch all --allow-free-plan)
+    if [[ "${DRY_RUN}" == true ]]; then
+        args+=(--dry-run)
+    fi
+    "${SCRIPT_DIR}/configure-branch-protection.sh" "${args[@]}"
+}
+
+main() {
+    resolve_repo_slug
+    if [[ -n "${CONF_FILE}" ]]; then
+        load_conf_defaults "${CONF_FILE}"
+    fi
+    check_gh_prerequisites
+    ensure_repository_settings
+    ensure_environment
+    upload_staging_configuration
+    apply_branch_protection
+    log_success "GitHub bootstrap completed for ${REPO_SLUG}."
+}
+
+main "$@"

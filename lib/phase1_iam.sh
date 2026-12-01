@@ -10,6 +10,66 @@ source "${LIB_DIR}/constants.sh"
 # shellcheck source=lib/common.sh
 source "${LIB_DIR}/common.sh"
 
+_PHASE1_POLICY_RC_FILE="/usr/sbin/policy-rc.d"
+_PHASE1_POLICY_RC_CREATED=false
+
+#######################################
+# Removes temporary /usr/sbin/policy-rc.d created during Phase 1 APT operations.
+# Globals:
+#   _PHASE1_POLICY_RC_FILE (read)
+#   _PHASE1_POLICY_RC_CREATED (read/write)
+#######################################
+cleanup_phase1_policy_rc() {
+    if [[ "${_PHASE1_POLICY_RC_CREATED:-false}" == "true" ]]; then
+        rm -f "${_PHASE1_POLICY_RC_FILE}"
+        _PHASE1_POLICY_RC_CREATED=false
+    fi
+}
+
+#######################################
+# Applies a pre-hashed password to TARGET_ADMIN_USER via chpasswd -e if set.
+# Never logs or echoes the password hash.
+# Arguments:
+#   Target username
+#   Optional pre-hashed password ($6$... or $y$...)
+#######################################
+apply_target_admin_password_hash() {
+    local target_user="$1"
+    local password_hash="${2:-}"
+
+    if [[ -z "${password_hash}" ]]; then
+        return 0
+    fi
+
+    log_info "Applying configured password hash for administrator '${target_user}'..."
+    if ! printf '%s:%s\n' "${target_user}" "${password_hash}" | chpasswd -e; then
+        log_fatal "Failed to apply configured password hash for administrator '${target_user}' via chpasswd -e."
+    fi
+    log_success "Password hash applied for '${target_user}'."
+}
+
+#######################################
+# Anti-lockout guard before sudoers/SSH hardening: aborts if passwordless sudo
+# is disabled and the admin account has a locked (L) or empty (NP) password.
+# Arguments:
+#   Target username
+#   ALLOW_PASSWORDLESS_SUDO ("true" or "false")
+#######################################
+ensure_sudo_anti_lockout() {
+    local target_user="$1"
+    local allow_nopasswd="${2:-false}"
+
+    if [[ "${allow_nopasswd}" == "true" ]]; then
+        return 0
+    fi
+
+    local passwd_status
+    passwd_status="$(passwd -S "${target_user}" 2> /dev/null | awk '{print $2}')"
+    if [[ -z "${passwd_status}" || "${passwd_status}" == "L" || "${passwd_status}" == "LK" || "${passwd_status}" == "NP" ]]; then
+        log_fatal "Anti-Lockout Safeguard: User '${target_user}' has password status '${passwd_status:-unknown}' (locked, empty, or unavailable) while ALLOW_PASSWORDLESS_SUDO='false'. Phase 2 disables root login, which would permanently lock out sudo! Either set TARGET_ADMIN_PASSWORD_HASH in server.conf, pre-set a password on '${target_user}', or set ALLOW_PASSWORDLESS_SUDO='true'."
+    fi
+}
+
 run_phase1_iam() {
     log_info "================================================================="
     log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
@@ -21,177 +81,56 @@ run_phase1_iam() {
     # Ensure sufficient swap is available to prevent OOM termination during heavy package operations
     ensure_sufficient_swap
 
-    # Ensure no lingering egress policy blocks DNS resolution prior to Phase 5
-    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
-        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
-            log_info "Removing lingering egress DNS block policy prior to package operations..."
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
-            firewall-cmd --reload 2> /dev/null || true
-        fi
-    fi
-
     # --------------------------------------------------------------------------
     # 1. Package Upgrade & Automatic Security Updates
     # --------------------------------------------------------------------------
     log_info "Updating system packages and enabling unattended security updates..."
 
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
-        fix_debian_archived_mirrors
-        export NEEDRESTART_MODE=a
-        export NEEDRESTART_SUSPEND=1
+    export NEEDRESTART_MODE=a
+    export NEEDRESTART_SUSPEND=1
 
-        # Prevent background update services from locking dpkg during installation
-        systemctl stop unattended-upgrades.service apt-daily.service apt-daily.timer apt-daily-upgrade.service apt-daily-upgrade.timer 2> /dev/null || true
+    # Prevent background update services from locking dpkg during installation
+    systemctl stop unattended-upgrades.service apt-daily.service apt-daily.timer apt-daily-upgrade.service apt-daily-upgrade.timer 2> /dev/null || true
 
-        # Wait for any active background apt locks to release
-        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+    # Wait for any active background apt locks to release
+    wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
 
-        # Prevent daemon restarts (specifically sshd) from killing remote deployment sessions during package upgrades
-        local policy_rc="/usr/sbin/policy-rc.d"
-        local created_policy=false
-        if [[ ! -f "${policy_rc}" ]]; then
-            cat << 'EOF' > "${policy_rc}"
+    # Prevent daemon restarts (specifically sshd) from killing remote deployment sessions during package upgrades
+    _PHASE1_POLICY_RC_CREATED=false
+    if [[ ! -f "${_PHASE1_POLICY_RC_FILE}" ]]; then
+        cat << 'EOF' > "${_PHASE1_POLICY_RC_FILE}"
 #!/bin/sh
 exit 101
 EOF
-            chmod +x "${policy_rc}"
-            created_policy=true
-        fi
+        chmod +x "${_PHASE1_POLICY_RC_FILE}"
+        _PHASE1_POLICY_RC_CREATED=true
+        trap cleanup_phase1_policy_rc RETURN EXIT
+    fi
 
-        DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
-        timeout "${APT_TIMEOUT_SEC}s" apt-get -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" update -y
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y \
-            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade
+    DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
+    timeout "${APT_TIMEOUT_SEC}s" apt-get -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" update -y
+    DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get -y \
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
+        -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade
 
-        # Install security tooling, sudo, and auto-updater
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
-            sudo unattended-upgrades apt-listchanges curl wget tar gawk
+    # Install security tooling, sudo, and auto-updater
+    DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
+        sudo unattended-upgrades apt-listchanges curl wget tar gawk
 
-        if [[ "${created_policy}" == "true" ]]; then
-            rm -f "${policy_rc}"
-        fi
+    cleanup_phase1_policy_rc
+    trap - RETURN EXIT
 
-        # Configure unattended-upgrades
-        local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"
-        backup_config_file "${auto_upgrades_file}"
-        cat << 'EOF' > "${auto_upgrades_file}"
+    # Configure unattended-upgrades
+    local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"
+    backup_config_file "${auto_upgrades_file}"
+    cat << 'EOF' > "${auto_upgrades_file}"
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 EOF
-        chmod "${PERM_PUBLIC_CONFIG}" "${auto_upgrades_file}"
-        systemctl enable unattended-upgrades.service 2> /dev/null || true
-
-    elif [[ "${OS_FAMILY}" == "rhel" ]]; then
-        # Ensure working DNS and repository mirrors
-        ensure_functional_dns
-        fix_centos_stream_mirrors
-
-        # Wait for cloud-init if active to avoid lock collisions or service restarts
-        if command -v cloud-init &> /dev/null; then
-            log_info "Checking cloud-init completion status..."
-            timeout "${CLOUD_INIT_TIMEOUT_SEC}s" cloud-init status --wait 2> /dev/null || true
-            log_success "cloud-init status check completed."
-        fi
-        systemctl stop packagekit 2> /dev/null || true
-
-        log_info "Ensuring EPEL repository is enabled on RHEL family..."
-        if ! rpm -q epel-release &> /dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null \
-                || timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VERSION_ID%%.*}.noarch.rpm" 2> /dev/null || true
-        fi
-
-        if command -v crb > /dev/null 2>&1; then
-            crb enable 2> /dev/null || true
-        fi
-        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
-            dnf5 config-manager setopt crb.enabled=1 2> /dev/null || true
-        else
-            dnf config-manager --set-enabled crb 2> /dev/null || true
-        fi
-
-        local dnf_cmd="${PACKAGE_MANAGER}"
-
-        # Resilient system upgrade with automated recovery and mirror fallback
-        log_info "Upgrading system packages via ${dnf_cmd}..."
-        if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade; then
-            log_warn "Standard upgrade attempt failed on ${OS_ID}. Refreshing DNS, validating mirrors, and retrying..."
-            ensure_functional_dns
-            fix_centos_stream_mirrors
-            "${dnf_cmd}" clean expire-cache 2> /dev/null || true
-            if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade --refresh; then
-                log_warn "Second upgrade attempt failed. Applying direct upstream mirror fallback..."
-                ensure_functional_dns
-                enable_centos_stream_direct_mirrors
-                "${dnf_cmd}" clean all 2> /dev/null || true
-                timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y upgrade || {
-                    log_fatal "Package upgrade failed on ${OS_ID} after DNS recovery and mirror fallback."
-                }
-            fi
-        fi
-
-        # Core utilities and auto-update tooling
-        local core_pkgs=(curl wget tar gawk sudo)
-        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
-            core_pkgs+=(dnf5-plugin-automatic)
-        else
-            core_pkgs+=(dnf-automatic)
-        fi
-
-        log_info "Installing essential utilities and auto-update tooling: ${core_pkgs[*]}..."
-        if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"; then
-            log_warn "Initial package installation failed. Retrying with refreshed DNS and cache..."
-            ensure_functional_dns
-            fix_centos_stream_mirrors
-            "${dnf_cmd}" clean expire-cache 2> /dev/null || true
-            if ! timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"; then
-                enable_centos_stream_direct_mirrors
-                "${dnf_cmd}" clean all 2> /dev/null || true
-                timeout "${DNF_TIMEOUT_SEC}s" "${dnf_cmd}" -y install "${core_pkgs[@]}"
-            fi
-        fi
-
-        if [[ "${PACKAGE_MANAGER}" == "dnf5" ]]; then
-            local auto_conf="/etc/dnf/automatic.conf"
-            if [[ ! -f "${auto_conf}" && -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" ]]; then
-                cp -f "/usr/share/dnf5/dnf5-plugins/automatic.conf" "${auto_conf}" 2> /dev/null || true
-            fi
-            if [[ -f "${auto_conf}" ]]; then
-                backup_config_file "${auto_conf}"
-                sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2> /dev/null || true
-                sed -i 's/^apply_updates[[:space:]]*=[[:space:]]*false/apply_updates = true/' "${auto_conf}" 2> /dev/null || true
-            else
-                backup_config_file "${auto_conf}"
-                cat << 'EOF' > "${auto_conf}"
-[commands]
-apply_updates = true
-download_updates = true
-upgrade_type = default
-EOF
-                chmod "${PERM_PUBLIC_CONFIG}" "${auto_conf}"
-            fi
-
-            if systemctl list-unit-files dnf5-automatic.timer &> /dev/null; then
-                systemctl enable --now dnf5-automatic.timer
-            else
-                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2> /dev/null || true
-            fi
-        else
-            local auto_conf="/etc/dnf/automatic.conf"
-            backup_config_file "${auto_conf}"
-            sed -i 's/^apply_updates = .*/apply_updates = yes/' "${auto_conf}" 2> /dev/null || true
-
-            if systemctl list-unit-files dnf-automatic-install.timer &> /dev/null; then
-                systemctl enable --now dnf-automatic-install.timer
-            elif systemctl list-unit-files dnf-automatic.timer &> /dev/null; then
-                systemctl enable --now dnf-automatic.timer
-            else
-                systemctl enable --now "${AUTO_UPDATE_SERVICE}" 2> /dev/null || true
-            fi
-        fi
-    fi
+    chmod "${PERM_PUBLIC_CONFIG}" "${auto_upgrades_file}"
+    systemctl enable unattended-upgrades.service 2> /dev/null || true
     log_success "System packages updated and auto-security updates enabled."
 
     # --------------------------------------------------------------------------
@@ -207,6 +146,8 @@ EOF
         log_info "User ${TARGET_ADMIN_USER} already exists; ensuring membership in ${ADMIN_GROUP}..."
         usermod -aG "${ADMIN_GROUP}" "${TARGET_ADMIN_USER}"
     fi
+
+    apply_target_admin_password_hash "${TARGET_ADMIN_USER}" "${TARGET_ADMIN_PASSWORD_HASH:-}"
 
     # Apply root account security restrictions
     log_info "Applying root security restrictions and environment baseline..."
@@ -267,12 +208,18 @@ EOF
     fi
     log_success "SSH public key verified in ${auth_keys}."
 
-    # Configure sudoers drop-in
+    # Configure sudoers drop-in (enforce anti-lockout password guard first)
+    ensure_sudo_anti_lockout "${TARGET_ADMIN_USER}" "${ALLOW_PASSWORDLESS_SUDO:-false}"
     local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
     backup_config_file "${sudoers_dropin}"
+    local sudo_rule="${TARGET_ADMIN_USER} ALL=(ALL:ALL) ALL"
+    if [[ "${ALLOW_PASSWORDLESS_SUDO:-false}" == "true" ]]; then
+        log_warn "ALLOW_PASSWORDLESS_SUDO=true: granting NOPASSWD:ALL to '${TARGET_ADMIN_USER}' (set 'false' for strict production CIS compliance)."
+        sudo_rule="${TARGET_ADMIN_USER} ALL=(ALL:ALL) NOPASSWD:ALL"
+    fi
     cat << EOF > "${sudoers_dropin}"
 # linux-hardening-setup: Administrative Privileges
-${TARGET_ADMIN_USER} ALL=(ALL) NOPASSWD:ALL
+${sudo_rule}
 Defaults:${TARGET_ADMIN_USER} !lecture, timestamp_timeout=15
 EOF
     chmod "${PERM_SUDOERS_FILE}" "${sudoers_dropin}"
@@ -288,17 +235,13 @@ EOF
     log_info "Configuring timezone (${TARGET_TIMEZONE}) and NTP synchronization..."
     timedatectl set-timezone "${TARGET_TIMEZONE}"
 
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
-        if systemctl list-unit-files systemd-timesyncd.service 2> /dev/null | grep -qw "systemd-timesyncd.service"; then
-            systemctl enable --now systemd-timesyncd.service 2> /dev/null || true
-        else
-            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" chrony
-            systemctl enable --now chrony.service
-        fi
-    elif [[ "${OS_FAMILY}" == "rhel" ]]; then
-        systemctl enable --now chronyd.service 2> /dev/null || true
+    if systemctl list-unit-files systemd-timesyncd.service 2> /dev/null | grep -qw "systemd-timesyncd.service"; then
+        systemctl enable --now systemd-timesyncd.service 2> /dev/null || true
+    else
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" chrony
+        systemctl enable --now chrony.service
     fi
 
     timedatectl set-ntp true 2> /dev/null || true

@@ -25,7 +25,12 @@ main() {
         "${TEST_DIR}/test_backup_timestamp.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
         "${TEST_DIR}/test_config_generator.sh"
+        "${TEST_DIR}/test_port_conflict.sh"
+        "${TEST_DIR}/test_verify_checks.sh"
+        "${TEST_DIR}/test_dns_bootstrap.sh"
+        "${TEST_DIR}/test_template_rendering.sh"
         "${TEST_DIR}/test_cli_flags.sh"
+        "${TEST_DIR}/test_workflow_matrix.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
 
@@ -38,6 +43,7 @@ main() {
         chmod 644 "${HOME}/.ssh/id_ed25519.pub"
         dummy_key_created=true
     fi
+    # shellcheck disable=SC2329 # Invoked via EXIT trap
     cleanup_test_ssh_key() {
         if [[ "${dummy_key_created}" == true ]]; then
             rm -f "${HOME}/.ssh/id_ed25519.pub"

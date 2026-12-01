@@ -10,10 +10,9 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 - Rule definition: [.agents/rules/05-zero-magic-numbers.md](.agents/rules/05-zero-magic-numbers.md).
 - Automated audit: `.agents/scripts/audit-magic-numbers.sh`.
 
-## 2. Main Branch Gatekeeper (10 OS Targets)
-- Supported families: Debian/Ubuntu and RHEL/CentOS/Fedora.
-- Testable targets: `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-11`, `debian-12`, `debian-13`, `almalinux-9`, `almalinux-10.2`, `centos-9-stream`, `fedora-45`.
-- Updating or merging into the `main` branch is BLOCKED until all 10 OS targets have verified PASS results for the active commit.
+## 2. Main Branch Gatekeeper (Ubuntu 24.04 & 26.04 LTS — Docker + VMware)
+- Supported OS targets (exclusively 2 Ubuntu LTS releases): `ubuntu-24.04`, `ubuntu-26.04`.
+- Updating or merging into the `main` branch is BLOCKED until both Ubuntu LTS targets pass both `docker_smoke` and `real_host_e2e` (sequential VMware clones) for the active `code_tree_hash`.
 - Rule definition: [.agents/rules/01-os-matrix-gatekeeper.md](.agents/rules/01-os-matrix-gatekeeper.md).
 - Gatekeeper tool: `.agents/scripts/gatekeeper-main.sh`.
 
@@ -39,7 +38,7 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 ## 7. Dual-Branch Strategy & Release Governance
 - Strict branch separation: `develop` for integration/pre-release and `main` for immutable production.
 - Zero direct commits or force-pushes permitted on `main`.
-- Merging into `main` is strictly gated by the 10-OS Gatekeeper.
+- Merging into `main` is strictly gated by the Ubuntu LTS (24.04 & 26.04) Dual-Tier Gatekeeper.
 - Semantic Versioning 2.0.0 (`vMAJOR.MINOR.PATCH`) and annotated release tags.
 - Automated GitHub release distribution with SHA-256 checksums.
 - Rule definition: [.agents/rules/08-dual-branch-workflow.md](.agents/rules/08-dual-branch-workflow.md).

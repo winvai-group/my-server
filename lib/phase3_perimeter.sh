@@ -16,105 +16,62 @@ run_phase3_perimeter() {
     log_info "================================================================="
 
     # --------------------------------------------------------------------------
-    # 1. Configure Host Firewall (Strict 3-Port Policy)
+    # 1. Configure Host Firewall (Strict 3-Port Policy via UFW)
     # --------------------------------------------------------------------------
-    if [[ "${FIREWALL_TOOL}" == "ufw" ]]; then
-        log_info "Configuring UFW (Uncomplicated Firewall backed by nftables)..."
+    log_info "Configuring UFW (Uncomplicated Firewall backed by nftables)..."
 
-        if ! command -v ufw &> /dev/null; then
-            wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-            DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-                -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" ufw
-        fi
-
-        # Reset / default policy
-        ufw --force reset > /dev/null 2>&1 || true
-        ufw default deny incoming
-        ufw default allow outgoing
-
-        # Allow ONLY 3 external inbound TCP ports:
-        # Port 80 (HTTP / ACME), Port 443 (HTTPS), Port TARGET_SSH_PORT (Rate-limited)
-        log_info "Opening HTTP (${PORT_HTTP}/tcp) for ACME challenges and redirection..."
-        ufw allow "${PORT_HTTP}/tcp" comment "Web HTTP / ACME"
-
-        log_info "Opening HTTPS (${PORT_HTTPS}/tcp) for reverse proxy entrypoint..."
-        ufw allow "${PORT_HTTPS}/tcp" comment "Web HTTPS TLS"
-
-        log_info "Applying rate-limiting to hardened SSH port ${TARGET_SSH_PORT}/tcp..."
-        ufw limit "${TARGET_SSH_PORT}/tcp" comment "Hardened SSH rate-limited"
-
-        # Explicitly remove standard port 22
-        ufw delete allow "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
-        ufw delete limit "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
-        ufw delete allow ssh > /dev/null 2>&1 || true
-
-        # Enable UFW
-        log_info "Enabling UFW with strict perimeter rules..."
-        ufw --force enable
-        log_success "UFW active with strict 3-port configuration."
-
-    elif [[ "${FIREWALL_TOOL}" == "firewalld" ]]; then
-        log_info "Configuring firewalld (backed by nftables)..."
-
-        if ! command -v firewall-cmd &> /dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y firewalld
-        fi
-
-        systemctl enable --now firewalld
-
-        local default_zone
-        default_zone="$(firewall-cmd --get-default-zone 2> /dev/null || echo "public")"
-        [[ -z "${default_zone}" ]] && default_zone="public"
-        log_info "Active firewalld default zone detected: ${default_zone}"
-
-        local target_zones=("${default_zone}")
-        if [[ "${default_zone}" != "public" ]]; then
-            target_zones+=("public")
-        fi
-
-        for z in "${target_zones[@]}"; do
-            # Remove standard ssh service from target zone
-            firewall-cmd --permanent --zone="${z}" --remove-service=ssh > /dev/null 2>&1 || true
-            firewall-cmd --permanent --zone="${z}" --remove-port="${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
-
-            # Add HTTP and HTTPS
-            firewall-cmd --permanent --zone="${z}" --add-port="${PORT_HTTP}/tcp"
-            firewall-cmd --permanent --zone="${z}" --add-port="${PORT_HTTPS}/tcp"
-
-            # Add rate-limited custom SSH port
-            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv4' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept"
-            firewall-cmd --permanent --zone="${z}" --add-rich-rule="rule family='ipv6' port port='${TARGET_SSH_PORT}' protocol='tcp' limit value='${FW_SSH_RATE_LIMIT}' accept" 2> /dev/null || true
-        done
-
-        firewall-cmd --reload
-        log_success "firewalld active with strict 3-port configuration across zones: ${target_zones[*]}."
+    if ! command -v ufw &> /dev/null; then
+        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" ufw
     fi
+
+    # Detect whether Phase 5 DoH egress rules are already active so isolated --phase 3 re-runs preserve them
+    local preserve_doh_egress=false
+    if ufw status 2> /dev/null | grep -qE "${PORT_DNS_PLAINTEXT}/(udp|tcp)[[:space:]]+DENY OUT" \
+        || systemctl is-active --quiet dnscrypt-proxy 2> /dev/null; then
+        preserve_doh_egress=true
+    fi
+
+    # Reset / default policy
+    ufw --force reset > /dev/null 2>&1 || true
+    ufw default deny incoming
+    ufw default allow outgoing
+
+    # Allow ONLY 3 external inbound TCP ports:
+    # Port 80 (HTTP / ACME), Port 443 (HTTPS), Port TARGET_SSH_PORT (Rate-limited)
+    log_info "Opening HTTP (${PORT_HTTP}/tcp) for ACME challenges and redirection..."
+    ufw allow "${PORT_HTTP}/tcp" comment "Web HTTP / ACME"
+
+    log_info "Opening HTTPS (${PORT_HTTPS}/tcp) for reverse proxy entrypoint..."
+    ufw allow "${PORT_HTTPS}/tcp" comment "Web HTTPS TLS"
+
+    log_info "Applying rate-limiting to hardened SSH port ${TARGET_SSH_PORT}/tcp..."
+    ufw limit "${TARGET_SSH_PORT}/tcp" comment "Hardened SSH rate-limited"
+
+    # Explicitly remove standard port 22
+    ufw delete allow "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+    ufw delete limit "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+    ufw delete allow ssh > /dev/null 2>&1 || true
+
+    # Enable UFW
+    log_info "Enabling UFW with strict perimeter rules..."
+    ufw --force enable
+    if [[ "${preserve_doh_egress}" == "true" ]]; then
+        log_info "Preserving active Phase 5 DoH plaintext DNS egress block rules..."
+        apply_doh_egress_ufw_rules
+    fi
+    log_success "UFW active with strict 3-port configuration."
 
     # --------------------------------------------------------------------------
     # 2. Configure Fail2ban with systemd backend
     # --------------------------------------------------------------------------
     log_info "Configuring Fail2ban with systemd journald backend..."
 
-    if [[ "${OS_FAMILY}" == "debian" ]]; then
-        wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
-        DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-            -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" fail2ban python3-systemd
-        local banaction="ufw"
-    else
-        ensure_functional_dns
-        fix_centos_stream_mirrors
-        if ! rpm -q epel-release &> /dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" -y install epel-release 2> /dev/null || true
-        fi
-        if ! timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban fail2ban-systemd fail2ban-firewalld 2> /dev/null; then
-            timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban 2> /dev/null || {
-                enable_centos_stream_direct_mirrors
-                "${PACKAGE_MANAGER}" clean expire-cache 2> /dev/null || true
-                timeout "${DNF_TIMEOUT_SEC}s" "${PACKAGE_MANAGER}" install -y fail2ban
-            }
-        fi
-        local banaction="firewallcmd-rich-rules"
-    fi
+    wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
+    DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" fail2ban python3-systemd
+    local banaction="ufw"
 
     local jail_conf="/etc/fail2ban/jail.local"
     backup_config_file "${jail_conf}"
@@ -136,9 +93,13 @@ run_phase3_perimeter() {
 
     chmod "${PERM_PUBLIC_CONFIG}" "${jail_conf}"
 
+    # Ensure Nginx log paths exist before Fail2ban starts file-backed Nginx jails
+    mkdir -p /var/log/nginx
+    touch /var/log/nginx/error.log /var/log/nginx/access.log
+
     systemctl enable fail2ban
     systemctl restart fail2ban
-    log_success "Fail2ban configured and restarted with systemd backend."
+    log_success "Fail2ban configured and restarted (systemd backend for sshd, file backend for Nginx)."
 
     # --------------------------------------------------------------------------
     # 3. Socket Audit for Internal Bindings

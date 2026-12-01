@@ -19,6 +19,10 @@ readonly PORT_DNS_PLAINTEXT=53
 readonly PORT_DOH_STANDARD=443
 readonly PORT_DNS_PROXY_DEFAULT=5353
 readonly DNSCRYPT_UPSTREAM_VERSION="2.1.21"
+readonly DNSCRYPT_SHA256_X86_64="22561e748066de5a4a6fc383d7a6bb0826c895b50afe34077a5784eee5e238c0"
+readonly DNSCRYPT_SHA256_ARM64="233f5a2ca420af0721ae103f25d6d6b5b7eb2349c043d4396f8579002661c976"
+readonly DNSCRYPT_SHA256_ARM="2f8f734ae855ae2b39bb39009492f124a9963065529870d00a93805dae9169ee"
+readonly DNSCRYPT_SHA256_I386="1dd12a298e79399777d7a96f2d494fb3168c5d951700ab4816e62d49deda5d13"
 readonly PORT_NGINX_BACKEND_DEFAULT=8080
 
 # Port Range Boundaries
@@ -28,6 +32,11 @@ readonly EPHEMERAL_PORT_MIN=32768
 readonly EPHEMERAL_PORT_MAX=60999
 
 # OpenSSH Baseline Security Constants
+readonly DEFAULT_SSH_ALLOW_TCP_FORWARDING="no"
+readonly SSH_LOG_LEVEL="VERBOSE"
+readonly SSH_KEX_ALGORITHMS="sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
+readonly SSH_CIPHERS="chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
+readonly SSH_MACS="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com"
 readonly SSH_MAX_AUTH_TRIES=3
 readonly SSH_MAX_SESSIONS=2
 readonly SSH_LOGIN_GRACE_TIME=30
@@ -41,6 +50,7 @@ readonly PERM_CONFIG_DIR="755"
 readonly PERM_SECURE_CONFIG="600"
 readonly PERM_PUBLIC_CONFIG="644"
 readonly PERM_BACKUP_DIR="700"
+readonly PERM_OWNER_EXEC="700"
 readonly PERM_EXEC_SCRIPT="750"
 readonly PERM_SUDOERS_FILE="440"
 readonly PERM_SWAP_FILE="600"
@@ -49,13 +59,15 @@ readonly PERM_SWAP_FILE="600"
 readonly DIG_TIMEOUT_SEC=5
 readonly CONNECT_TIMEOUT_SEC=7
 readonly SSH_COMMAND_TIMEOUT_SEC=15
+readonly REMOTE_PREREQ_TIMEOUT_SEC=180
 readonly DEPLOY_UPLOAD_TIMEOUT_SEC=60
 readonly DEPLOY_EXECUTION_TIMEOUT_SEC=1200
 readonly APT_TIMEOUT_SEC=900
 readonly APT_LOCK_TIMEOUT_SEC=60
-readonly DNF_TIMEOUT_SEC=900
+readonly APT_LOCK_GRACE_TIMEOUT_SEC=60
 readonly CLOUD_INIT_TIMEOUT_SEC=120
 readonly SERVICE_TIMEOUT_SEC=15
+readonly LYNIS_TIMEOUT_SEC=60
 readonly SLEEP_STEP_SEC=1
 readonly MAX_SERVICE_WAIT_ATTEMPTS=10
 
@@ -70,7 +82,7 @@ readonly FAIL2BAN_BANTIME=3600
 readonly FAIL2BAN_FINDTIME=600
 readonly FAIL2BAN_MAXRETRY=5
 
-# Nginx Hardening Defaults & Advisory Mitigations (CVE-2026-123007, CVE-2026-123633, CVE-2026-118899)
+# Nginx Hardening Defaults (Slowloris/DoS timeouts, connection draining & worker isolation)
 readonly NGINX_WORKER_CONNECTIONS=4096
 readonly NGINX_RATE_LIMIT_ZONE_SIZE="10m"
 readonly NGINX_RATE_LIMIT_GENERAL_RATE="20r/s"
@@ -106,6 +118,9 @@ readonly LOOPBACK_IPV4="127.0.0.1"
 readonly LOOPBACK_IPV6="::1"
 readonly SYSTEMD_RESOLVED_STUB="127.0.0.53"
 readonly DEFAULT_TEST_EXTERNAL_DNS_IP="8.8.8.8"
+readonly DEFAULT_BOOTSTRAP_RESOLVERS="9.9.9.9:53,1.1.1.1:53"
+readonly DEFAULT_ADMIN_USER="secadmin"
+readonly DEFAULT_ALLOW_PASSWORDLESS_SUDO="false"
 readonly DEFAULT_LOG_FILE="/var/log/server-hardening.log"
 readonly DEFAULT_BACKUP_BASE_DIR="/var/backups"
 

@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-01
+
+### Changed (Breaking)
+- **Ubuntu LTS Exclusivity**: Focused hardening and verification exclusively on **Ubuntu 24.04 LTS** and **Ubuntu 26.04 LTS**, removing legacy RHEL/Fedora/Debian/Ubuntu 22.04 code paths (`#4`).
+- **Dual-Branch Governance & Gatekeeper**: Standardized `develop` -> `main` release governance with dual-tier (`docker_smoke` + sequential VMware `real_host_e2e`) `code_tree_hash` enforcement (`#2`, `#3`, `#5`).
+
+### Added
+- **Server-Agnostic Continuous Delivery (CD)**: Added `.agents/scripts/run-cd-deploy.sh` (`make cd CD_CONFIG=<path/to/server.conf>`, `make cd-dry-run`) to deploy verified releases to any VPS, bare-metal, cloud VM, or local VM via standard `*.conf` files (`#7`).
+- **Sudo Anti-Lockout Safeguard & Pre-Hashed Password**: Added optional `TARGET_ADMIN_PASSWORD_HASH` (`$6$`/`$y$`) applied via `chpasswd -e`, plus `ensure_sudo_anti_lockout()` guarding against `L`/`LK`/`NP` password status when `ALLOW_PASSWORDLESS_SUDO="false"` (`#7`).
+- **Tier-2 SDLC & Release Pipeline**: Added GitHub Actions release packaging with CycloneDX SBOM, `SHA256SUMS`, Trivy, `actionlint`, `yamllint`, and `Makefile` DX targets (`#1`, `#2`).
+
+### Security & Fixed
+- **Production Hardening Audit Fixes**: Replaced weak defaults and resolved audit findings across IAM, SSH, Nginx, DoH bootstrap, verification checks, and template rendering (`#6`).
+- **Multi-Domain HTTP-to-HTTPS Redirect**: Updated `templates/nginx/site-http.conf.template` to redirect matched domains via `https://$host$request_uri` while dropping unknown `Host` headers (`return 444`) (`#7`).
+- **CI & VMware Verification Reliability**: Synced all 8 container-safe test modules in `.github/workflows/ci.yml`, isolated CD dry-run validation for `kcov` compatibility, and preserved `sudo_password` escalation during VMware `--verify` (`#7`, `#8`).
+
 ## [1.1.0] - 2026-11-23
 
 ### Added

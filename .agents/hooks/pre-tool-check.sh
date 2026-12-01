@@ -36,7 +36,7 @@ if re.search(r'\bgit\s+push\b.*\bmain\b', cmd):
     if res.returncode != 0:
         decision = {
             'decision': 'deny',
-            'reason': 'BLOCKED BY GATEKEEPER: All 10 OS test targets must pass before pushing to branch main.\n' + res.stdout
+            'reason': 'BLOCKED BY GATEKEEPER: Both Ubuntu LTS targets (24.04 & 26.04 Docker + VMware E2E) must pass before pushing to branch main.\n' + res.stdout
         }
         print(json.dumps(decision))
         sys.exit(0)

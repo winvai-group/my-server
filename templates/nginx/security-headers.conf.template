@@ -16,5 +16,9 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 # Restrict sensitive browser features / APIs
 add_header Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=()" always;
 
-# Basic Cross-Site Scripting filter for legacy browsers
-add_header X-XSS-Protection "1; mode=block" always;
+# Disable deprecated XSS filter per OWASP guidance to avoid XSS auditor side-channels
+add_header X-XSS-Protection "0" always;
+
+# Baseline Content Security Policy (safe for proxied SPAs; tighten directives per application)
+# Example stricter policy: add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'self';" always;
+add_header Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" always;

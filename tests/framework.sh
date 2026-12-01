@@ -6,7 +6,10 @@
 
 # Include guard
 if [[ -n "${_LINUX_HARDENING_TEST_FRAMEWORK_LOADED:-}" ]]; then
-    return 0 2> /dev/null || exit 0
+    if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+        return 0
+    fi
+    exit 0
 fi
 readonly _LINUX_HARDENING_TEST_FRAMEWORK_LOADED=1
 

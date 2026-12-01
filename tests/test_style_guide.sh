@@ -17,6 +17,9 @@ run_style_tests() {
 
     local script_list=()
     mapfile -t script_list < <(cd "${REPO_ROOT}" && find . -maxdepth 3 -name "*.sh" -not -path "./.*/*" -not -path "./coverage/*" | sed 's|^\./||' | sort)
+    if [[ -f "${REPO_ROOT}/.agents/scripts/run-cd-deploy.sh" ]]; then
+        script_list+=(".agents/scripts/run-cd-deploy.sh")
+    fi
 
     if ((${#script_list[@]} > 0)); then
         log_test_pass "Discovered ${#script_list[@]} shell scripts in workspace to validate"
@@ -59,7 +62,7 @@ run_style_tests() {
 
         # Test 5: Prohibition of 'eval' keyword (Google Style Guide: 'eval is evil. Avoid eval.')
         local eval_count
-        eval_count="$(grep -cE '^[[:space:]]*eval[[:space:]]+' "${script_path}" || true)"
+        eval_count="$(grep -vE '^[[:space:]]*#' "${script_path}" | grep -cE '(^|[[:space:];|&!{(])eval[[:space:]]+' || true)"
         assert_equals 0 "${eval_count}" \
             "${rel_path}: Zero 'eval' keyword usage (Google Style: Avoid eval)"
 
@@ -78,8 +81,8 @@ run_style_tests() {
         # Test 7: Prohibition of unseparated local command substitutions
         # Google Style: Declaration and assignment must be on separate lines when
         # assigned from $(...) to avoid masking return status.
-        # shellcheck disable=SC2016
         local unseparated_subst_count
+        # shellcheck disable=SC2016
         unseparated_subst_count="$(grep -cE '^[[:space:]]*local[[:space:]]+[a-zA-Z0-9_]+=.*\$(\(|\[)' "${script_path}" || true)"
         assert_equals 0 "${unseparated_subst_count}" \
             "${rel_path}: Zero unseparated local command substitutions"

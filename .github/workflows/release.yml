@@ -5,65 +5,111 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
   build-and-release:
-    name: Create GitHub Release
+    name: Build, Attest & Publish Release
     runs-on: ubuntu-latest
 
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
         with:
           fetch-depth: 0
 
+      - name: Verify Tag Matches VERSION File
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${TAG_VERSION}" != "${FILE_VERSION}" ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
+            exit 1
+          fi
+          echo "RELEASE_VERSION=${TAG_VERSION}" >> "${GITHUB_ENV}"
+
       - name: Build Distribution Bundle & SHA-256 Checksums
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_VERSION}"
           ARCHIVE_VERSIONED="linux-hardening-setup-${VERSION}.tar.gz"
           ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
-          tar --exclude="./.git" --exclude="./config/server.conf" --exclude="*.tar.gz" --exclude="SHA256SUMS" -czf "${ARCHIVE_VERSIONED}" .
+          SBOM_FILE="linux-hardening-setup-${VERSION}.sbom.cdx.json"
+          tar \
+            --exclude="./.git" \
+            --exclude="./coverage" \
+            --exclude="./config/*.conf" \
+            --exclude="*.tar.gz" \
+            --exclude="SHA256SUMS" \
+            --exclude="*.sbom.cdx.json" \
+            -czf "${ARCHIVE_VERSIONED}" .
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
-          sha256sum "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}" > SHA256SUMS
-          echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}" >> "${GITHUB_ENV}"
-          echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}" >> "${GITHUB_ENV}"
+          {
+            echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}"
+            echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}"
+            echo "SBOM_FILE=${SBOM_FILE}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: ${{ env.SBOM_FILE }}
+
+      - name: Compute SHA-256 Checksums
+        run: |
+          sha256sum "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}" "${SBOM_FILE}" > SHA256SUMS
+
+      - name: Attest Build Provenance (Public Repositories)
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@f9eaf234fc1c2e333c1eca18177db0f44fa6ba52  # v2.2.1
+        with:
+          subject-path: |
+            ${{ env.ARCHIVE_VERSIONED }}
+            ${{ env.ARCHIVE_CANONICAL }}
+            ${{ env.SBOM_FILE }}
+            SHA256SUMS
 
       - name: Extract Release Notes from CHANGELOG.md
         id: release_notes
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_VERSION}"
           NOTES_FILE="/tmp/release_notes_${VERSION}.md"
-          python3 -c "
-import sys, re
-ver = sys.argv[1]
-notes_file = sys.argv[2]
-try:
-    with open('CHANGELOG.md', 'r', encoding='utf-8') as f:
-        content = f.read()
-    pattern = rf'##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)'
-    match = re.search(pattern, content, re.DOTALL)
-    if match:
-        notes = match.group(1).strip()
-    else:
-        notes = f'Production release {ver}'
-    with open(notes_file, 'w', encoding='utf-8') as f:
-        f.write(notes + '\n')
-except Exception:
-    with open(notes_file, 'w', encoding='utf-8') as f:
-        f.write(f'Production release {ver}\n')
-" "${VERSION}" "${NOTES_FILE}"
+          export VERSION NOTES_FILE
+          python3 - << 'PYEOF'
+          import os, re
+
+          ver = os.environ["VERSION"]
+          notes_file = os.environ["NOTES_FILE"]
+          try:
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  content = f.read()
+              pattern = rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)"
+              match = re.search(pattern, content, re.DOTALL)
+              notes = match.group(1).strip() if match else f"Production release {ver}"
+              with open(notes_file, "w", encoding="utf-8") as f:
+                  f.write(notes + "\n")
+          except Exception:
+              with open(notes_file, "w", encoding="utf-8") as f:
+                  f.write(f"Production release {ver}\n")
+          PYEOF
           echo "NOTES_FILE=${NOTES_FILE}" >> "${GITHUB_ENV}"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
         with:
           name: "Release ${{ github.ref_name }}"
           body_path: ${{ env.NOTES_FILE }}
           files: |
             ${{ env.ARCHIVE_VERSIONED }}
             ${{ env.ARCHIVE_CANONICAL }}
+            ${{ env.SBOM_FILE }}
             SHA256SUMS
           draft: false
           prerelease: false

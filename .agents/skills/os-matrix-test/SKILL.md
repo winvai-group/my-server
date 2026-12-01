@@ -1,55 +1,49 @@
 ---
 name: os-matrix-test
 description: >-
-  Use this skill to orchestrate, execute, and verify cross-distro test suites across the
-  10 mandatory Linux OS targets (Ubuntu 22.04/24.04/26.04, Debian 11/12/13, AlmaLinux 9/10.2,
-  CentOS Stream 9, Fedora 45), enforcing the main branch gatekeeper.
+  Use this skill to orchestrate, execute, and verify test suites across the
+  2 canonical Ubuntu LTS targets (24.04 & 26.04 Docker smoke + sequential VMware
+  real-host E2E), enforcing the main branch gatekeeper.
 ---
 
-# Cross-Distro OS Matrix Testing & Verification
+# Ubuntu LTS Matrix Testing & Verification
 
-This skill provides step-by-step procedures for validating the `linux-hardening-setup` suite across supported Linux distributions.
-
-## Required OS Targets
-1. `ubuntu-22.04` (Ubuntu 22.04 LTS)
-2. `ubuntu-24.04` (Ubuntu 24.04 LTS)
-3. `ubuntu-26.04` (Ubuntu 26.04 LTS)
-4. `debian-11` (Debian 11 Bullseye)
-5. `debian-12` (Debian 12 Bookworm)
-6. `debian-13` (Debian 13 Trixie)
-7. `almalinux-9` (AlmaLinux 9)
-8. `almalinux-10.2` (AlmaLinux 10.2)
-9. `centos-9-stream` (CentOS Stream 9)
-10. `fedora-45` (Fedora 45)
+## Canonical Ubuntu LTS Targets (1:1 Docker ↔ VMware)
+1. `ubuntu-24.04` (Ubuntu 24.04 LTS — `clone-test-u2404ser64b`)
+2. `ubuntu-26.04` (Ubuntu 26.04 LTS — `clone-test-u2604ser64b`)
 
 ## Procedure
 
-1. **Check Matrix Status**:
-   View currently tested targets and pending targets:
+1. **Check Dual-Tier Matrix Status**:
    ```bash
    .agents/scripts/gatekeeper-main.sh --summary
    ```
 
-2. **Generate Test Configuration**:
-   Generate an OS-specific configuration preserving all comments from `server.conf.example`:
+2. **Run Ubuntu 24.04 & 26.04 Docker Smoke & Unit Suite**:
    ```bash
-   .agents/scripts/generate-test-conf.sh --output config/test-target.conf --set SERVER_IP=<IP> --set INITIAL_USER=<USER>
+   .agents/scripts/run-docker-matrix.sh --record
    ```
 
-3. **Deploy & Verify**:
-   Execute deployment against the target host:
+3. **Run Sequential VMware Real-Host E2E (1 Clean Clone at a Time)**:
+   Ensure local git-ignored `config/vmware-lab.conf` is populated from `config/vmware-lab.conf.example`.
    ```bash
-   ./deploy.sh --config config/test-target.conf
+   # Preview steps without booting VMs
+   .agents/scripts/run-vmware-matrix.sh --dry-run
+
+   # Execute both Ubuntu LTS targets sequentially (Full Clone from test-* or revert clean-baseline)
+   .agents/scripts/run-vmware-matrix.sh --reclone
    ```
 
-4. **Record Test Result**:
-   Once verified, record the PASS result:
-   ```bash
-   .agents/scripts/run-os-matrix.sh --target <os_id> --record PASS --details "Verified PASS on <os_id>"
-   ```
-
-5. **Verify Gatekeeper Clearance**:
-   Verify that all 10 targets are cleared before merging to `main`:
+4. **Verify Main Gatekeeper Clearance**:
    ```bash
    .agents/scripts/gatekeeper-main.sh --branch main
+   ```
+
+5. **Content Delivery (CD) After Main Release**:
+   ```bash
+   # Server-agnostic CD using any standard *.conf file (VPS, bare-metal, VM)
+   .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
+
+   # Optional local VMware lab CD clone
+   .agents/scripts/run-vmware-matrix.sh --cd
    ```

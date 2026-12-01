@@ -18,7 +18,7 @@ This skill allows agents to update project memory and adapt to new operating sys
    Whenever a new package change, daemon behavior, or distro bug is resolved:
    ```bash
    .agents/scripts/update-agent-memory.sh \
-     --distro "debian-13" \
+     --distro "ubuntu-26.04" \
      --title "systemd-resolved stub conflict" \
      --desc "DNSStubListener requires explicit reload after modification" \
      --fix "Invoke systemctl restart systemd-resolved in Phase 5"

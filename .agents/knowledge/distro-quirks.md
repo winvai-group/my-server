@@ -87,3 +87,10 @@ testing across supported operating systems.
 - **Recorded**: 2026-11-23 07:34:00 UTC
 - **Observed Nuance**: Enabling unattended-upgrades with `--now` during Phase 1 or starting setup while apt-daily timers run causes background `apt-get` processes (e.g. PID holding `/var/lib/dpkg/lock-frontend`) to collide with subsequent package installations (e.g. `chrony` during NTP setup), terminating with "E: Could not get lock /var/lib/dpkg/lock-frontend".
 - **Applied Remediation**: Temporarily stop `unattended-upgrades.service`, `apt-daily.service`, `apt-daily.timer`, and `apt-daily-upgrade.timer` during setup; enable `unattended-upgrades.service` without `--now` in Phase 1 (starting it at the end of Phase 6); add `wait_for_apt_lock` in `lib/common.sh`; and append `-o DPkg::Lock::Timeout=60` to all `apt-get` invocations.
+
+---
+
+### [ubuntu-24.04] Nginx 1.24 vs Ubuntu 26.04 Nginx 1.28 HTTP/2 Directive Compatibility
+- **Recorded**: 2026-12-01
+- **Observed Nuance**: Ubuntu 24.04 LTS ships Nginx `1.24.0`, where standalone `http2 on;` fails `nginx -t` with `unknown directive "http2"` (introduced in Nginx 1.25.1). Conversely, Ubuntu 26.04 LTS ships Nginx `1.28.3`, where `listen ... ssl http2;` emits a deprecation warning.
+- **Applied Remediation**: Implemented `nginx_supports_http2_directive` in `lib/phase5_nginx.sh` to emit `http2 on;` on Nginx >= 1.25.1 (Ubuntu 26.04) and `listen ... ssl http2;` on Nginx < 1.25.1 (Ubuntu 24.04).

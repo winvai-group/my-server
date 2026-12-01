@@ -17,6 +17,7 @@ CONFIG_FILE="${DEPLOY_ROOT_DIR}/config/server.conf"
 DRY_RUN=false
 RUN_VERIFY_ONLY=false
 IS_LOCAL_MODE=false
+RESET_HOST_KEYS=false
 TARGET_PHASE=""
 ROLLBACK_DIR=""
 ASKPASS_SCRIPT=""
@@ -48,6 +49,7 @@ Options:
   --phase <1-6>         Execute only the specified phase (1 to 6)
   --verify              Run post-hardening compliance verification test suite
   --rollback <dir>      Restore system configuration from a backup directory
+  --reset-host-keys     Remove stale known_hosts entries for target host before connecting
   -h, --help            Show this help message and exit
 
 Examples:
@@ -107,6 +109,10 @@ parse_arguments() {
                 ROLLBACK_DIR="$2"
                 shift 2
                 ;;
+            --reset-host-keys)
+                RESET_HOST_KEYS=true
+                shift
+                ;;
             -h | --help)
                 print_usage
                 exit "${EXIT_SUCCESS}"
@@ -149,20 +155,19 @@ ensure_remote_prerequisites() {
     log_info "Checking remote prerequisites on ${SERVER_IP}..."
     if ! run_remote_ssh "command -v tar >/dev/null 2>&1"; then
         log_warn "Remote host is missing 'tar'. Attempting automated installation..."
-        local install_tar_cmd=""
-        local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
         local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
+        local tar_ok=false
         if [[ "${active_user}" != "root" ]]; then
             if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-                install_tar_cmd="printf '%s\n' '${escaped_sudo_pass}' | sudo -S sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+                run_remote_ssh_with_stdin "${SUDO_PASSWORD}" "sudo -S -p '' sh -c 'apt-get update && apt-get install -y tar'" "${REMOTE_PREREQ_TIMEOUT_SEC}" && tar_ok=true
             else
-                install_tar_cmd="sudo sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+                run_remote_ssh "sudo sh -c 'apt-get update && apt-get install -y tar'" "${REMOTE_PREREQ_TIMEOUT_SEC}" && tar_ok=true
             fi
         else
-            install_tar_cmd="sh -c 'command -v dnf5 >/dev/null && dnf5 install -y tar || (command -v dnf >/dev/null && dnf install -y tar) || (command -v apt-get >/dev/null && apt-get update && apt-get install -y tar) || yum install -y tar'"
+            run_remote_ssh "sh -c 'apt-get update && apt-get install -y tar'" "${REMOTE_PREREQ_TIMEOUT_SEC}" && tar_ok=true
         fi
 
-        if ! run_remote_ssh "${install_tar_cmd}" 180; then
+        if [[ "${tar_ok}" != "true" ]]; then
             log_fatal "Remote host is missing 'tar' and automated installation failed."
         fi
         log_success "Remote 'tar' utility installed successfully."
@@ -172,18 +177,20 @@ ensure_remote_prerequisites() {
 cleanup_stale_hostkeys() {
     if [[ -f "${HOME}/.ssh/known_hosts" && -n "${SERVER_IP:-}" ]]; then
         ssh-keygen -R "${SERVER_IP}" > /dev/null 2>&1 || true
-        ssh-keygen -R "[${SERVER_IP}]:${TARGET_SSH_PORT:-2222}" > /dev/null 2>&1 || true
-        if [[ -n "${CONNECT_PORT:-}" && "${CONNECT_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
+        if [[ -n "${TARGET_SSH_PORT:-}" ]]; then
+            ssh-keygen -R "[${SERVER_IP}]:${TARGET_SSH_PORT}" > /dev/null 2>&1 || true
+        fi
+        if [[ -n "${CONNECT_PORT:-}" && "${CONNECT_PORT}" != "${TARGET_SSH_PORT:-}" ]]; then
             ssh-keygen -R "[${SERVER_IP}]:${CONNECT_PORT}" > /dev/null 2>&1 || true
         fi
-        if [[ -n "${INITIAL_SSH_PORT:-}" && "${INITIAL_SSH_PORT}" != "${TARGET_SSH_PORT:-2222}" ]]; then
+        if [[ -n "${INITIAL_SSH_PORT:-}" && "${INITIAL_SSH_PORT}" != "${TARGET_SSH_PORT:-}" ]]; then
             ssh-keygen -R "[${SERVER_IP}]:${INITIAL_SSH_PORT}" > /dev/null 2>&1 || true
         fi
     fi
 }
 
 setup_auth_wrapper() {
-    # If password authentication is used, prepare SSH_ASKPASS or sshpass
+    # If password authentication is used, prepare SSH_ASKPASS without embedding secret in file
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]]; then
         local active_user="${CONNECT_USER:-${INITIAL_USER}}"
         if [[ -z "${INITIAL_PASSWORD:-}" ]]; then
@@ -196,19 +203,49 @@ setup_auth_wrapper() {
             SUDO_PASSWORD="${INITIAL_PASSWORD}"
         fi
 
+        local old_umask
+        old_umask="$(umask)"
+        umask 077
         ASKPASS_SCRIPT="$(mktemp /tmp/deploy-askpass.XXXXXX)"
-        cat << EOF > "${ASKPASS_SCRIPT}"
+        cat << 'EOF' > "${ASKPASS_SCRIPT}"
 #!/bin/sh
-echo "${INITIAL_PASSWORD}"
+printf '%s\n' "${DEPLOY_ASKPASS_SECRET:-}"
 EOF
-        chmod "${PERM_EXEC_SCRIPT}" "${ASKPASS_SCRIPT}"
+        chmod "${PERM_OWNER_EXEC}" "${ASKPASS_SCRIPT}"
+        umask "${old_umask}"
+    fi
+}
+
+probe_tcp_port() {
+    local host="$1"
+    local port="$2"
+
+    if command -v nc &> /dev/null; then
+        timeout "${SLEEP_STEP_SEC}s" nc -z -w "${SLEEP_STEP_SEC}" "${host}" "${port}" 2> /dev/null
+        return $?
+    fi
+    # shellcheck disable=SC2016 # Child bash expands $1/$2 positional args safely
+    timeout "${SLEEP_STEP_SEC}s" bash -c 'exec 3<>"/dev/tcp/$1/$2" && exec 3<&-' _ "${host}" "${port}" 2> /dev/null
+}
+
+resolve_ssh_key_file() {
+    local key_file="${INITIAL_SSH_KEY_PATH:-}"
+    if [[ -z "${key_file}" || ! -f "${key_file}" ]]; then
+        if [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}" ]]; then
+            key_file="${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}"
+        elif [[ -f "${HOME}/.ssh/id_ed25519" ]]; then
+            key_file="${HOME}/.ssh/id_ed25519"
+        fi
+    fi
+    if [[ -n "${key_file}" && -f "${key_file}" ]]; then
+        echo "${key_file}"
     fi
 }
 
 run_remote_ssh() {
     local cmd="$1"
     local timeout_val="${2:-${SSH_COMMAND_TIMEOUT_SEC}}"
-    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}}}"
     local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
     local ssh_opts=(
         -p "${active_port}"
@@ -224,39 +261,37 @@ run_remote_ssh() {
         # shellcheck disable=SC2206
         ssh_opts+=(${SSH_EXTRA_OPTS})
     else
-        ssh_opts+=(
-            -o "StrictHostKeyChecking=no"
-            -o "UserKnownHostsFile=/dev/null"
-            -o "LogLevel=ERROR"
-        )
+        ssh_opts+=(-o "StrictHostKeyChecking=accept-new")
     fi
 
-    local key_file="${INITIAL_SSH_KEY_PATH:-}"
-    if [[ -z "${key_file}" || ! -f "${key_file}" ]]; then
-        if [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}" ]]; then
-            key_file="${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}"
-        elif [[ -f "${HOME}/.ssh/id_ed25519" ]]; then
-            key_file="${HOME}/.ssh/id_ed25519"
-        fi
-    fi
-    if [[ -n "${key_file}" && -f "${key_file}" ]]; then
+    local key_file
+    key_file="$(resolve_ssh_key_file)"
+    if [[ -n "${key_file}" ]]; then
         ssh_opts+=(-i "${key_file}")
     fi
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
-        timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        timeout "${timeout_val}s" env SSHPASS="${INITIAL_PASSWORD}" sshpass -e ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
-        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     else
         timeout "${timeout_val}s" ssh -o "BatchMode=yes" "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     fi
 }
 
+run_remote_ssh_with_stdin() {
+    local stdin_data="$1"
+    local cmd="$2"
+    local timeout_val="${3:-${SSH_COMMAND_TIMEOUT_SEC}}"
+
+    printf '%s\n' "${stdin_data}" | run_remote_ssh "${cmd}" "${timeout_val}"
+}
+
 run_remote_scp() {
     local src="$1"
     local dst="$2"
-    local timeout_val="${3:-${DEPLOY_UPLOAD_TIMEOUT_SEC:-60}}"
-    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    local timeout_val="${3:-${DEPLOY_UPLOAD_TIMEOUT_SEC}}"
+    local active_port="${CONNECT_PORT:-${SSH_PORT:-${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}}}"
     local active_user="${CONNECT_USER:-${INITIAL_USER:-root}}"
     local scp_opts=(
         -P "${active_port}"
@@ -270,29 +305,19 @@ run_remote_scp() {
         # shellcheck disable=SC2206
         scp_opts+=(${SSH_EXTRA_OPTS})
     else
-        scp_opts+=(
-            -o "StrictHostKeyChecking=no"
-            -o "UserKnownHostsFile=/dev/null"
-            -o "LogLevel=ERROR"
-        )
+        scp_opts+=(-o "StrictHostKeyChecking=accept-new")
     fi
 
-    local key_file="${INITIAL_SSH_KEY_PATH:-}"
-    if [[ -z "${key_file}" || ! -f "${key_file}" ]]; then
-        if [[ -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}" ]]; then
-            key_file="${TARGET_ADMIN_SSH_PUBKEY_FILE%.pub}"
-        elif [[ -f "${HOME}/.ssh/id_ed25519" ]]; then
-            key_file="${HOME}/.ssh/id_ed25519"
-        fi
-    fi
-    if [[ -n "${key_file}" && -f "${key_file}" ]]; then
+    local key_file
+    key_file="$(resolve_ssh_key_file)"
+    if [[ -n "${key_file}" ]]; then
         scp_opts+=(-i "${key_file}")
     fi
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
-        timeout "${timeout_val}s" sshpass -p "${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        timeout "${timeout_val}s" env SSHPASS="${INITIAL_PASSWORD}" sshpass -e scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
-        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     else
         timeout "${timeout_val}s" scp -o "BatchMode=yes" "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     fi
@@ -340,19 +365,19 @@ main() {
         fi
     fi
 
-    CONNECT_PORT="${SSH_PORT:-${CONNECT_SSH_PORT:-${INITIAL_SSH_PORT:-22}}}"
+    CONNECT_PORT="${SSH_PORT:-${CONNECT_SSH_PORT:-${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}}}"
     CONNECT_USER="${SSH_USER:-${INITIAL_USER}}"
 
-    cleanup_stale_hostkeys
+    if [[ "${RESET_HOST_KEYS}" == "true" || "${RESET_KNOWN_HOSTS:-false}" == "true" ]]; then
+        cleanup_stale_hostkeys
+    fi
     validate_prerequisites
     setup_auth_wrapper
 
     # Fast port probe to immediately detect hardened port and avoid connection timeouts
     if ((CONNECT_PORT != TARGET_SSH_PORT)); then
-        local probe_port_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${CONNECT_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${CONNECT_PORT} && exec 3<&-' 2>/dev/null"
-        if ! eval "${probe_port_cmd}"; then
-            local probe_target_cmd="timeout 1s nc -z -w 1 '${SERVER_IP}' '${TARGET_SSH_PORT}' 2>/dev/null || timeout 1s bash -c 'exec 3<>/dev/tcp/${SERVER_IP}/${TARGET_SSH_PORT} && exec 3<&-' 2>/dev/null"
-            if eval "${probe_target_cmd}"; then
+        if ! probe_tcp_port "${SERVER_IP}" "${CONNECT_PORT}"; then
+            if probe_tcp_port "${SERVER_IP}" "${TARGET_SSH_PORT}"; then
                 log_info "Initial port ${CONNECT_PORT} closed, hardened port ${TARGET_SSH_PORT} active. Auto-adjusting to ${TARGET_SSH_PORT}..."
                 CONNECT_PORT="${TARGET_SSH_PORT}"
                 if [[ "${CONNECT_USER}" == "root" && -n "${TARGET_ADMIN_USER:-}" ]]; then
@@ -434,7 +459,7 @@ main() {
             TARGET_ADMIN_USER="${remote_non_root}"
             log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
         else
-            TARGET_ADMIN_USER="secadmin"
+            TARGET_ADMIN_USER="${DEFAULT_ADMIN_USER}"
             log_info "Single root user detected. TARGET_ADMIN_USER set to: ${TARGET_ADMIN_USER}"
         fi
     fi
@@ -442,11 +467,19 @@ main() {
     # Validate privilege escalation capability early before staging or deployment
     if [[ "${CONNECT_USER}" != "root" ]]; then
         log_info "Verifying remote privilege escalation for user '${CONNECT_USER}'..."
+        if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "none" || "${INITIAL_PRIVILEGE_ESCALATION}" == "su" ]]; then
+            if run_remote_ssh "sudo -n true" 2> /dev/null; then
+                log_info "Notice: Switched to non-root user '${CONNECT_USER}' with passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
+                INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+            else
+                log_info "Notice: Switched to non-root user '${CONNECT_USER}' requiring sudo authentication. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_password'."
+                INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+            fi
+        fi
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
             if ! run_remote_ssh "sudo -n true" 2> /dev/null; then
                 local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
-                local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
-                if [[ -n "${sudo_pass}" ]] && run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2> /dev/null; then
+                if [[ -n "${sudo_pass}" ]] && run_remote_ssh_with_stdin "${sudo_pass}" "sudo -S -p '' true" 2> /dev/null; then
                     log_warn "Notice: Passwordless sudo failed, but sudo with password succeeded. Automatically adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_password'."
                     INITIAL_PRIVILEGE_ESCALATION="sudo_password"
                     SUDO_PASSWORD="${sudo_pass}"
@@ -468,8 +501,7 @@ main() {
                 fi
             fi
             if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-                local escaped_pass="${sudo_pass//\'/\'\\\'\'}"
-                if ! run_remote_ssh "printf '%s\n' '${escaped_pass}' | sudo -S true" 2> /dev/null; then
+                if ! run_remote_ssh_with_stdin "${sudo_pass}" "sudo -S -p '' true" 2> /dev/null; then
                     if run_remote_ssh "sudo -n true" 2> /dev/null; then
                         log_info "Notice: User '${CONNECT_USER}' has passwordless sudo active. Adjusting INITIAL_PRIVILEGE_ESCALATION to 'sudo_nopasswd'."
                         INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
@@ -532,7 +564,7 @@ main() {
     local remote_temp_dir
     remote_temp_dir="/tmp/hardening-$(date +%s%3N)"
     log_info "Creating remote staging directory: ${remote_temp_dir}..."
-    run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod 700 '${remote_temp_dir}'"
+    run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod ${PERM_OWNER_EXEC} '${remote_temp_dir}'"
 
     # Upload bundle
     log_info "Uploading deployment bundle to ${SERVER_IP}..."
@@ -551,23 +583,31 @@ main() {
     fi
 
     local exec_cmd="trap 'rm -rf \"${remote_temp_dir}\"' EXIT; cd '${remote_temp_dir}' && tar -xzf bundle.tar.gz && chmod +x setup.sh"
+    local use_sudo_stdin=false
 
-    local escaped_sudo_pass="${SUDO_PASSWORD//\'/\'\\\'\'}"
     if [[ "${CONNECT_USER}" != "root" ]]; then
         if [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-            exec_cmd="${exec_cmd} && printf '%s\n' '${escaped_sudo_pass}' | sudo -S ./setup.sh ${setup_args}"
+            exec_cmd="${exec_cmd} && sudo -S -p '' ./setup.sh ${setup_args}"
+            use_sudo_stdin=true
         else
             exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
         fi
     elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_password" ]]; then
-        exec_cmd="${exec_cmd} && printf '%s\n' '${escaped_sudo_pass}' | sudo -S ./setup.sh ${setup_args}"
+        exec_cmd="${exec_cmd} && sudo -S -p '' ./setup.sh ${setup_args}"
+        use_sudo_stdin=true
     elif [[ "${INITIAL_PRIVILEGE_ESCALATION}" == "sudo_nopasswd" ]]; then
         exec_cmd="${exec_cmd} && sudo ./setup.sh ${setup_args}"
     else
         exec_cmd="${exec_cmd} && ./setup.sh ${setup_args}"
     fi
 
-    if ! run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}"; then
+    local remote_exec_ok=false
+    if [[ "${use_sudo_stdin}" == "true" ]]; then
+        run_remote_ssh_with_stdin "${SUDO_PASSWORD}" "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" && remote_exec_ok=true
+    else
+        run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" && remote_exec_ok=true
+    fi
+    if [[ "${remote_exec_ok}" != "true" ]]; then
         log_fatal "Remote setup execution failed on ${SERVER_IP}."
     fi
 
@@ -593,11 +633,7 @@ main() {
                 # shellcheck disable=SC2206
                 test_ssh_opts+=(${SSH_EXTRA_OPTS})
             else
-                test_ssh_opts+=(
-                    -o "StrictHostKeyChecking=no"
-                    -o "UserKnownHostsFile=/dev/null"
-                    -o "LogLevel=ERROR"
-                )
+                test_ssh_opts+=(-o "StrictHostKeyChecking=accept-new")
             fi
             if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh "${test_ssh_opts[@]}" \
                 "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2> /dev/null; then

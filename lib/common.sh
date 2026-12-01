@@ -119,6 +119,30 @@ get_user_home() {
     return 0
 }
 
+#######################################
+# Detects whether the current process is running inside a container (Docker/LXC).
+# Globals:
+#   None
+# Arguments:
+#   None
+# Returns:
+#   0 if running inside a container, 1 on a real host/VM
+#######################################
+is_container_env() {
+    if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
+        return 0
+    fi
+    if command -v systemd-detect-virt &> /dev/null; then
+        if systemd-detect-virt --container --quiet 2> /dev/null; then
+            return 0
+        fi
+    fi
+    if [[ -r /proc/1/cgroup ]] && grep -qE '(docker|lxc|kubepods|containerd)' /proc/1/cgroup 2> /dev/null; then
+        return 0
+    fi
+    return 1
+}
+
 # ------------------------------------------------------------------------------
 # Backup Subsystem
 # ------------------------------------------------------------------------------
@@ -219,21 +243,10 @@ restore_backup() {
             cp -a "${backup_source}" "${orig_file}"
             chmod "${orig_perm}" "${orig_file}" 2> /dev/null || true
             chown "${orig_owner}" "${orig_file}" 2> /dev/null || true
-            if command -v restorecon &> /dev/null; then
-                restorecon "${orig_file}" 2> /dev/null || true
-            fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
         fi
     done
-
-    # Remove any firewall egress policies introduced during hardening
-    if command -v firewall-cmd &> /dev/null && firewall-cmd --state &> /dev/null; then
-        if firewall-cmd --get-policies 2> /dev/null | grep -qw "egress-dns-block"; then
-            firewall-cmd --permanent --delete-policy=egress-dns-block 2> /dev/null || true
-            firewall-cmd --reload 2> /dev/null || true
-        fi
-    fi
 
     log_success "Rollback completed successfully from ${backup_dir}."
 }
@@ -426,6 +439,27 @@ validate_config() {
     RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
     DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
     TEST_EXTERNAL_DNS_IP="${TEST_EXTERNAL_DNS_IP:-${DEFAULT_TEST_EXTERNAL_DNS_IP}}"
+    ALLOW_PASSWORDLESS_SUDO="${ALLOW_PASSWORDLESS_SUDO:-${DEFAULT_ALLOW_PASSWORDLESS_SUDO}}"
+    if [[ "${ALLOW_PASSWORDLESS_SUDO}" != "true" && "${ALLOW_PASSWORDLESS_SUDO}" != "false" ]]; then
+        log_fatal "ALLOW_PASSWORDLESS_SUDO must be 'true' or 'false' (got '${ALLOW_PASSWORDLESS_SUDO}')."
+    fi
+
+    TARGET_ADMIN_PASSWORD_HASH="${TARGET_ADMIN_PASSWORD_HASH:-}"
+    if [[ -n "${TARGET_ADMIN_PASSWORD_HASH}" ]]; then
+        if [[ ! "${TARGET_ADMIN_PASSWORD_HASH}" =~ ^\$(6|y)[$][^[:space:]:$]+([$][^[:space:]:$]+)+$ ]]; then
+            log_fatal "TARGET_ADMIN_PASSWORD_HASH must be a valid SHA-512 (\$6\$...) or yescrypt (\$y\$...) password hash (generated via 'openssl passwd -6' or 'mkpasswd -m sha-512')."
+        fi
+    fi
+
+    SSH_ALLOW_TCP_FORWARDING="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
+    case "${SSH_ALLOW_TCP_FORWARDING}" in
+        true) SSH_ALLOW_TCP_FORWARDING="yes" ;;
+        false) SSH_ALLOW_TCP_FORWARDING="no" ;;
+        yes | no) ;;
+        *)
+            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'yes' or 'no' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            ;;
+    esac
 
     log_success "Configuration validation passed successfully."
 }
@@ -452,7 +486,121 @@ count_physical_interfaces() {
 
 is_port_in_use() {
     local port="$1"
-    ss -tulpn | grep -q ":${port} "
+    ss -tulpn | grep -Eq ":${port}\b"
+}
+
+#######################################
+# Detects whether a TCP listening port is occupied by a non-Nginx process.
+# Globals:
+#   None
+# Arguments:
+#   TCP port number to inspect
+#   Optional path to an 'ss -H -ltnp' snapshot file (for testing)
+# Outputs:
+#   Occupying process name to stdout if a non-Nginx listener owns the port
+# Returns:
+#   0 if occupied by an external (non-Nginx) process, 1 otherwise
+#######################################
+get_external_tcp_port_owner() {
+    local port="$1"
+    local snapshot_file="${2:-}"
+    local ss_output=""
+
+    if [[ -n "${snapshot_file}" ]]; then
+        if [[ ! -f "${snapshot_file}" ]]; then
+            return 1
+        fi
+        ss_output="$(< "${snapshot_file}")"
+    elif command -v ss &> /dev/null; then
+        ss_output="$(ss -H -ltnp 2> /dev/null || true)"
+    else
+        return 1
+    fi
+
+    if [[ -z "${ss_output}" ]]; then
+        return 1
+    fi
+
+    awk -v port="${port}" '
+        $1 == "LISTEN" {
+            addr = $4
+            n = length(port)
+            if (length(addr) > n && substr(addr, length(addr) - n) == ":" port) {
+                if (index($0, "\"nginx\"") == 0) {
+                    proc = "external process"
+                    idx = index($0, "users:((\"")
+                    if (idx > 0) {
+                        rest = substr($0, idx + 9)
+                        q = index(rest, "\"")
+                        if (q > 1) {
+                            proc = substr(rest, 1, q - 1)
+                        }
+                    }
+                    print proc
+                    found = 1
+                    exit 0
+                }
+            }
+        }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }
+    ' <<< "${ss_output}"
+}
+
+#######################################
+# Applies idempotent UFW rules blocking outbound plaintext DNS (port 53) on WAN
+# while allowing configured DoH bootstrap resolvers and optional cloud DNS IP.
+# Globals:
+#   DOH_BOOTSTRAP_RESOLVERS, DEFAULT_BOOTSTRAP_RESOLVERS, ALLOW_CLOUD_DNS_IP,
+#   PORT_DNS_PLAINTEXT
+# Arguments:
+#   Optional WAN interface name (auto-detected if omitted)
+#######################################
+apply_doh_egress_ufw_rules() {
+    local wan_iface="${1:-}"
+    if [[ -z "${wan_iface}" ]]; then
+        wan_iface="$(detect_wan_interface)"
+    fi
+
+    local bootstrap_list="${DOH_BOOTSTRAP_RESOLVERS:-${DEFAULT_BOOTSTRAP_RESOLVERS}}"
+
+    # Remove existing matching rules first to keep repeated phase runs idempotent
+    ufw delete deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+    ufw delete deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+
+    for resolver in ${bootstrap_list//,/ }; do
+        local res_ip="${resolver%%:*}"
+        [[ -z "${res_ip}" ]] && continue
+        ufw delete allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+        ufw delete allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+    done
+
+    if [[ -n "${ALLOW_CLOUD_DNS_IP:-}" ]]; then
+        ufw delete allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+        ufw delete allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+    fi
+
+    # Add deny-out rules first so subsequent 'ufw insert 1' rules always have rule #1 present
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
+
+    for resolver in ${bootstrap_list//,/ }; do
+        local res_ip="${resolver%%:*}"
+        [[ -z "${res_ip}" ]] && continue
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
+    done
+
+    if [[ -n "${ALLOW_CLOUD_DNS_IP:-}" ]]; then
+        log_info "Allowing plaintext DNS egress exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow Cloud DNS" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow Cloud DNS" 2> /dev/null || true
+    fi
+
+    ufw reload
 }
 
 # ------------------------------------------------------------------------------
@@ -460,7 +608,7 @@ is_port_in_use() {
 # ------------------------------------------------------------------------------
 ensure_functional_dns() {
     local dns_healthy=true
-    local resolv_conf="/etc/resolv.conf"
+    local resolv_conf="${1:-/etc/resolv.conf}"
 
     # Check if /etc/resolv.conf is pointing to loopback while dnscrypt-proxy is NOT active
     if grep -Eq '^[[:space:]]*nameserver[[:space:]]+(127\.0\.0\.1|::1)\b' "${resolv_conf}" 2> /dev/null; then
@@ -472,11 +620,8 @@ ensure_functional_dns() {
 
     # Test if external DNS resolution actually works
     if [[ "${dns_healthy}" == "true" ]]; then
-        if ! getent ahosts mirrors.centos.org &> /dev/null \
-            && ! getent ahosts mirror.stream.centos.org &> /dev/null \
-            && ! getent ahosts archive.ubuntu.com &> /dev/null \
-            && ! getent ahosts deb.debian.org &> /dev/null \
-            && ! getent ahosts dl.fedoraproject.org &> /dev/null; then
+        if ! getent ahosts archive.ubuntu.com &> /dev/null \
+            && ! getent ahosts security.ubuntu.com &> /dev/null; then
             dns_healthy=false
         fi
     fi
@@ -519,90 +664,12 @@ EOF
             log_info "Protected ${resolv_conf} against NetworkManager overwrite."
         fi
     fi
-
-    if command -v restorecon &> /dev/null; then
-        restorecon -Rv /etc/resolv.conf /etc/NetworkManager/conf.d/ 2> /dev/null || true
-    fi
-}
-
-fix_centos_stream_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
-        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
-        for rf in "${repo_files[@]}"; do
-            [[ -f "${rf}" ]] || continue
-            # If metalink was commented out and no baseurl is present, restore metalink
-            if grep -q "^[[:space:]]*#metalink=https://mirrors.centos.org" "${rf}" 2> /dev/null && ! grep -q "^[[:space:]]*baseurl=" "${rf}" 2> /dev/null; then
-                backup_config_file "${rf}"
-                sed -i 's|^[[:space:]]*#metalink=https://mirrors.centos.org|metalink=https://mirrors.centos.org|' "${rf}" 2> /dev/null || true
-            fi
-        done
-        if command -v restorecon &> /dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
-        fi
-    fi
-}
-
-enable_centos_stream_direct_mirrors() {
-    if grep -qi "CentOS Stream" /etc/os-release 2> /dev/null || [[ "${OS_ID:-}" == "centos" ]]; then
-        log_info "Configuring direct mirror.stream.centos.org baseurl for CentOS Stream repositories..."
-        local repo_files=(/etc/yum.repos.d/centos*.repo /etc/yum.repos.d/centos-stream*.repo)
-        # Literal $stream and $basearch must not be expanded by bash
-        # shellcheck disable=SC2016
-        for rf in "${repo_files[@]}"; do
-            [[ -f "${rf}" ]] || continue
-            backup_config_file "${rf}"
-            # BaseOS
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-baseos-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # AppStream
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-appstream-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/AppStream/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # CRB
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-crb-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/CRB/\$basearch/os/|' "${rf}" 2> /dev/null || true
-            # HighAvailability
-            sed -i -E 's|^[#[:space:]]*metalink=https://mirrors.centos.org/metalink\?repo=centos-highavailability-\$stream.*|baseurl=https://mirror.stream.centos.org/9-stream/HighAvailability/\$basearch/os/|' "${rf}" 2> /dev/null || true
-        done
-        if command -v restorecon &> /dev/null; then
-            restorecon -Rv /etc/yum.repos.d/ 2> /dev/null || true
-        fi
-        log_success "Direct upstream mirror URLs applied to CentOS Stream repos."
-    fi
-}
-
-#######################################
-# Configures archive.debian.org mirror fallback for EOL Debian releases (e.g. Debian 11 Bullseye).
-# Globals:
-#   OS_ID (read)
-#   OS_VERSION_ID (read)
-#   PERM_PUBLIC_CONFIG (read)
-# Arguments:
-#   None
-# Outputs:
-#   Log notices
-# Returns:
-#   0 on success
-#######################################
-fix_debian_archived_mirrors() {
-    if [[ "${OS_ID:-}" == "debian" && "${OS_VERSION_ID:-}" == "11"* ]]; then
-        local sources_file="/etc/apt/sources.list"
-        local apt_conf="/etc/apt/apt.conf.d/99no-check-valid-until"
-        if [[ -f "${sources_file}" ]] && grep -q "security.debian.org" "${sources_file}" 2> /dev/null; then
-            log_info "Debian 11 EOL archive migration: redirecting repositories to archive.debian.org..."
-            backup_config_file "${sources_file}"
-            cat << 'EOF' > "${sources_file}"
-deb http://archive.debian.org/debian bullseye main contrib non-free
-deb http://archive.debian.org/debian-security bullseye-security main contrib non-free
-EOF
-            chmod "${PERM_PUBLIC_CONFIG}" "${sources_file}"
-            echo 'Acquire::Check-Valid-Until "false";' > "${apt_conf}"
-            chmod "${PERM_PUBLIC_CONFIG}" "${apt_conf}"
-        fi
-    fi
 }
 
 #######################################
 # Waits for package manager locks (/var/lib/dpkg/lock-frontend, etc.) to release
-# on Debian/Ubuntu systems, preventing collisions with background apt/unattended-upgrades.
+# on Ubuntu systems, preventing collisions with background apt/unattended-upgrades.
 # Globals:
-#   OS_FAMILY (read)
 #   APT_LOCK_TIMEOUT_SEC (read)
 # Arguments:
 #   Optional max wait seconds (default: ${APT_LOCK_TIMEOUT_SEC:-60})
@@ -612,13 +679,16 @@ EOF
 #   0 on success
 #######################################
 wait_for_apt_lock() {
-    if [[ "${OS_FAMILY:-}" != "debian" ]]; then
+    if ! command -v apt-get > /dev/null 2>&1; then
         return 0
     fi
 
     local max_wait="${1:-${APT_LOCK_TIMEOUT_SEC:-60}}"
+    local extended_wait
+    extended_wait=$((max_wait + APT_LOCK_GRACE_TIMEOUT_SEC))
     local waited=0
     local sleep_step=2
+    local grace_signaled=false
 
     while true; do
         local lock_held=false
@@ -635,12 +705,15 @@ wait_for_apt_lock() {
             break
         fi
 
-        if ((waited >= max_wait)); then
-            log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Stopping background update services..."
+        if ((waited >= extended_wait)); then
+            log_fatal "Timed out after ${extended_wait}s waiting for apt/dpkg locks to clear; aborting to prevent dpkg database corruption."
+        fi
+
+        if ((waited >= max_wait)) && [[ "${grace_signaled}" == "false" ]]; then
+            log_warn "Timeout (${max_wait}s) waiting for apt/dpkg lock. Gracefully stopping background update services (SIGTERM)..."
             systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2> /dev/null || true
-            pkill -9 -f "unattended-upgrade" 2> /dev/null || true
-            sleep 1
-            break
+            pkill -TERM -f "unattended-upgrade" 2> /dev/null || true
+            grace_signaled=true
         fi
 
         if ((waited == 0)); then

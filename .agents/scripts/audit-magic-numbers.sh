@@ -60,7 +60,7 @@ check_raw_ports() {
             if grep -qE '2>&1|>&2|/dev/null' <<< "${line}"; then
                 continue
             fi
-            # Exclude container image tags and version specifiers (e.g., :22.04, :11-slim, :10-kitten)
+            # Exclude container image tags and version specifiers (e.g., :24.04, :26.04)
             if grep -qE ':[0-9]{2,5}(\.[0-9]+|\-[a-zA-Z0-9]+)' <<< "${line}"; then
                 continue
             fi
@@ -117,7 +117,7 @@ for rel_path in "${ALL_TRACKED_FILES[@]}"; do
 
     # Exclusions
     case "${rel_path}" in
-        config/server.conf.example | *.json | *.png | *.jpg | *.svg | LICENSE | CHANGELOG.md | .gitignore | .gitattributes | .gitmodules | .git/*)
+        config/server.conf.example | config/vmware-lab.conf.example | *.json | *.png | *.jpg | *.svg | LICENSE | CHANGELOG.md | .gitignore | .gitattributes | .gitmodules | .git/*)
             continue
             ;;
     esac
