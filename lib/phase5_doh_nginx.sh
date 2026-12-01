@@ -233,23 +233,7 @@ EOF
 
     # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
     log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
-
-    # Allow bootstrap resolvers for initial DoH TLS bootstrap
-    for resolver in ${DOH_BOOTSTRAP_RESOLVERS//,/ }; do
-        local res_ip="${resolver%%:*}"
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
-    done
-
-    if [[ -n "${ALLOW_CLOUD_DNS_IP}" ]]; then
-        log_info "Allowing exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp 2> /dev/null || true
-        ufw route allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp 2> /dev/null || true
-    fi
-
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
-    ufw reload
+    apply_doh_egress_ufw_rules "${wan_iface}"
     log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
 
     # --------------------------------------------------------------------------

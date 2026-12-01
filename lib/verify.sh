@@ -348,7 +348,11 @@ run_verification_suite() {
 
     local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
     if [[ -f "${sudoers_dropin}" ]] && grep -q "${TARGET_ADMIN_USER}" "${sudoers_dropin}"; then
-        report_result "Admin Sudo Privileges" "PASS" "Sudoers drop-in configured for '${TARGET_ADMIN_USER}'."
+        if [[ "${ALLOW_PASSWORDLESS_SUDO:-false}" == "false" ]] && grep -q "NOPASSWD" "${sudoers_dropin}"; then
+            report_result "Admin Sudo Privileges" "FAIL" "Sudoers drop-in grants NOPASSWD while ALLOW_PASSWORDLESS_SUDO=false."
+        else
+            report_result "Admin Sudo Privileges" "PASS" "Sudoers drop-in configured for '${TARGET_ADMIN_USER}' (ALLOW_PASSWORDLESS_SUDO=${ALLOW_PASSWORDLESS_SUDO:-false})."
+        fi
     else
         report_result "Admin Sudo Privileges" "FAIL" "Sudoers drop-in missing or invalid for '${TARGET_ADMIN_USER}'."
     fi

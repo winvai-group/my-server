@@ -4,11 +4,17 @@
 # Hide version tokens from headers and error pages
 server_tokens off;
 
+# Dynamic WebSocket / Keep-Alive Connection header mapping
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 # Modern TLS Protocols Only (Drop SSLv3, TLS 1.0, TLS 1.1)
 ssl_protocols TLSv1.2 TLSv1.3;
 
-# High-Security Mozilla Intermediate/Modern Cipher Suites
-ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384';
+# High-Security Mozilla Modern/Intermediate ECDHE Cipher Suites (DHE suites removed)
+ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384';
 ssl_prefer_server_ciphers off;
 
 # Session Parameters & Cache

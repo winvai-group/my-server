@@ -12,8 +12,9 @@ server {
 
 # 2. Hardened Virtual Host for Primary Domain
 server {
-    listen {{PORT_HTTPS}} ssl;
-    listen [::]:{{PORT_HTTPS}} ssl;
+    listen {{PORT_HTTPS}} ssl{{NGINX_HTTP2_LISTEN_OPT}};
+    listen [::]:{{PORT_HTTPS}} ssl{{NGINX_HTTP2_LISTEN_OPT}};
+{{NGINX_HTTP2_DIRECTIVE}}
     server_name {{PRIMARY_DOMAIN}} {{ADDITIONAL_DOMAINS}};
 
     # TLS Certificate and Private Key
@@ -32,9 +33,9 @@ server {
         proxy_pass http://{{NGINX_BACKEND_HOST}}:{{NGINX_BACKEND_PORT}};
         proxy_http_version 1.1;
 
-        # WebSocket / Keep-Alive headers
+        # WebSocket / Keep-Alive headers (mapped via 99-hardening.conf)
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $connection_upgrade;
 
         # Forwarded Client Identity
         proxy_set_header Host $host;

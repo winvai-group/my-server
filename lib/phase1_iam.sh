@@ -10,6 +10,22 @@ source "${LIB_DIR}/constants.sh"
 # shellcheck source=lib/common.sh
 source "${LIB_DIR}/common.sh"
 
+_PHASE1_POLICY_RC_FILE="/usr/sbin/policy-rc.d"
+_PHASE1_POLICY_RC_CREATED=false
+
+#######################################
+# Removes temporary /usr/sbin/policy-rc.d created during Phase 1 APT operations.
+# Globals:
+#   _PHASE1_POLICY_RC_FILE (read)
+#   _PHASE1_POLICY_RC_CREATED (read/write)
+#######################################
+cleanup_phase1_policy_rc() {
+    if [[ "${_PHASE1_POLICY_RC_CREATED:-false}" == "true" ]]; then
+        rm -f "${_PHASE1_POLICY_RC_FILE}"
+        _PHASE1_POLICY_RC_CREATED=false
+    fi
+}
+
 run_phase1_iam() {
     log_info "================================================================="
     log_info "PHASE 1: Base Initialization & Identity / Access Management (IAM)"
@@ -45,15 +61,15 @@ run_phase1_iam() {
     wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
 
     # Prevent daemon restarts (specifically sshd) from killing remote deployment sessions during package upgrades
-    local policy_rc="/usr/sbin/policy-rc.d"
-    local created_policy=false
-    if [[ ! -f "${policy_rc}" ]]; then
-        cat << 'EOF' > "${policy_rc}"
+    _PHASE1_POLICY_RC_CREATED=false
+    if [[ ! -f "${_PHASE1_POLICY_RC_FILE}" ]]; then
+        cat << 'EOF' > "${_PHASE1_POLICY_RC_FILE}"
 #!/bin/sh
 exit 101
 EOF
-        chmod +x "${policy_rc}"
-        created_policy=true
+        chmod +x "${_PHASE1_POLICY_RC_FILE}"
+        _PHASE1_POLICY_RC_CREATED=true
+        trap cleanup_phase1_policy_rc RETURN EXIT
     fi
 
     DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
@@ -67,9 +83,8 @@ EOF
         -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" \
         sudo unattended-upgrades apt-listchanges curl wget tar gawk
 
-    if [[ "${created_policy}" == "true" ]]; then
-        rm -f "${policy_rc}"
-    fi
+    cleanup_phase1_policy_rc
+    trap - RETURN EXIT
 
     # Configure unattended-upgrades
     local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"
@@ -159,9 +174,14 @@ EOF
     # Configure sudoers drop-in
     local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
     backup_config_file "${sudoers_dropin}"
+    local sudo_rule="${TARGET_ADMIN_USER} ALL=(ALL:ALL) ALL"
+    if [[ "${ALLOW_PASSWORDLESS_SUDO:-false}" == "true" ]]; then
+        log_warn "ALLOW_PASSWORDLESS_SUDO=true: granting NOPASSWD:ALL to '${TARGET_ADMIN_USER}' (set 'false' for strict production CIS compliance)."
+        sudo_rule="${TARGET_ADMIN_USER} ALL=(ALL:ALL) NOPASSWD:ALL"
+    fi
     cat << EOF > "${sudoers_dropin}"
 # linux-hardening-setup: Administrative Privileges
-${TARGET_ADMIN_USER} ALL=(ALL) NOPASSWD:ALL
+${sudo_rule}
 Defaults:${TARGET_ADMIN_USER} !lecture, timestamp_timeout=15
 EOF
     chmod "${PERM_SUDOERS_FILE}" "${sudoers_dropin}"
