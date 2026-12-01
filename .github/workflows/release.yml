@@ -47,7 +47,8 @@ jobs:
             --exclude="*.tar.gz" \
             --exclude="SHA256SUMS" \
             --exclude="*.sbom.cdx.json" \
-            -czf "${ARCHIVE_VERSIONED}" .
+            -czf "/tmp/${ARCHIVE_VERSIONED}" .
+          mv "/tmp/${ARCHIVE_VERSIONED}" "./${ARCHIVE_VERSIONED}"
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
           {
             echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}"
