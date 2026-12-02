@@ -46,11 +46,39 @@ report_result() {
     esac
 }
 
+#######################################
+# Audits an HTTP/HTTPS listening port against host Nginx vs external proxy state.
+# Arguments:
+#   TCP port number (e.g. PORT_HTTP or PORT_HTTPS)
+#   Check title for report_result
+#   Whether host Nginx is enabled ("true" or "false")
+#######################################
+verify_web_port_listener() {
+    local port="$1"
+    local test_name="$2"
+    local host_nginx_enabled="$3"
+
+    if ss -tulpn | grep -E ":${port}\b" &> /dev/null; then
+        local ext_owner=""
+        ext_owner="$(get_external_tcp_port_owner "${port}" 2> /dev/null || true)"
+        if [[ -n "${ext_owner}" ]]; then
+            report_result "${test_name}" "PASS" "Port ${port} is listening (external service: ${ext_owner})."
+        else
+            report_result "${test_name}" "PASS" "Port ${port} is listening (Nginx)."
+        fi
+    elif [[ "${host_nginx_enabled}" == "false" ]]; then
+        report_result "${test_name}" "WARN" "Port ${port} is not listening yet (host Nginx disabled via ENABLE_HOST_NGINX=false; awaiting external/container proxy)."
+    else
+        report_result "${test_name}" "FAIL" "Port ${port} is not listening."
+    fi
+}
+
 run_verification_suite() {
     TOTAL_TESTS=0
     PASSED_TESTS=0
     WARN_TESTS=0
     FAILED_TESTS=0
+    local host_nginx_enabled="${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}"
 
     echo ""
     echo "================================================================="
@@ -81,31 +109,9 @@ run_verification_suite() {
         report_result "Custom SSH Port Active" "FAIL" "SSH is NOT listening on port ${TARGET_SSH_PORT}."
     fi
 
-    # Verify HTTP port 80 is listening
-    if ss -tulpn | grep -E ":${PORT_HTTP}\b" &> /dev/null; then
-        local http_ext_owner=""
-        http_ext_owner="$(get_external_tcp_port_owner "${PORT_HTTP}" 2> /dev/null || true)"
-        if [[ -n "${http_ext_owner}" ]]; then
-            report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (external service: ${http_ext_owner})."
-        else
-            report_result "HTTP Port 80 Active" "PASS" "Port ${PORT_HTTP} is listening (Nginx)."
-        fi
-    else
-        report_result "HTTP Port 80 Active" "FAIL" "Port ${PORT_HTTP} is not listening."
-    fi
-
-    # Verify HTTPS port 443 is listening
-    if ss -tulpn | grep -E ":${PORT_HTTPS}\b" &> /dev/null; then
-        local https_ext_owner=""
-        https_ext_owner="$(get_external_tcp_port_owner "${PORT_HTTPS}" 2> /dev/null || true)"
-        if [[ -n "${https_ext_owner}" ]]; then
-            report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (external service: ${https_ext_owner})."
-        else
-            report_result "HTTPS Port 443 Active" "PASS" "Port ${PORT_HTTPS} is listening (Nginx)."
-        fi
-    else
-        report_result "HTTPS Port 443 Active" "FAIL" "Port ${PORT_HTTPS} is not listening."
-    fi
+    # Verify HTTP port 80 and HTTPS port 443 listeners
+    verify_web_port_listener "${PORT_HTTP}" "HTTP Port ${PORT_HTTP} Active" "${host_nginx_enabled}"
+    verify_web_port_listener "${PORT_HTTPS}" "HTTPS Port ${PORT_HTTPS} Active" "${host_nginx_enabled}"
 
     # --------------------------------------------------------------------------
     # Check 2: Effective OpenSSH Hardening Configuration
@@ -233,55 +239,67 @@ run_verification_suite() {
     echo ""
     echo "--- 7. Nginx Reverse Proxy & Defensive Security Mitigations ---"
 
-    if nginx -t &> /dev/null; then
-        report_result "Nginx Syntax Validation" "PASS" "nginx -t passed with zero errors."
+    if [[ "${host_nginx_enabled}" == "false" ]]; then
+        report_result "Nginx Syntax Validation" "WARN" "Host Nginx disabled by configuration (ENABLE_HOST_NGINX=false); nginx -t skipped."
+        if systemctl is-active --quiet nginx 2> /dev/null; then
+            report_result "Nginx Service Status" "FAIL" "nginx.service is active despite ENABLE_HOST_NGINX=false."
+        else
+            report_result "Nginx Service Status" "PASS" "nginx.service disabled by configuration (ENABLE_HOST_NGINX=false)."
+        fi
+        report_result "Nginx Defensive Timeouts" "WARN" "Host Nginx disabled by configuration (ENABLE_HOST_NGINX=false); defensive timeouts not enforced on host."
+        report_result "Nginx Worker Capacity" "WARN" "Host Nginx disabled by configuration (ENABLE_HOST_NGINX=false); worker_connections not enforced on host."
+        report_result "Nginx Systemd Sandbox" "WARN" "Host Nginx disabled by configuration (ENABLE_HOST_NGINX=false); Nginx systemd sandbox not active."
     else
-        report_result "Nginx Syntax Validation" "FAIL" "nginx -t reported configuration errors."
-    fi
+        if nginx -t &> /dev/null; then
+            report_result "Nginx Syntax Validation" "PASS" "nginx -t passed with zero errors."
+        else
+            report_result "Nginx Syntax Validation" "FAIL" "nginx -t reported configuration errors."
+        fi
 
-    local nginx_deferred=false
-    if systemctl is-active --quiet nginx 2> /dev/null; then
-        report_result "Nginx Service Status" "PASS" "nginx.service is active (running)."
-    elif get_external_tcp_port_owner "${PORT_HTTP}" &> /dev/null && get_external_tcp_port_owner "${PORT_HTTPS}" &> /dev/null; then
-        nginx_deferred=true
-        report_result "Nginx Service Status" "PASS" "nginx.service deferred (ports ${PORT_HTTP} and ${PORT_HTTPS} owned by external services)."
-    else
-        report_result "Nginx Service Status" "FAIL" "nginx.service is not running."
-    fi
+        local nginx_deferred=false
+        if systemctl is-active --quiet nginx 2> /dev/null; then
+            report_result "Nginx Service Status" "PASS" "nginx.service is active (running)."
+        elif get_external_tcp_port_owner "${PORT_HTTP}" &> /dev/null && get_external_tcp_port_owner "${PORT_HTTPS}" &> /dev/null; then
+            nginx_deferred=true
+            report_result "Nginx Service Status" "PASS" "nginx.service deferred (ports ${PORT_HTTP} and ${PORT_HTTPS} owned by external services)."
+        else
+            report_result "Nginx Service Status" "FAIL" "nginx.service is not running."
+        fi
 
-    local nginx_dump
-    nginx_dump="$(nginx -T 2> /dev/null || true)"
+        local nginx_dump
+        nginx_dump="$(nginx -T 2> /dev/null || true)"
 
-    # Defensive Timeouts (Slowloris / DoS request & resolver timeout enforcement)
-    if grep -q 'client_body_timeout' <<< "${nginx_dump}" \
-        && grep -q 'client_header_timeout' <<< "${nginx_dump}" \
-        && grep -q 'send_timeout' <<< "${nginx_dump}" \
-        && grep -q 'resolver_timeout' <<< "${nginx_dump}"; then
-        report_result "Nginx Defensive Timeouts" "PASS" "client_body_timeout, client_header_timeout, send_timeout, and resolver_timeout enforced."
-    elif [[ "${nginx_deferred}" == "true" ]]; then
-        report_result "Nginx Defensive Timeouts" "WARN" "Nginx deferred to external web server; defensive timeouts not active on Nginx."
-    else
-        report_result "Nginx Defensive Timeouts" "FAIL" "Missing defensive Nginx timeout directives (client_body_timeout / resolver_timeout)."
-    fi
+        # Defensive Timeouts (Slowloris / DoS request & resolver timeout enforcement)
+        if grep -q 'client_body_timeout' <<< "${nginx_dump}" \
+            && grep -q 'client_header_timeout' <<< "${nginx_dump}" \
+            && grep -q 'send_timeout' <<< "${nginx_dump}" \
+            && grep -q 'resolver_timeout' <<< "${nginx_dump}"; then
+            report_result "Nginx Defensive Timeouts" "PASS" "client_body_timeout, client_header_timeout, send_timeout, and resolver_timeout enforced."
+        elif [[ "${nginx_deferred}" == "true" ]]; then
+            report_result "Nginx Defensive Timeouts" "WARN" "Nginx deferred to external web server; defensive timeouts not active on Nginx."
+        else
+            report_result "Nginx Defensive Timeouts" "FAIL" "Missing defensive Nginx timeout directives (client_body_timeout / resolver_timeout)."
+        fi
 
-    # Worker Connection Capacity (Connection exhaustion / draining resilience)
-    local active_wc
-    active_wc="$(grep -E '^[[:space:]]*worker_connections' <<< "${nginx_dump}" | head -n1 | awk '{print $2}' | tr -d ';')"
-    if [[ -n "${active_wc}" && "${active_wc}" =~ ^[0-9]+$ ]] && ((active_wc >= NGINX_WORKER_CONNECTIONS)); then
-        report_result "Nginx Worker Capacity" "PASS" "worker_connections = ${active_wc} (>= ${NGINX_WORKER_CONNECTIONS})."
-    elif [[ "${nginx_deferred}" == "true" ]]; then
-        report_result "Nginx Worker Capacity" "WARN" "Nginx deferred to external web server (worker_connections=${active_wc:-unset})."
-    else
-        report_result "Nginx Worker Capacity" "FAIL" "worker_connections (${active_wc:-unset}) is below required threshold (${NGINX_WORKER_CONNECTIONS})."
-    fi
+        # Worker Connection Capacity (Connection exhaustion / draining resilience)
+        local active_wc
+        active_wc="$(grep -E '^[[:space:]]*worker_connections' <<< "${nginx_dump}" | head -n1 | awk '{print $2}' | tr -d ';')"
+        if [[ -n "${active_wc}" && "${active_wc}" =~ ^[0-9]+$ ]] && ((active_wc >= NGINX_WORKER_CONNECTIONS)); then
+            report_result "Nginx Worker Capacity" "PASS" "worker_connections = ${active_wc} (>= ${NGINX_WORKER_CONNECTIONS})."
+        elif [[ "${nginx_deferred}" == "true" ]]; then
+            report_result "Nginx Worker Capacity" "WARN" "Nginx deferred to external web server (worker_connections=${active_wc:-unset})."
+        else
+            report_result "Nginx Worker Capacity" "FAIL" "worker_connections (${active_wc:-unset}) is below required threshold (${NGINX_WORKER_CONNECTIONS})."
+        fi
 
-    # Systemd Sandboxing (Defense against worker privilege escalation)
-    if systemctl show nginx.service -p NoNewPrivileges 2> /dev/null | grep -q "NoNewPrivileges=yes"; then
-        report_result "Nginx Systemd Sandbox" "PASS" "NoNewPrivileges, ProtectSystem, and ProtectHome active."
-    elif [[ "${nginx_deferred}" == "true" ]]; then
-        report_result "Nginx Systemd Sandbox" "WARN" "Nginx deferred to external web server; Nginx systemd sandbox not enforced."
-    else
-        report_result "Nginx Systemd Sandbox" "FAIL" "Nginx systemd unit lacks NoNewPrivileges=yes sandboxing!"
+        # Systemd Sandboxing (Defense against worker privilege escalation)
+        if systemctl show nginx.service -p NoNewPrivileges 2> /dev/null | grep -q "NoNewPrivileges=yes"; then
+            report_result "Nginx Systemd Sandbox" "PASS" "NoNewPrivileges, ProtectSystem, and ProtectHome active."
+        elif [[ "${nginx_deferred}" == "true" ]]; then
+            report_result "Nginx Systemd Sandbox" "WARN" "Nginx deferred to external web server; Nginx systemd sandbox not enforced."
+        else
+            report_result "Nginx Systemd Sandbox" "FAIL" "Nginx systemd unit lacks NoNewPrivileges=yes sandboxing!"
+        fi
     fi
 
     # --------------------------------------------------------------------------
@@ -334,7 +352,8 @@ run_verification_suite() {
         report_result "Backup Snapshot" "FAIL" "No valid backup snapshot with non-empty manifest.log found in ${backup_base}."
     fi
 
-    if [[ -x "/usr/local/bin/restic-backup.sh" ]]; then
+    local restic_script="${RESTIC_BACKUP_SCRIPT:-/usr/local/bin/restic-backup.sh}"
+    if [[ -x "${restic_script}" ]]; then
         local restic_creds=false
         if [[ -s "/etc/restic/password" ]] \
             || [[ -n "${RESTIC_PASSWORD:-}" ]] \
@@ -352,7 +371,7 @@ run_verification_suite() {
             report_result "Restic Backup Readiness" "WARN" "Restic script deployed, but /etc/restic/password is not configured (timer deferred)."
         fi
     else
-        report_result "Restic Backup Readiness" "FAIL" "Restic backup runner /usr/local/bin/restic-backup.sh is missing."
+        report_result "Restic Backup Readiness" "FAIL" "Restic backup runner ${restic_script} is missing."
     fi
 
     # --------------------------------------------------------------------------
@@ -367,7 +386,7 @@ run_verification_suite() {
         report_result "Administrator Account" "FAIL" "User '${TARGET_ADMIN_USER}' does not exist!"
     fi
 
-    local sudoers_dropin="/etc/sudoers.d/99-hardening-admin"
+    local sudoers_dropin="${SUDOERS_DROPIN_FILE:-/etc/sudoers.d/99-hardening-admin}"
     if [[ -f "${sudoers_dropin}" ]] && grep -q "${TARGET_ADMIN_USER}" "${sudoers_dropin}"; then
         if [[ "${ALLOW_PASSWORDLESS_SUDO:-false}" == "false" ]] && grep -q "NOPASSWD" "${sudoers_dropin}"; then
             report_result "Admin Sudo Privileges" "FAIL" "Sudoers drop-in grants NOPASSWD while ALLOW_PASSWORDLESS_SUDO=false."
@@ -387,10 +406,11 @@ run_verification_suite() {
         report_result "Admin SSH Authorized Keys" "FAIL" "Missing, empty, or invalid SSH authorized_keys for '${TARGET_ADMIN_USER}'."
     fi
 
-    if [[ -f "/root/.bashrc" ]] && grep -Eq '^[[:space:]]*umask[[:space:]]+027\b' "/root/.bashrc"; then
-        report_result "Root Environment Hardening" "PASS" "umask 027 enforced in /root/.bashrc."
+    local root_bashrc="${ROOT_BASHRC_FILE:-/root/.bashrc}"
+    if [[ -f "${root_bashrc}" ]] && grep -Eq '^[[:space:]]*umask[[:space:]]+027\b' "${root_bashrc}"; then
+        report_result "Root Environment Hardening" "PASS" "umask 027 enforced in ${root_bashrc}."
     else
-        report_result "Root Environment Hardening" "FAIL" "umask 027 is NOT configured in /root/.bashrc."
+        report_result "Root Environment Hardening" "FAIL" "umask 027 is NOT configured in ${root_bashrc}."
     fi
 
     # --------------------------------------------------------------------------

@@ -92,6 +92,7 @@ readonly FAIL2BAN_FINDTIME=600
 readonly FAIL2BAN_MAXRETRY=5
 
 # Nginx Hardening Defaults (Slowloris/DoS timeouts, connection draining & worker isolation)
+readonly DEFAULT_ENABLE_HOST_NGINX="true"
 readonly NGINX_WORKER_CONNECTIONS=4096
 readonly NGINX_RATE_LIMIT_ZONE_SIZE="10m"
 readonly NGINX_RATE_LIMIT_GENERAL_RATE="20r/s"

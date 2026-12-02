@@ -122,10 +122,22 @@ render_nginx_site_configs() {
 }
 
 #######################################
+# Stops, disables, and clears failed state for host nginx.service.
+# Arguments:
+#   None
+#######################################
+disable_host_nginx_service() {
+    systemctl stop nginx 2> /dev/null || true
+    systemctl disable nginx 2> /dev/null || true
+    systemctl reset-failed nginx 2> /dev/null || true
+}
+
+#######################################
 # Renders and deploys the hardened Nginx reverse proxy configuration while
 # preserving any existing non-Nginx services occupying HTTP or HTTPS ports.
 # Globals:
 #   OS_FAMILY, LIB_DIR, BACKUP_RUN_DIR, PRIMARY_DOMAIN, ADDITIONAL_DOMAINS
+#   ENABLE_HOST_NGINX, DEFAULT_ENABLE_HOST_NGINX, NGINX_SITES_ENABLED_DIR
 #   NGINX_WORKER_CONNECTIONS, NGINX_RATE_LIMIT_GENERAL_RATE, NGINX_HSTS_MAX_AGE
 #   NGINX_CLIENT_BODY_TIMEOUT, NGINX_CLIENT_HEADER_TIMEOUT, NGINX_SEND_TIMEOUT
 #   NGINX_RESOLVER_TIMEOUT, NGINX_STREAM_TIMEOUT, NGINX_BURST_GENERAL
@@ -134,6 +146,15 @@ render_nginx_site_configs() {
 #   PERM_PUBLIC_CONFIG, PERM_SECURE_CONFIG
 #######################################
 configure_nginx_reverse_proxy() {
+    local host_nginx_enabled="${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}"
+    if [[ "${host_nginx_enabled}" == "false" ]]; then
+        log_info "Host Nginx reverse proxy is disabled by configuration (ENABLE_HOST_NGINX=false). Leaving ports ${PORT_HTTP}/${PORT_HTTPS} free for external or containerized proxies."
+        local sites_enabled_dir="${NGINX_SITES_ENABLED_DIR:-/etc/nginx/sites-enabled}"
+        rm -f "${sites_enabled_dir}/hardening-http.conf" "${sites_enabled_dir}/hardening-https.conf" 2> /dev/null || true
+        disable_host_nginx_service
+        return 0
+    fi
+
     log_info "Configuring hardened Nginx reverse proxy..."
 
     # Clean default directives from main nginx.conf and tune worker connection capacity
@@ -309,8 +330,6 @@ EOF
         fi
     else
         log_warn "Both ports ${PORT_HTTP} and ${PORT_HTTPS} are occupied by external services. Deferring nginx.service startup."
-        systemctl stop nginx 2> /dev/null || true
-        systemctl disable nginx 2> /dev/null || true
-        systemctl reset-failed nginx 2> /dev/null || true
+        disable_host_nginx_service
     fi
 }

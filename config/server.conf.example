@@ -128,6 +128,11 @@ TARGET_TIMEZONE="UTC"
 # Configures Nginx reverse proxy, domains, and firewall perimeter.
 # ==============================================================================
 
+# Enable host Nginx reverse proxy on ports 80/443:
+# - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with automatic deferral if an external listener already owns those ports).
+# - "false": keep host nginx.service stopped and disabled so ports 80/443 remain free for containerized/external edge proxies, while UFW still opens 80/tcp and 443/tcp.
+ENABLE_HOST_NGINX="true"
+
 # Primary domain name served by Nginx HTTPS.
 # Example: "app.example.com"
 PRIMARY_DOMAIN="server.hardened.local"
