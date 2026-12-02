@@ -3,6 +3,7 @@
 # .agents/scripts/lib/common.sh
 # Purpose: Shared logging, formatting, safe execution, and directory helpers.
 # ==============================================================================
+# shellcheck disable=SC2034,SC2317
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_COMMON_LOADED:-}" ]]; then

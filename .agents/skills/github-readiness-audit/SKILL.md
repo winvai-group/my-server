@@ -19,7 +19,7 @@ This skill guides the agent in ensuring the repository meets all standards for p
 2. **Verify Required Files**:
    - Workflows: `.github/workflows/ci.yml`, `.github/workflows/release.yml`
    - Community Templates: `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/PULL_REQUEST_TEMPLATE.md`
-   - Legal & Policies: `LICENSE` (Apache-2.0), `SECURITY.md`, `CONTRIBUTING.md`
+   - Legal & Policies: `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`
    - Format Standards: `.editorconfig`, `.gitattributes`, `.gitignore`
    - Versioning: `VERSION`, `CHANGELOG.md`
 

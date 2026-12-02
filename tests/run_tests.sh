@@ -30,7 +30,9 @@ main() {
         "${TEST_DIR}/test_dns_bootstrap.sh"
         "${TEST_DIR}/test_template_rendering.sh"
         "${TEST_DIR}/test_cli_flags.sh"
+        "${TEST_DIR}/test_deploy_repeat_run.sh"
         "${TEST_DIR}/test_workflow_matrix.sh"
+        "${TEST_DIR}/test_workflow_automation.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
 

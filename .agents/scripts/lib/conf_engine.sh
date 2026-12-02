@@ -4,6 +4,7 @@
 # Purpose: Generate and validate *.conf files based on server.conf.example,
 #          strictly preserving identical comments, whitespace, and docstrings.
 # ==============================================================================
+# shellcheck disable=SC2317
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_CONF_ENGINE_LOADED:-}" ]]; then

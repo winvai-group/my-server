@@ -7,8 +7,8 @@ All documentation must reflect the exact current state of the codebase at all ti
 
 ## 2. Documented Coverage Requirements
 Both `README.md` and `README_RU.md` must accurately document:
-- All CLI flags and options (`--config`, `--dry-run`, `--rollback`, `--local`, `--help`).
-- All 10 supported test target operating systems.
+- All CLI flags and options (`--config`, `--dry-run`, `--verify`, `--phase`, `--rollback`, `--reset-host-keys`, `--local`, `--help`).
+- The 2 canonical Ubuntu LTS targets (`Ubuntu 24.04 LTS`, `Ubuntu 26.04 LTS`).
 - All key parameters exposed in `config/server.conf.example`.
 - Operational security rules and zero magic numbers requirements.
 

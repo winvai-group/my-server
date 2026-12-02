@@ -2,7 +2,8 @@
 # ==============================================================================
 # .agents/scripts/audit-doc-sync.sh
 # Purpose: Verify documentation (README.md, README_RU.md) is fully synchronized
-#          with codebase CLI flags, configuration parameters, and OS matrix.
+#          with codebase CLI flags, configuration parameters, localization,
+#          and OS matrix.
 # ==============================================================================
 set -euo pipefail
 
@@ -30,7 +31,7 @@ if [[ ! -f "${DOC_RU}" ]]; then
 fi
 
 # 2. Check CLI options consistency
-CLI_FLAGS=("--config" "--dry-run" "--rollback" "--help")
+CLI_FLAGS=("--config" "--dry-run" "--verify" "--phase" "--rollback" "--reset-host-keys" "--help")
 for flag in "${CLI_FLAGS[@]}"; do
     if ! grep -q -- "${flag}" "${DOC_EN}"; then
         log_warn "README.md is missing documentation for CLI flag: ${flag}"
@@ -67,7 +68,7 @@ for distro in "${REQUIRED_DISTRO_NAMES[@]}"; do
     fi
 done
 
-# 4. Check Key Configuration Variables from server.conf.example
+# 4. Check Key Configuration Variables & Russian Localization via sync-docs.sh
 if [[ -x "${SCRIPT_DIR}/sync-docs.sh" ]]; then
     if ! "${SCRIPT_DIR}/sync-docs.sh" --check; then
         VIOLATIONS=$((VIOLATIONS + 1))

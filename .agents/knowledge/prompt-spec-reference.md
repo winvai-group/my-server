@@ -1,6 +1,6 @@
 # Master Engineering Specification: linux-hardening-setup
 
-Extracted and indexed from `D:\my-dev-drive\docs\prompts\server.md` for fast, offline agent reference.
+Canonical offline architecture and specification reference for `linux-hardening-setup` (v2.x).
 
 ## 1. Operating System Targets & Support Matrix
 - **Ubuntu LTS Family (Exclusive Active Targets)**:
@@ -15,7 +15,7 @@ Extracted and indexed from `D:\my-dev-drive\docs\prompts\server.md` for fast, of
   - Protocol baseline constants declared in `lib/constants.sh`.
 - **Atomic Backup Requirement**:
   - Centralized `backup_config_file "<target_path>"` invoked before modifying any system config.
-  - Stored under `/var/backups/hardening-<YYYYMMDD-HHMMSS>/` with `manifest.log`.
+  - Stored under `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` with `manifest.log`.
   - Full rollback supported via `--rollback <backup_dir>`.
 - **Six Phased Pipeline**:
   - **Phase 1: Base Initialization & IAM**: Package upgrade, unattended upgrades, admin user creation (`TARGET_ADMIN_USER`), Ed25519 key, UTC timezone NTP, FQDN hostname.

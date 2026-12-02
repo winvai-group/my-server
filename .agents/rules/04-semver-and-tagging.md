@@ -9,9 +9,10 @@ The project adheres strictly to **Semantic Versioning 2.0.0** (`vMAJOR.MINOR.PAT
 ## 2. Release Management
 - The single source of truth for the active project version is the `VERSION` file in the repository root.
 - Every release must update `CHANGELOG.md` following the [Keep a Changelog](https://keepachangelog.com/) standard.
-- Git release tags must be annotated and prefixed with `v` (e.g. `v1.0.0`, `v1.1.0`).
+- Git release tags must be annotated and prefixed with `v` (e.g. `v1.0.0`, `v1.1.0`, `v2.0.0`).
 
 ## 3. Automation
 Use `.agents/scripts/release-version.sh` for all version management:
 - Display current version: `.agents/scripts/release-version.sh --current`
-- Bump version and tag: `.agents/scripts/release-version.sh --bump patch --tag`
+- Bump version on `develop`: `.agents/scripts/release-version.sh --bump patch`
+- Create annotated tag on `main`: `.agents/scripts/release-version.sh --tag`

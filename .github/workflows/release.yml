@@ -43,7 +43,7 @@ jobs:
           tar \
             --exclude="./.git" \
             --exclude="./coverage" \
-            --exclude="./config/*.conf" \
+            --exclude="*.conf" \
             --exclude="*.tar.gz" \
             --exclude="SHA256SUMS" \
             --exclude="*.sbom.cdx.json" \
