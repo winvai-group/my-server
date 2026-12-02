@@ -11,5 +11,5 @@ Whenever an agent encounters and resolves a new OS behavioral quirk, package con
    ```
 
 ## 2. Agent Precision Mandate
-- Before attempting complex multi-distro modifications, agents must review `.agents/knowledge/distro-quirks.md` and `.agents/knowledge/prompt-spec-reference.md`.
+- Before attempting Ubuntu LTS hardening modifications, agents must review `.agents/knowledge/distro-quirks.md` and `.agents/knowledge/prompt-spec-reference.md`.
 - Agents must follow the structured runbooks defined in `.agents/skills/`.

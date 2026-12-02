@@ -23,32 +23,56 @@ The project is engineered and validated **exclusively** for the following Ubuntu
 
 ```
 linux-hardening-setup/
-├── deploy.sh                     # Remote provisioning orchestrator (from operator workstation)
-├── setup.sh                      # Main orchestrator (for local server execution)
+├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
+├── setup.sh                          # Main orchestrator (for local server execution)
+├── Makefile                          # Unified DX & workflow automation targets
+├── VERSION                           # Single source of truth for active SemVer (2.0.0)
+├── CHANGELOG.md                      # Keep a Changelog release history
+├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
+├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
+├── LICENSE                           # MIT License
+├── AGENTS.md                         # Master agent operational invariants
+├── GEMINI.md                         # Workspace invariant summary
 ├── config/
-│   ├── server.conf.example       # Fully commented universal configuration template
-│   └── server.conf               # Active configuration (git-ignored)
+│   ├── server.conf.example           # Fully commented universal configuration template
+│   ├── vmware-lab.conf.example       # VMware Workstation sequential lab config template
+│   └── server.conf                   # Active server configuration (git-ignored)
 ├── lib/
-│   ├── constants.sh              # Named constants & protocols (Zero Magic Numbers)
-│   ├── common.sh                 # Shared helpers, atomic backup, rollback, config validator, swap & apt lock wait
-│   ├── detect_os.sh              # OS auto-detection & distro nuance handlers
-│   ├── phase1_iam.sh             # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, timezone, hostname
-│   ├── phase2_ssh.sh             # Phase 2: OpenSSH hardening, drop-ins, systemd socket activation migration
-│   ├── phase3_perimeter.sh       # Phase 3: Strict 3-port firewall (80, 443, custom SSH), Fail2ban
-│   ├── phase4_kernel.sh          # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter
-│   ├── phase5_doh_nginx.sh       # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 block, Nginx reverse proxy
-│   ├── phase5_nginx.sh           # Phase 5 (Nginx): Reverse proxy hardening, sandboxing, and port-conflict preservation
-│   ├── phase6_audit.sh           # Phase 6: auditd rules, journald limits, Lynis, Restic backup
-│   └── verify.sh                 # Comprehensive post-install verification test suite
-├── .agents/                      # Autonomous agent operational directory & quality gates
-│   ├── AGENTS.md                 # Agent operational mandates
-│   ├── hooks.json                # Lifecycle hooks (SessionStart, PreToolUse)
-│   ├── rules/                    # Enforced rules (Gatekeeper, GitHub, Doc Sync, Zero Magic Numbers)
-│   ├── skills/                   # Agent operational runbooks (Matrix Test, Release, Doc Sync)
-│   ├── scripts/                  # Automated quality linters and test harnesses
-│   └── knowledge/                # Distro quirks database & test matrix state
-├── .github/                      # GitHub production workflows, templates & standards
-└── templates/                    # Production templates for Nginx, Fail2ban, sysctl, auditd, restic
+│   ├── constants.sh                  # Named constants & protocols (Zero Magic Numbers)
+│   ├── common.sh                     # Shared helpers, atomic backup, rollback, config validator, apt lock wait
+│   ├── deploy_ssh.sh                 # SSH/SCP transport, host-key cleanup, SSH- banner/key probing
+│   ├── deploy_profile.sh             # Zero-edit repeat-run detection, candidate admin & sudo resolution
+│   ├── detect_os.sh                  # Ubuntu LTS OS detection & system checks
+│   ├── phase1_iam.sh                 # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, hostname
+│   ├── phase2_ssh.sh                 # Phase 2: OpenSSH hardening (00-hardening.conf), systemd socket migration
+│   ├── phase3_perimeter.sh           # Phase 3: Strict 3-port UFW firewall (80, 443, custom SSH), Fail2ban
+│   ├── phase4_kernel.sh              # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter
+│   ├── phase5_doh_nginx.sh           # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 egress block
+│   ├── phase5_nginx.sh               # Phase 5 (Nginx): Reverse proxy hardening, systemd sandbox, HTTP/2 auto-detect
+│   ├── phase6_audit.sh               # Phase 6: auditd rules, journald limits, Lynis, Restic backup
+│   └── verify.sh                     # Post-hardening compliance verification suite (12 security domains)
+├── templates/
+│   ├── audit/                        # auditd rules templates
+│   ├── dnscrypt/                     # dnscrypt-proxy.toml template
+│   ├── fail2ban/                     # Fail2ban jail.local template
+│   ├── journald/                     # systemd-journald 99-limits.conf template
+│   ├── nginx/                        # Nginx hardening, HTTP/HTTPS vhosts, security headers, VPN stream templates
+│   ├── restic/                       # Restic backup script, systemd service, and timer templates
+│   └── sysctl/                       # Kernel 99-hardening.conf sysctl template
+├── tests/                            # Modular automated Bash unit & integration test suite
+│   ├── framework.sh                  # Shared assertion & test harness
+│   └── run_tests.sh                  # Master test suite runner (test_*.sh)
+├── docs/
+│   └── adr/                          # Architecture Decision Records (0001, 0002)
+├── .agents/                          # Agent governance, hooks, skills, knowledge & automation
+│   ├── AGENTS.md                     # Agent directory specification
+│   ├── hooks.json                    # Lifecycle hook configuration (SessionStart, PreToolUse)
+│   ├── hooks/                        # Lifecycle & Git hooks (git-hooks/, install-git-hooks.sh, pre-tool-check.sh)
+│   ├── rules/                        # Enforced invariants (01..08)
+│   ├── skills/                       # Agent procedural runbooks
+│   ├── knowledge/                    # Ubuntu LTS quirks, os-matrix-state.json, server-conf-descriptions-ru.json
+│   └── scripts/                      # Automation scripts & helpers (lib/, dev-workflow.sh, run-cd-deploy.sh, etc.)
+└── .github/                          # CI/CD workflows (ci.yml, release.yml, staging-verify.yml), Dependabot, templates
 ```
 
 ---
@@ -61,9 +85,9 @@ linux-hardening-setup/
 | :--- | :--- | :--- |
 | `EXECUTION_MODE` | `remote` | Execution mode: 'remote' when running deploy.sh from an admin workstation, or 'local' when running setup.sh directly on the destination server. |
 | `SERVER_IP` | `203.0.113.10` | Target server IP address or FQDN (IPv4 or IPv6). Examples: "203.0.113.10", "198.51.100.25", "node1.example.com" |
-| `SSH_PORT` | `22` | Active SSH connection port used by deploy.sh for remote connection. Set to 22 (or INITIAL_SSH_PORT) for initial deployment on a fresh server. For repeated execution / re-runs on an already hardened server, change to your hardened port (e.g., 2222 or TARGET_SSH_PORT). If left empty, deploy.sh defaults to INITIAL_SSH_PORT. |
+| `SSH_PORT` | `22` | Optional active SSH connection port override for deploy.sh (usually unnecessary). Leave at 22 (or empty): deploy.sh automatically detects hardened repeat runs on TARGET_SSH_PORT. Set explicitly only to force a specific port override. |
 | `INITIAL_SSH_PORT` | `22` | Initial SSH port currently active on the target server prior to hardening. Examples: 22, 2222 |
-| `SSH_USER` | *(empty)* | Active user account to establish SSH connection: Set to TARGET_ADMIN_USER for repeated runs after hardening when root login is disabled. If empty, deploy.sh defaults to INITIAL_USER. |
+| `SSH_USER` | *(empty)* | Optional active SSH user override for deploy.sh (usually unnecessary). Leave empty: deploy.sh automatically resolves INITIAL_USER on initial runs and candidate admin accounts (INITIAL_USER / TARGET_ADMIN_USER) on repeat runs. |
 | `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Ubuntu defaults: "ubuntu" (Cloud VM), "root" (Bare-metal / DigitalOcean), or your pre-provisioned sudo administrator account. |
 | `INITIAL_AUTH_METHOD` | `password` | Authentication method for the initial connection: - "key": Use an SSH private key located at INITIAL_SSH_KEY_PATH. - "password": Use password authentication (read securely from prompt or INITIAL_PASSWORD). - "key_with_passphrase": Use an SSH private key with passphrase prompt. - "interactive": OpenSSH prompts interactively. |
 | `INITIAL_SSH_KEY_PATH` | *(empty)* | Path to the private SSH key on the local machine (if INITIAL_AUTH_METHOD="key"). Example: "${HOME}/.ssh/id_ed25519" |
@@ -71,7 +95,7 @@ linux-hardening-setup/
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
+| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo. Root login will be completely disabled. |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
 | `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
@@ -115,40 +139,138 @@ All operational parameters are declared exclusively in `config/server.conf`. The
 
 ---
 
-## 4. Quick Start & Execution Scenarios
+## 4. Quick Start, Practical `*.conf` Examples & Execution Scenarios
 
 ### Step 1: Prepare Configuration
-Copy the universal template and customize parameters:
+Copy the universal template and customize parameters (strict `0600` permissions, git-ignored):
 ```bash
 cp config/server.conf.example config/server.conf
 chmod 600 config/server.conf
-nano config/server.conf
 ```
 
-### Scenario A: Remote Deployment (`deploy.sh`)
-Execute from an operator workstation targeting a remote server:
+> [!TIP]
+> **Zero-Edit Repeat Runs**: The **exact same `*.conf` file** works without modification for both initial provisioning and repeat Continuous Delivery (CD) runs. `deploy.sh` runs `detect_connection_profile()` before prompting for credentials: if `INITIAL_SSH_PORT` is closed and `TARGET_SSH_PORT` is open (or `SSH_PORT == TARGET_SSH_PORT`, or initial connection fails while `TARGET_SSH_PORT` accepts SSH key auth), it automatically switches to `TARGET_SSH_PORT`, enforces `"key"` authentication (for both `root` and non-root `INITIAL_USER` such as `ubuntu`), probes candidate admin users (`SSH_USER` -> non-root `INITIAL_USER` -> `TARGET_ADMIN_USER`), skips `INITIAL_PASSWORD` prompts, and auto-detects `sudo -n` vs `sudo_password`.
 
+### Practical `*.conf` Configuration Examples
+
+#### Scenario 1A: Production with `sudo` Password Prompt — Fresh `root`-only VPS (`ALLOW_PASSWORDLESS_SUDO="false"`)
+Generate a SHA-512 password hash for the new `TARGET_ADMIN_USER` (`openssl passwd -6`) and wrap it in single quotes:
 ```bash
-# Standard remote deployment
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="root"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="none"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="false"
+TARGET_ADMIN_PASSWORD_HASH='$6$REPLACE_WITH_SALT$REPLACE_WITH_OPENSSL_PASSWD_6_HASH'
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="web01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="app.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Initial run**: Connects as `root@203.0.113.10:22`, creates `secadmin` with the hashed password and SSH key, disables root login, moves SSH to `2222`.
+- **Repeat CD runs (same `.conf`)**: `deploy.sh` detects port `22` is closed and `2222` is open, automatically switches to `secadmin@203.0.113.10:2222` with `key` auth (never prompts for `INITIAL_PASSWORD`), and prompts once securely for `secadmin`'s `sudo` password (or reads `SUDO_PASSWORD`).
+
+#### Scenario 1B: Production with `sudo` Password Prompt — Existing Non-Root User (`ubuntu`, `ALLOW_PASSWORDLESS_SUDO="false"`)
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="ubuntu"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="false"
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="web01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="app.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Initial run**: Connects as `ubuntu@203.0.113.10:22` (`password` auth), retains `ubuntu` as `TARGET_ADMIN_USER`, installs the SSH key, and hardens SSH on port `2222`.
+- **Repeat CD runs (same `.conf`)**: `deploy.sh` automatically switches `INITIAL_AUTH_METHOD="key"` even though `INITIAL_USER="ubuntu"` is non-root, connects as `ubuntu@203.0.113.10:2222` via key, and prompts once for `ubuntu`'s `sudo` password.
+
+#### Scenario 2: Unattended / Automated CD without `sudo` Password Prompt (`ALLOW_PASSWORDLESS_SUDO="true"`)
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="198.51.100.25"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="ubuntu"
+INITIAL_AUTH_METHOD="key"
+INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="true"
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="cd01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="cd.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Initial & repeat CD runs (same `.conf`)**: Zero interactive prompts. Initial run connects via key on port `22`; repeat CD runs automatically detect port `2222`, verify `sudo -n true` (`sudo_nopasswd`), and execute non-interactively.
+
+### Scenario A: Remote Deployment & Repeat CD (`deploy.sh` & `run-cd-deploy.sh`)
+```bash
+# 1. Initial provisioning OR repeat idempotent CD run (same *.conf file, zero edits)
 ./deploy.sh --config config/server.conf
 
-# Local execution mode via deploy.sh
-./deploy.sh --config config/server.conf --local
+# 2. Dry-run validation (locally validates config, or with --local previews setup.sh)
+./deploy.sh --config config/server.conf --local --dry-run
 
-# Dry run simulation (no remote execution)
-./deploy.sh --config config/server.conf --dry-run
-
-# Run automated verification suite remotely
+# 3. Run 12-domain automated verification suite remotely (auto-detects port 2222 + key auth)
 ./deploy.sh --config config/server.conf --verify
 
-# Execute single phase remotely (e.g. Phase 2 SSH only)
+# 4. Re-run a single hardening phase remotely (e.g., Phase 2 OpenSSH or Phase 5 Nginx/DoH)
 ./deploy.sh --config config/server.conf --phase 2
 
-# Restore remote server from atomic backup
-./deploy.sh --config config/server.conf --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+# 5. Clear stale ~/.ssh/known_hosts entries after VPS OS reinstall before connecting
+./deploy.sh --config config/server.conf --reset-host-keys
 
-# Show command help
-./deploy.sh --help
+# 6. Restore remote server from an atomic backup snapshot
+./deploy.sh --config config/server.conf --rollback /var/backups/hardening-20261202-120000.123
+
+# 7. Server-agnostic Continuous Delivery orchestrator (enforces Main Branch Gatekeeper)
+.agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
+.agents/scripts/run-cd-deploy.sh --config config/server.conf
+.agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
 ```
 
 ### Scenario B: Local Server Execution (`setup.sh`)
@@ -158,20 +280,20 @@ Execute directly on the target machine with root privileges:
 # Full automated provisioning and hardening
 sudo ./setup.sh --config config/server.conf
 
-# Dry run simulation (validates configuration and templates)
-sudo ./setup.sh --dry-run
+# Dry-run simulation (validates configuration and templates without modifying system)
+sudo ./setup.sh --config config/server.conf --dry-run
 
 # Run automated verification suite only
-sudo ./setup.sh --verify
+sudo ./setup.sh --config config/server.conf --verify
 
 # Execute single phase (e.g. Phase 2 SSH only)
-sudo ./setup.sh --phase 2
+sudo ./setup.sh --config config/server.conf --phase 2
 
 # Restore from atomic backup
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 # Show command help
-sudo ./setup.sh --help
+./setup.sh --help
 ```
 
 ---
@@ -261,11 +383,24 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
-### Local Developer Experience (`Makefile` & `pre-commit`)
-- Run `make help` for standardized local commands (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make cd CD_CONFIG=<path>`, `make cd-dry-run CD_CONFIG=<path>`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
+### Local Developer Experience & Automated Workflow (`Makefile` & `dev-workflow.sh`)
+
+| Command / Script | Purpose & Key Flags |
+| :--- | :--- |
+| `make worktree-new BRANCH=feat/<name>` | `.agents/scripts/dev-workflow.sh worktree-new --branch feat/<name> [--path <dir>] [--dry-run]` — fetches `origin/develop`, creates worktree/branch, installs Git hooks. |
+| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — runs `bash -n`, `shellcheck`, `shfmt`, YAML lint, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check`, and `audit-secrets.sh`. |
+| `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — rebases onto `origin/develop`, runs `check`, pushes, and opens/updates PR -> `develop`. |
+| `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — safely removes merged clean worktrees and deletes local feature branches. |
+| `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix, SemVer bump, and opens Release PR `develop -> main` (stops for human Merge Commit). |
+| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 container smoke & unit tests. |
+| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix or CD deployment. |
+| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — verifies `2/2 docker_smoke` + `2/2 real_host_e2e` PASS for active `code_tree_hash`. |
+| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` on `develop`; tags on `main`. |
+| `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner. |
+
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
 - Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
-- Clean up merged agent worktrees via `.agents/scripts/worktree-cleanup.sh --prune`.
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
@@ -305,6 +440,6 @@ flowchart TD
 - Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
 
 ### Standard Operating Procedures (SOP)
-- **SOP-1: Worktree Feature Delivery**: Sync with `origin/develop` -> implement -> validate (`make lint test audit audit-secrets`) -> PR to `develop` (Squash & Merge, auto-delete branch) -> `make worktree-clean`.
-- **SOP-2: Release Promotion & CD**: Run Ubuntu LTS Docker + sequential VMware E2E (`run-vmware-matrix.sh --reclone`) -> bump version (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> tag `vX.Y.Z` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
+- **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (Squash & Merge, auto-delete branch) -> `make worktree-prune`.
+- **SOP-2: Release Promotion & CD**: `make release-pr BUMP=<type>` (runs `check`, Ubuntu LTS Docker + sequential VMware E2E, bumps `VERSION`/`CHANGELOG.md`, opens Release PR `develop -> main`) -> human Merge Commit after Gatekeeper PASS -> `release-version.sh --tag` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
 - **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.

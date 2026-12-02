@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/release-version.sh
-# Purpose: Semantic versioning management, automated changelog generation,
-#          and Git release tagging (vMAJOR.MINOR.PATCH).
+# Purpose: Semantic versioning management, automated changelog generation from
+#          Conventional Commits, and Git release tagging (vMAJOR.MINOR.PATCH).
 # ==============================================================================
 set -euo pipefail
 
@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.agents/scripts/lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-REPO_ROOT="$(get_repo_root)"
+REPO_ROOT="${RELEASE_REPO_ROOT:-$(get_repo_root)}"
 VERSION_FILE="${REPO_ROOT}/VERSION"
 CHANGELOG_FILE="${REPO_ROOT}/CHANGELOG.md"
 
@@ -24,15 +24,18 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Options:
-  -b, --bump <patch|minor|major>  Bump version component
-  -s, --set <X.Y.Z>               Set explicit semantic version
-  -t, --tag                       Create annotated git tag (vX.Y.Z)
+  -b, --bump <patch|minor|major>  Bump version component (forbidden on 'main')
+  -s, --set <X.Y.Z>               Set explicit semantic version (forbidden on 'main')
+  -t, --tag                       Create annotated git tag (vX.Y.Z) on 'main'
   -c, --current                   Show current version
   -h, --help                      Show this help message
 
+Environment:
+  RELEASE_ALLOW_NON_MAIN_TAG=true Allow --tag outside 'main' (testing only)
+
 Examples:
-  $0 --bump patch --tag
-  $0 --set 1.2.0 --tag
+  $0 --bump patch
+  $0 --tag
 EOF
     exit "${exit_code}"
 }
@@ -41,7 +44,7 @@ get_current_version() {
     if [[ -f "${VERSION_FILE}" ]]; then
         tr -d '[:space:]' < "${VERSION_FILE}"
     else
-        echo "1.0.0"
+        echo "0.0.0"
     fi
 }
 
@@ -83,10 +86,18 @@ bump_semver() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -b | --bump)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                log_error "Missing or invalid value for $1. Expected: patch, minor, or major."
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
             BUMP_TYPE="$2"
             shift 2
             ;;
         -s | --set)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                log_error "Missing or invalid value for $1. Expected: X.Y.Z"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
             EXPLICIT_VERSION="$2"
             shift 2
             ;;
@@ -108,6 +119,20 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+CURRENT_BRANCH=""
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+    CURRENT_BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD 2> /dev/null || echo "")"
+fi
+
+# Branch guards
+if [[ -n "${BUMP_TYPE}" || -n "${EXPLICIT_VERSION}" ]] && [[ "${CURRENT_BRANCH}" == "main" ]]; then
+    log_fatal "Version bumps (--bump / --set) are forbidden directly on 'main'. Bump on 'develop' and promote via PR."
+fi
+
+if [[ "${CREATE_TAG}" == true ]] && [[ "${CURRENT_BRANCH}" != "main" ]] && [[ "${RELEASE_ALLOW_NON_MAIN_TAG:-false}" != "true" ]]; then
+    log_fatal "Release tags (--tag) may only be created on 'main' after merging the Release PR (set RELEASE_ALLOW_NON_MAIN_TAG=true only for tests)."
+fi
+
 CURRENT_VER="$(get_current_version)"
 NEW_VER="${CURRENT_VER}"
 
@@ -119,47 +144,124 @@ elif [[ -n "${BUMP_TYPE}" ]]; then
 fi
 
 if [[ "${NEW_VER}" != "${CURRENT_VER}" || ! -f "${VERSION_FILE}" ]]; then
+    # Refuse to commit if unrelated staged changes exist in the git index
+    if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+        unrelated_staged="$(git -C "${REPO_ROOT}" diff --cached --name-only | grep -Ev '^(VERSION|CHANGELOG\.md)$' || true)"
+        if [[ -n "${unrelated_staged}" ]]; then
+            log_fatal "Refusing release bump: unrelated staged changes exist in git index:\n${unrelated_staged}"
+        fi
+    fi
+
     log_info "Updating version: ${CURRENT_VER} -> ${NEW_VER}"
     echo "${NEW_VER}" > "${VERSION_FILE}"
     log_success "Updated ${VERSION_FILE} to ${NEW_VER}"
 
-    # Update CHANGELOG.md
+    # Update CHANGELOG.md from git commits since previous tag
     DATE_STR="$(date -u +'%Y-%m-%d')"
     if [[ ! -f "${CHANGELOG_FILE}" ]]; then
         cat << EOF > "${CHANGELOG_FILE}"
 # Changelog
+
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [${NEW_VER}] - ${DATE_STR}
+
 ### Added
-- Initial production release with cross-distro hardening and verification.
+- Initial Ubuntu LTS hardening release and verification.
 EOF
     else
-        python3 -c "
-import sys, re
-cl_path, new_ver, date_str = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(cl_path, 'r', encoding='utf-8') as f:
+        python3 - "${REPO_ROOT}" "${CHANGELOG_FILE}" "${NEW_VER}" "${DATE_STR}" << 'PYEOF'
+import re
+import subprocess
+import sys
+
+repo_root, cl_path, new_ver, date_str = sys.argv[1:5]
+
+def get_commits_since_prev_tag(repo_dir):
+    tag_res = subprocess.run(
+        ["git", "-C", repo_dir, "describe", "--tags", "--abbrev=0"],
+        capture_output=True,
+        text=True,
+    )
+    prev_tag = tag_res.stdout.strip() if tag_res.returncode == 0 else ""
+    rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+
+    log_res = subprocess.run(
+        ["git", "-C", repo_dir, "log", "--no-merges", "--pretty=format:%s", rev_range],
+        capture_output=True,
+        text=True,
+    )
+    lines = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()] if log_res.returncode == 0 else []
+    if not lines:
+        log_res = subprocess.run(
+            ["git", "-C", repo_dir, "log", "--pretty=format:%s", rev_range],
+            capture_output=True,
+            text=True,
+        )
+        lines = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()] if log_res.returncode == 0 else []
+    return lines
+
+groups = {
+    "feat": [],
+    "fix": [],
+    "security": [],
+    "docs": [],
+    "chore": [],
+    "other": [],
+}
+
+conv_re = re.compile(r"^(feat|fix|security|docs|chore)(?:\([^)]*\))?!?:\s*(.+)$", re.IGNORECASE)
+for subject in get_commits_since_prev_tag(repo_root):
+    if subject.startswith(("chore(release):", "chore(matrix):")):
+        continue
+    m = conv_re.match(subject)
+    if m:
+        prefix = m.group(1).lower()
+        groups[prefix].append(subject)
+    else:
+        groups["other"].append(subject)
+
+section_titles = [
+    ("feat", "### Features"),
+    ("fix", "### Fixed"),
+    ("security", "### Security"),
+    ("docs", "### Documentation"),
+    ("chore", "### Chore & Maintenance"),
+    ("other", "### Other"),
+]
+
+body_parts = []
+for key, title in section_titles:
+    items = groups[key]
+    if items:
+        body_parts.append(title)
+        for item in items:
+            body_parts.append(f"- {item}")
+        body_parts.append("")
+
+if not body_parts:
+    body_parts = ["### Summary", f"- Release version {new_ver}.", ""]
+
+new_header = f"## [{new_ver}] - {date_str}"
+new_body = "\n".join(body_parts)
+
+with open(cl_path, "r", encoding="utf-8") as f:
     content = f.read()
 
-new_header = f'## [{new_ver}] - {date_str}'
-new_body = f'### Summary\n- Automated release update to version {new_ver}.\n'
-
-if '## [Unreleased]' in content:
-    pattern = r'(## \[Unreleased\][^\n]*\n)'
-    replacement = rf'\1\n{new_header}\n{new_body}\n'
-    updated = re.sub(pattern, replacement, content, count=1)
-elif re.search(r'\n##\s+', content):
-    pattern = r'(\n##\s+)'
-    replacement = rf'\n{new_header}\n{new_body}\1'
-    updated = re.sub(pattern, replacement, content, count=1)
+if "## [Unreleased]" in content:
+    pattern = r"(## \[Unreleased\][^\n]*\n)"
+    updated = re.sub(pattern, lambda m: f"{m.group(1)}\n{new_header}\n\n{new_body}", content, count=1)
+elif re.search(r"\n##\s+", content):
+    pattern = r"(\n##\s+)"
+    updated = re.sub(pattern, lambda m: f"\n{new_header}\n\n{new_body}{m.group(1)}", content, count=1)
 else:
-    updated = content + f'\n\n{new_header}\n{new_body}\n'
+    updated = content.rstrip() + f"\n\n{new_header}\n\n{new_body}"
 
-with open(cl_path, 'w', encoding='utf-8') as f:
+with open(cl_path, "w", encoding="utf-8") as f:
     f.write(updated)
-" "${CHANGELOG_FILE}" "${NEW_VER}" "${DATE_STR}"
+PYEOF
     fi
     log_success "Updated ${CHANGELOG_FILE}"
 

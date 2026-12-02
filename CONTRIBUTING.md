@@ -20,23 +20,28 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
    - Release promotion: `develop -> main` via **Merge Commit** PR after 2/2 Ubuntu LTS VMware verification.
    - Production hotfixes: `hotfix/<fix-name>` branched from `main`.
 
-2. **Local Pre-Commit Verification**:
-   Before committing, install hooks and run the quality suite (or use `make lint test audit audit-secrets`):
+2. **Automated DX Workflow & Local Verification**:
+   Use the unified workflow orchestrator (`.agents/scripts/dev-workflow.sh`) or `Makefile` targets:
    ```bash
-   make hooks
-   # Or install pre-commit framework hooks: pre-commit install
+   # 1. Start a clean worktree from origin/develop (auto-installs Git hooks)
+   make worktree-new BRANCH=feat/my-change
+   # Or: .agents/scripts/dev-workflow.sh worktree-new --branch feat/my-change
 
-   # Syntax, ShellCheck (including tests/*.sh), shfmt, and YAML validation
-   make lint
+   # 2. Run unified local quality gate (lint, test, audit, audit-secrets, sync-docs --check)
+   make check
+   # Or auto-fix formatting & doc tables first: .agents/scripts/dev-workflow.sh check --fix
 
-   # Automated unit tests
-   make test
+   # 3. Rebase onto origin/develop, run check, push, and open/update PR -> develop
+   make pr-develop
+   # Optional auto-merge: .agents/scripts/dev-workflow.sh pr-develop --auto-squash
 
-   # Quality & secret invariants
-   make audit
-   make audit-secrets
+   # 4. Prune merged worktrees after PR merge
+   make worktree-prune
+
+   # 5. Promote develop -> main via Release PR (runs check + Docker + VMware + SemVer bump)
+   make release-pr BUMP=patch
    ```
-   Architectural decisions are recorded in `docs/adr/` (see `docs/adr/README.md`).
+   Individual targets (`make hooks`, `make lint`, `make test`, `make audit`, `make audit-secrets`) remain available. Architectural decisions are recorded in `docs/adr/` (see `docs/adr/README.md`).
 
 3. **Submitting Changes**:
    - Stage synchronized documentation (`README.md` and `README_RU.md`) whenever flags, variables, or behavior change.

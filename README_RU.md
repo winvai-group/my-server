@@ -23,32 +23,56 @@
 
 ```
 linux-hardening-setup/
-├── deploy.sh                     # Оркестратор удаленного развертывания (с рабочей станции оператора)
-├── setup.sh                      # Основной оркестратор (для локального запуска на сервере)
+├── deploy.sh                         # Оркестратор удалённого развёртывания (с автоопределением повторных запусков)
+├── setup.sh                          # Основной оркестратор (для локального запуска на сервере)
+├── Makefile                          # Единые команды DX и автоматизации рабочего процесса
+├── VERSION                           # Единый источник версии SemVer (2.0.0)
+├── CHANGELOG.md                      # История релизов (Keep a Changelog)
+├── CONTRIBUTING.md                   # Руководство по участию и dual-branch разработке
+├── SECURITY.md                       # Поддерживаемые версии и политика раскрытия уязвимостей
+├── LICENSE                           # Лицензия MIT
+├── AGENTS.md                         # Главные операционные инварианты агентов
+├── GEMINI.md                         # Сводка инвариантов рабочего пространства
 ├── config/
-│   ├── server.conf.example       # Универсальный шаблон конфигурации с подробными комментариями
-│   └── server.conf               # Активная конфигурация (в .gitignore)
+│   ├── server.conf.example           # Универсальный шаблон конфигурации с подробными комментариями
+│   ├── vmware-lab.conf.example       # Шаблон конфигурации стенда VMware Workstation
+│   └── server.conf                   # Активная конфигурация сервера (в .gitignore)
 ├── lib/
-│   ├── constants.sh              # Именованные константы и протоколы (Zero Magic Numbers)
-│   ├── common.sh                 # Общие утилиты, атомарный бэкап, откат, валидация конфигурации, swap и ожидание apt lock
-│   ├── detect_os.sh              # Автоопределение ОС и учет специфики дистрибутивов
-│   ├── phase1_iam.sh             # Фаза 1: Базовые обновления, авто-swap, синхронизация cloud-init, IAM, SSH-ключи, NTP, часовой пояс, hostname
-│   ├── phase2_ssh.sh             # Фаза 2: Харденинг OpenSSH, drop-in конфигурации, миграция с сокет-активации
-│   ├── phase3_perimeter.sh       # Фаза 3: Строгий межсетевой экран на 3 порта (80, 443, кастомный SSH), Fail2ban
-│   ├── phase4_kernel.sh          # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter
-│   ├── phase5_doh_nginx.sh       # Фаза 5: Исходящий DoH (dnscrypt-proxy), блокировка 53 порта, реверс-прокси Nginx
-│   ├── phase5_nginx.sh           # Фаза 5 (Nginx): Харденинг реверс-прокси, песочница systemd и обход конфликта портов
-│   ├── phase6_audit.sh           # Фаза 6: Правила auditd, лимиты journald, аудит Lynis, бэкап Restic
-│   └── verify.sh                 # Комплексный набор тестов для верификации после установки
-├── .agents/                      # Автоматизация и правила для работы агентов уровня Продакшн
-│   ├── AGENTS.md                 # Правила и требования для AI-агентов
-│   ├── hooks.json                # Хуки жизненного цикла агента
-│   ├── rules/                    # Модульные правила (гейткипер, гитхаб, синхронизация документации, без магических чисел)
-│   ├── skills/                   # Навыки агентов (тестирование матрицы ОС, релизы, синхронизация)
-│   ├── scripts/                  # Исполняемые скрипты автоматизации и линтеры
-│   └── knowledge/                # База знаний специфики дистрибутивов и статус матрицы тестов
-├── .github/                      # CI/CD воркфлоу, шаблоны задач и PR для GitHub
-└── templates/                    # Продакшн-шаблоны для Nginx, Fail2ban, sysctl, auditd, restic
+│   ├── constants.sh                  # Именованные константы и протоколы (Zero Magic Numbers)
+│   ├── common.sh                     # Общие утилиты, атомарный бэкап, откат, валидатор, ожидание apt lock
+│   ├── deploy_ssh.sh                 # SSH/SCP-транспорт, очистка ключей хоста, проверка SSH-баннера и ключей
+│   ├── deploy_profile.sh             # Автоопределение повторных запусков без правки *.conf, подбор admin и sudo
+│   ├── detect_os.sh                  # Определение Ubuntu LTS и системные проверки
+│   ├── phase1_iam.sh                 # Фаза 1: Обновления, авто-swap, cloud-init, IAM, SSH-ключи, NTP, hostname
+│   ├── phase2_ssh.sh                 # Фаза 2: Харденинг OpenSSH (00-hardening.conf), миграция ssh.socket
+│   ├── phase3_perimeter.sh           # Фаза 3: Строгий UFW (80, 443, кастомный SSH), Fail2ban
+│   ├── phase4_kernel.sh              # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter
+│   ├── phase5_doh_nginx.sh           # Фаза 5: Исходящий DoH (dnscrypt-proxy), блокировка 53 порта
+│   ├── phase5_nginx.sh               # Фаза 5 (Nginx): Харденинг реверс-прокси, песочница systemd, автовыбор HTTP/2
+│   ├── phase6_audit.sh               # Фаза 6: Правила auditd, лимиты journald, Lynis, бэкапы Restic
+│   └── verify.sh                     # Пост-инсталляционная верификация соответствия (12 доменов безопасности)
+├── templates/
+│   ├── audit/                        # Шаблоны правил auditd
+│   ├── dnscrypt/                     # Шаблон dnscrypt-proxy.toml
+│   ├── fail2ban/                     # Шаблон jail.local для Fail2ban
+│   ├── journald/                     # Шаблон лимитов 99-limits.conf для systemd-journald
+│   ├── nginx/                        # Шаблоны Nginx (харденинг, HTTP/HTTPS, заголовки, stream VPN)
+│   ├── restic/                       # Шаблоны скрипта, systemd-сервиса и таймера Restic
+│   └── sysctl/                       # Шаблон параметров ядра 99-hardening.conf
+├── tests/                            # Модульный автоматизированный набор unit/integration тестов на Bash
+│   ├── framework.sh                  # Общий каркас проверок и assert-функций
+│   └── run_tests.sh                  # Главный запускатор всех модулей (test_*.sh)
+├── docs/
+│   └── adr/                          # Архитектурные решения (ADR 0001, 0002)
+├── .agents/                          # Автоматизация, правила, хуки, навыки и база знаний
+│   ├── AGENTS.md                     # Спецификация каталога .agents
+│   ├── hooks.json                    # Конфигурация хуков жизненного цикла (SessionStart, PreToolUse)
+│   ├── hooks/                        # Хуки и Git-хуки (git-hooks/, install-git-hooks.sh, pre-tool-check.sh)
+│   ├── rules/                        # Модульные инварианты (01..08)
+│   ├── skills/                       # Операционные руководства (skills)
+│   ├── knowledge/                    # Особенности Ubuntu LTS, os-matrix-state.json, server-conf-descriptions-ru.json
+│   └── scripts/                      # Скрипты автоматизации и библиотеки (lib/, dev-workflow.sh, run-cd-deploy.sh и др.)
+└── .github/                          # CI/CD воркфлоу (ci.yml, release.yml, staging-verify.yml), Dependabot, шаблоны
 ```
 
 ---
@@ -59,41 +83,41 @@ linux-hardening-setup/
 
 | Параметр | По умолчанию | Описание |
 | :--- | :--- | :--- |
-| `EXECUTION_MODE` | `remote` | Execution mode: 'remote' when running deploy.sh from an admin workstation, or 'local' when running setup.sh directly on the destination server. |
-| `SERVER_IP` | `203.0.113.10` | Target server IP address or FQDN (IPv4 or IPv6). Examples: "203.0.113.10", "198.51.100.25", "node1.example.com" |
-| `SSH_PORT` | `22` | Active SSH connection port used by deploy.sh for remote connection. Set to 22 (or INITIAL_SSH_PORT) for initial deployment on a fresh server. For repeated execution / re-runs on an already hardened server, change to your hardened port (e.g., 2222 or TARGET_SSH_PORT). If left empty, deploy.sh defaults to INITIAL_SSH_PORT. |
-| `INITIAL_SSH_PORT` | `22` | Initial SSH port currently active on the target server prior to hardening. Examples: 22, 2222 |
-| `SSH_USER` | *(empty)* | Active user account to establish SSH connection: Set to TARGET_ADMIN_USER for repeated runs after hardening when root login is disabled. If empty, deploy.sh defaults to INITIAL_USER. |
-| `INITIAL_USER` | `ubuntu` | Initial user account to establish the first connection. Ubuntu defaults: "ubuntu" (Cloud VM), "root" (Bare-metal / DigitalOcean), or your pre-provisioned sudo administrator account. |
-| `INITIAL_AUTH_METHOD` | `password` | Authentication method for the initial connection: - "key": Use an SSH private key located at INITIAL_SSH_KEY_PATH. - "password": Use password authentication (read securely from prompt or INITIAL_PASSWORD). - "key_with_passphrase": Use an SSH private key with passphrase prompt. - "interactive": OpenSSH prompts interactively. |
-| `INITIAL_SSH_KEY_PATH` | *(empty)* | Path to the private SSH key on the local machine (if INITIAL_AUTH_METHOD="key"). Example: "${HOME}/.ssh/id_ed25519" |
-| `INITIAL_PASSWORD` | *(empty)* | Initial login password for INITIAL_USER. SECURITY TIP: Leave this empty to trigger a secure hidden interactive prompt (read -s), or pass via environment variable INITIAL_PASSWORD=... |
-| `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
-| `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
-| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
-| `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo/wheel. Root login will be completely disabled. |
-| `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
-| `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
-| `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
-| `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
-| `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
-| `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
-| `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
-| `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
-| `ADDITIONAL_DOMAINS` | *(empty)* | Additional space-separated domains or subdomains (optional). Example: "api.example.com static.example.com" |
-| `NGINX_BACKEND_HOST` | `127.0.0.1` | Internal backend host to which Nginx forwards reverse-proxied requests. MUST be loopback or internal interface. |
-| `NGINX_BACKEND_PORT` | `8080` | Internal backend listening TCP port. Example: 8080 (Node.js, Go, Python, or Docker backend) |
-| `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) for VPN, WireGuard, or container routing. Values: "false" (strict host), "true" (router / VPN host) |
-| `RP_FILTER_MODE` | `auto` | Reverse Path Filtering mode: - "strict": CIS Benchmark default (rp_filter = 1). Best for single-WAN servers. - "loose": (rp_filter = 2). Required for multi-homed / VMware / asymmetric routing. - "auto": Detects multi-homed interfaces automatically and sets loose mode if needed. |
-| `ALLOW_CLOUD_DNS_IP` | *(empty)* | Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP). Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress) |
-| `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Upstream DoH servers used by dnscrypt-proxy. Space-separated list of recognized server stamps (Quad9, Cloudflare, etc.). |
-| `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Static IP bootstrap resolvers used by dnscrypt-proxy to resolve initial DoH endpoints. Comma-separated list with port 53. |
-| `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | External DNS IP used by the post-hardening verification suite to verify WAN port 53 egress blocking. Must be an external IP outside of DOH_BOOTSTRAP_RESOLVERS and ALLOW_CLOUD_DNS_IP. |
-| `DOH_LISTEN_PORT` | `53` | Local DoH listener port on 127.0.0.1 (default: 5353 or 53). |
-| `JOURNALD_MAX_USE` | `500M` | Maximum disk usage capped for systemd-journald logs. Examples: "250M", "500M", "1G" |
-| `RESTIC_REPOSITORY` | `/var/backups/restic-repo` | Restic encrypted backup destination repository. Local path, SFTP path, or object storage URL. Examples: "/var/backups/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket" |
-| `BACKUP_RETENTION_DAYS` | `30` | Retention duration for snapshots in days. |
+| `EXECUTION_MODE` | `remote` | Режим выполнения: 'remote' при запуске deploy.sh с рабочей станции администратора или 'local' при запуске setup.sh непосредственно на целевом сервере. |
+| `SERVER_IP` | `203.0.113.10` | IP-адрес или FQDN целевого сервера (IPv4 или IPv6). Примеры: "203.0.113.10", "198.51.100.25", "node1.example.com". |
+| `SSH_PORT` | `22` | Необязательное переопределение активного SSH-порта для deploy.sh (обычно не требуется). Оставьте 22 или пустым: deploy.sh автоматически определяет повторные запуски на TARGET_SSH_PORT. |
+| `INITIAL_SSH_PORT` | `22` | Исходный SSH-порт, активный на целевом сервере до выполнения харденинга. Примеры: 22, 2222. |
+| `SSH_USER` | *(пусто)* | Необязательное переопределение пользователя SSH для deploy.sh (обычно не требуется). Оставьте пустым: deploy.sh автоматически выбирает INITIAL_USER при первом запуске и учётную запись администратора при повторных. |
+| `INITIAL_USER` | `ubuntu` | Исходная учётная запись для первого подключения к серверу. По умолчанию для Ubuntu: "ubuntu" (облачные ВМ), "root" (VPS/bare-metal) или существующий sudo-администратор. |
+| `INITIAL_AUTH_METHOD` | `password` | Метод аутентификации для первичного подключения: "key" (приватный SSH-ключ по пути INITIAL_SSH_KEY_PATH), "password" (пароль из запроса или INITIAL_PASSWORD), "key_with_passphrase" (ключ с парольной фразой), "interactive" (интерактивный запрос OpenSSH). |
+| `INITIAL_SSH_KEY_PATH` | *(пусто)* | Путь к приватному SSH-ключу на локальной рабочей станции (для INITIAL_AUTH_METHOD="key"). Пример: "${HOME}/.ssh/id_ed25519". |
+| `INITIAL_PASSWORD` | *(пусто)* | Пароль первичного входа для INITIAL_USER. Рекомендация по безопасности: оставьте пустым для безопасного скрытого ввода (read -s) или передайте через переменную окружения INITIAL_PASSWORD. |
+| `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Способ повышения привилегий до root при первичном запуске: "none" (INITIAL_USER уже root), "sudo_nopasswd" (sudo без пароля), "sudo_password" (sudo с запросом пароля), "su" (переход через 'su -'). |
+| `SUDO_PASSWORD` | *(пусто)* | Пароль sudo/root для INITIAL_USER (при INITIAL_PRIVILEGE_ESCALATION="sudo_password"). Рекомендация: оставьте пустым для интерактивного запроса или повторного использования INITIAL_PASSWORD. |
+| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
+| `TARGET_ADMIN_USER` | `secadmin` | Выделенная непривилегированная учётная запись администратора с правами sudo. Вход под root по SSH будет полностью отключён. |
+| `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем); используйте "true" только для полностью автоматизированного CD без ввода пароля. |
+| `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false". Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
+| `TARGET_ADMIN_SSH_PUBKEY` | *(пусто)* | Строка публичного ключа Ed25519 или RSA для авторизации TARGET_ADMIN_USER. Оставьте пустым, если используется TARGET_ADMIN_SSH_PUBKEY_FILE. Пример: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation". |
+| `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Путь к файлу публичного SSH-ключа на локальной рабочей станции (используется, если TARGET_ADMIN_SSH_PUBKEY не задан). |
+| `TARGET_SSH_PORT` | `2222` | Целевой нестандартный порт прослушивания OpenSSH после харденинга. НЕ должен быть 22, 80, 443 или в эфемерном диапазоне (32768-60999). Рекомендуется: 2222, 5022, 52222. |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Разрешить ли перенаправление TCP-портов через SSH (AllowTcpForwarding: "no" или "yes"). По умолчанию "no" предотвращает туннелирование; указывайте "yes" только при необходимости. |
+| `TARGET_HOSTNAME` | `server.hardened.local` | Системное полное доменное имя хоста (FQDN). Примеры: "web01.example.com", "gateway.infra.internal". |
+| `TARGET_TIMEZONE` | `UTC` | Системный часовой пояс (для согласованности логов строго рекомендуется "UTC"). |
+| `PRIMARY_DOMAIN` | `server.hardened.local` | Основное доменное имя, обслуживаемое Nginx по HTTPS. Пример: "app.example.com". |
+| `ADDITIONAL_DOMAINS` | *(пусто)* | Дополнительные домены или поддомены через пробел (необязательно). Пример: "api.example.com static.example.com". |
+| `NGINX_BACKEND_HOST` | `127.0.0.1` | Внутренний адрес бэкенда, на который Nginx проксирует запросы. ДОЛЖЕН быть loopback или внутренним интерфейсом. |
+| `NGINX_BACKEND_PORT` | `8080` | Внутренний TCP-порт прослушивания бэкенда. Пример: 8080 (Node.js, Go, Python или Docker). |
+| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) для VPN, WireGuard или маршрутизации контейнеров. Значения: "false" (строгий хост), "true" (маршрутизатор / VPN). |
+| `RP_FILTER_MODE` | `auto` | Режим Reverse Path Filtering: "strict" (CIS Benchmark, rp_filter=1 для single-WAN), "loose" (rp_filter=2 для multi-homed / VMware / асимметричной маршрутизации), "auto" (автовыбор). |
+| `ALLOW_CLOUD_DNS_IP` | *(пусто)* | Необязательный IP облачного DNS/метаданных для разрешения исходящего plaintext DNS (для AWS/GCP), например "169.254.169.254" или "169.254.169.253" (оставьте пустым для строгой блокировки). |
+| `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Апстрим-серверы DNS-over-HTTPS (DoH) для dnscrypt-proxy: список распознаваемых стэмпов через пробел (Quad9, Cloudflare и др.). |
+| `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Статические IP-адреса bootstrap-резолверов для первичного разрешения DoH-доменов в dnscrypt-proxy (через запятую с портом 53). |
+| `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | Внешний DNS IP для проверки блокировки исходящего 53-го порта на WAN в наборе верификации (не должен входить в DOH_BOOTSTRAP_RESOLVERS и ALLOW_CLOUD_DNS_IP). |
+| `DOH_LISTEN_PORT` | `53` | Локальный порт прослушивания DoH на 127.0.0.1 (по умолчанию 53 или 5353). |
+| `JOURNALD_MAX_USE` | `500M` | Максимальный лимит дискового пространства для журналов systemd-journald. Примеры: "250M", "500M", "1G". |
+| `RESTIC_REPOSITORY` | `/var/backups/restic-repo` | Репозиторий для зашифрованных резервных копий Restic (локальный путь, SFTP или S3). Примеры: "/var/backups/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket". |
+| `BACKUP_RETENTION_DAYS` | `30` | Срок хранения снимков резервных копий Restic в днях. |
 
 <!-- END_SERVER_CONF_VARS -->
 
@@ -115,63 +139,161 @@ linux-hardening-setup/
 
 ---
 
-## 4. Быстрый старт и сценарии выполнения
+## 4. Быстрый старт, практические примеры `*.conf` и сценарии выполнения
 
 ### Шаг 1: Подготовка конфигурации
-Скопируйте универсальный шаблон и настройте параметры под ваше окружение:
+Скопируйте универсальный шаблон и настройте параметры (права `0600`, файл в `.gitignore`):
 ```bash
 cp config/server.conf.example config/server.conf
 chmod 600 config/server.conf
-nano config/server.conf
 ```
 
-### Сценарий A: Удаленное развертывание (`deploy.sh`)
-Выполняется с рабочей станции администратора для целевого сервера:
+> [!TIP]
+> **Повторные запуски CD без редактирования файла**: **Один и тот же файл `*.conf`** подходит без каких-либо изменений как для первичного развёртывания, так и для повторных запусков Continuous Delivery (CD). Перед запросом паролей `deploy.sh` вызывает `detect_connection_profile()`: если `INITIAL_SSH_PORT` закрыт, а `TARGET_SSH_PORT` открыт (либо `SSH_PORT == TARGET_SSH_PORT`, либо первичное подключение не удалось, а `TARGET_SSH_PORT` принимает SSH-ключ), скрипт автоматически переключается на `TARGET_SSH_PORT`, включает аутентификацию `"key"` (как для `root`, так и для обычных пользователей вроде `ubuntu`), перебирает кандидатов (`SSH_USER` -> non-root `INITIAL_USER` -> `TARGET_ADMIN_USER`), пропускает запрос `INITIAL_PASSWORD` и сам определяет `sudo -n` или `sudo_password`.
 
+### Практические примеры конфигурации `*.conf`
+
+#### Сценарий 1A: Продакшн с запросом пароля `sudo` — новый `root`-only VPS (`ALLOW_PASSWORDLESS_SUDO="false"`)
+Сгенерируйте SHA-512 хэш пароля для нового `TARGET_ADMIN_USER` (`openssl passwd -6`) и оберните его в одинарные кавычки:
 ```bash
-# Стандартное удаленное развертывание
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="root"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="none"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="false"
+TARGET_ADMIN_PASSWORD_HASH='$6$REPLACE_WITH_SALT$REPLACE_WITH_OPENSSL_PASSWD_6_HASH'
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="web01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="app.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Первичный запуск**: подключается как `root@203.0.113.10:22`, создаёт `secadmin` с хэшированным паролем и SSH-ключом, отключает вход под `root`, переносит SSH на `2222`.
+- **Повторный запуск CD (тот же `.conf`)**: `deploy.sh` видит, что порт `22` закрыт, а `2222` открыт, сам переключается на `secadmin@203.0.113.10:2222` с методом `key` (не запрашивая `INITIAL_PASSWORD`) и один раз безопасно запрашивает пароль `sudo` для `secadmin` (или берёт `SUDO_PASSWORD`).
+
+#### Сценарий 1B: Продакшн с запросом пароля `sudo` — существующий пользователь (`ubuntu`, `ALLOW_PASSWORDLESS_SUDO="false"`)
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="ubuntu"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="sudo_password"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="false"
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="web01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="app.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Первичный запуск**: подключается как `ubuntu@203.0.113.10:22` (`password`), сохраняет `ubuntu` в роли `TARGET_ADMIN_USER`, добавляет SSH-ключ и настраивает порт `2222`.
+- **Повторный запуск CD (тот же `.conf`)**: `deploy.sh` автоматически переключает `INITIAL_AUTH_METHOD="key"` даже для не-root пользователя `ubuntu`, подключается как `ubuntu@203.0.113.10:2222` по ключу и запрашивает пароль `sudo` для `ubuntu`.
+
+#### Сценарий 2: Полностью автоматический CD без запроса пароля `sudo` (`ALLOW_PASSWORDLESS_SUDO="true"`)
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="198.51.100.25"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="ubuntu"
+INITIAL_AUTH_METHOD="key"
+INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="true"
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="no"
+TARGET_HOSTNAME="cd01.example.com"
+TARGET_TIMEZONE="UTC"
+PRIMARY_DOMAIN="cd.example.com"
+NGINX_BACKEND_HOST="127.0.0.1"
+NGINX_BACKEND_PORT=8080
+```
+- **Первичный и повторные запуски CD (тот же `.conf`)**: полностью без интерактивного ввода. Первичный запуск подключается по ключу на порт `22`; повторные автоматически определяют порт `2222`, проверяют `sudo -n true` (`sudo_nopasswd`) и применяют обновления.
+
+### Сценарий A: Удалённое развёртывание и повторный CD (`deploy.sh` и `run-cd-deploy.sh`)
+```bash
+# 1. Первичная настройка ИЛИ повторный идемпотентный CD-запуск (один и тот же *.conf без правок)
 ./deploy.sh --config config/server.conf
 
-# Локальный режим развертывания без SSH-транспорта
-./deploy.sh --config config/server.conf --local
+# 2. Проверка конфигурации и симуляция (dry-run; с --local проверяет setup.sh локально)
+./deploy.sh --config config/server.conf --local --dry-run
 
-# Режим сухой проверки (dry-run)
-./deploy.sh --config config/server.conf --dry-run
-
-# Удаленный запуск верификационных тестов
+# 3. Удалённый запуск верификационного набора (12 доменов; сам определяет порт 2222 и ключ)
 ./deploy.sh --config config/server.conf --verify
 
-# Выполнение отдельной фазы удаленно (например, фаза 2 SSH)
+# 4. Повторное выполнение отдельной фазы удалённо (например, фаза 2 OpenSSH или фаза 5 Nginx/DoH)
 ./deploy.sh --config config/server.conf --phase 2
 
-# Восстановление удаленного сервера из резервной копии
-./deploy.sh --config config/server.conf --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+# 5. Очистка устаревших записей ~/.ssh/known_hosts после переустановки ОС VPS
+./deploy.sh --config config/server.conf --reset-host-keys
 
-# Справка по опциям
-./deploy.sh --help
+# 6. Откат удалённого сервера из атомарного снимка резервной копии
+./deploy.sh --config config/server.conf --rollback /var/backups/hardening-20261202-120000.123
+
+# 7. Серверно-независимый CD-оркестратор (проверяет Main Branch Gatekeeper)
+.agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
+.agents/scripts/run-cd-deploy.sh --config config/server.conf
+.agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
 ```
 
 ### Сценарий B: Локальный запуск на сервере (`setup.sh`)
-Выполняется непосредственно на сервере с правами root:
+Выполняется непосредственно на целевом сервере с правами root:
 
 ```bash
 # Полная установка и харденинг
 sudo ./setup.sh --config config/server.conf
 
-# Режим имитации (dry-run)
-sudo ./setup.sh --dry-run
+# Режим имитации (dry-run: проверяет конфиг и шаблоны без изменений в системе)
+sudo ./setup.sh --config config/server.conf --dry-run
 
 # Запуск только верификационных тестов
-sudo ./setup.sh --verify
+sudo ./setup.sh --config config/server.conf --verify
 
 # Запуск отдельной фазы (например, фаза 2 SSH)
-sudo ./setup.sh --phase 2
+sudo ./setup.sh --config config/server.conf --phase 2
 
 # Откат из атомарного бэкапа
-sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
+sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 # Справка по опциям
-sudo ./setup.sh --help
+./setup.sh --help
 ```
 
 ---
@@ -260,11 +382,24 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
    - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов в обоих целевых контейнерах (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: последовательный E2E-прогон на чистых клонах VMware (`.agents/scripts/run-vmware-matrix.sh`) с проверкой `.agents/scripts/gatekeeper-main.sh --branch main`.
 
-### Локальные инструменты разработчика (`Makefile` и `pre-commit`)
-- Выполните `make help` для просмотра единых команд (`make lint`, `make test`, `make coverage`, `make audit`, `make audit-secrets`, `make matrix-dry-run`, `make vmware-dry-run`, `make vmware-matrix`, `make cd CD_CONFIG=<path>`, `make cd-dry-run CD_CONFIG=<path>`, `make vmware-cd`, `make worktree-clean`, `make hooks`).
+### Локальные инструменты и автоматизация процесса разработки (`Makefile` и `dev-workflow.sh`)
+
+| Команда / Скрипт | Назначение и основные флаги |
+| :--- | :--- |
+| `make worktree-new BRANCH=feat/<имя>` | `.agents/scripts/dev-workflow.sh worktree-new --branch feat/<имя> [--path <дир>] [--dry-run]` — обновляет `origin/develop`, создаёт worktree/ветку и устанавливает Git-хуки. |
+| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — единая локальная проверка: `bash -n`, `shellcheck`, `shfmt`, YAML, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check` и `audit-secrets.sh`. |
+| `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — выполняет `rebase` на `origin/develop`, запускает `check`, пушит ветку и создаёт/обновляет PR -> `develop`. |
+| `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — безопасно удаляет смердженные worktree и локальные ветки. |
+| `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу, бамп SemVer и открывает Release PR `develop -> main` (останавливается для Merge Commit человеком). |
+| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--record\|--no-record] [--dry-run]` — контейнерные smoke-проверки и unit-тесты для Ubuntu 24.04 и 26.04. |
+| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--dry-run]` — последовательный E2E-прогон на VMware (1 ВМ за раз) или CD-доставка. |
+| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — проверяет наличие `2/2 docker_smoke` + `2/2 real_host_e2e` PASS для активного `code_tree_hash`. |
+| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits на `develop`; ставит теги на `main`. |
+| `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — синхронизирует и проверяет русскоязычную (`README_RU.md`) и англоязычную (`README.md`) таблицы параметров через `server-conf-descriptions-ru.json`. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор. |
+
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
 - Автоматическая настройка GitHub Environment `staging` и автоудаления веток (`delete_branch_on_merge=true`): `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
-- Очистка отработанных агентских worktree: `.agents/scripts/worktree-cleanup.sh --prune`.
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
@@ -304,6 +439,6 @@ flowchart TD
 - Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`), последовательный прогон VMware и опциональный VMware CD (`.agents/scripts/run-vmware-matrix.sh`) дополняются проверкой Staging VPS (`.github/workflows/staging-verify.yml`).
 
 ### Стандартные операционные процедуры (SOP)
-- **SOP-1: Задача в Worktree**: Синхронизация с `origin/develop` -> реализация -> локальные проверки (`make lint test audit audit-secrets`) -> PR в `develop` (Squash & Merge с автоудалением ветки) -> `make worktree-clean`.
-- **SOP-2: Промоушен релиза и CD**: Прогон Docker + последовательный VMware E2E для Ubuntu 24.04 и 26.04 (`run-vmware-matrix.sh --reclone`) -> бамп версии (`release-version.sh --bump <type>`) -> PR `develop -> main` (Merge Commit, Gatekeeper PASS) -> тег `vX.Y.Z` на `main` -> CD деплой на целевой сервер (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` или `make cd CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
+- **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge с автоудалением ветки) -> `make worktree-prune`.
+- **SOP-2: Промоушен релиза и CD**: `make release-pr BUMP=<тип>` (выполняет `check`, Docker + последовательный VMware E2E, бамп `VERSION`/`CHANGELOG.md`, открывает Release PR `develop -> main`) -> Merge Commit после проверки Gatekeeper -> `release-version.sh --tag` на `main` -> CD деплой на целевой сервер (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` или `make cd CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
 - **SOP-3: Продакшн хотфикс**: Ответвление `hotfix/*` от `main` -> исправление и проверка Docker + VMware -> бамп патч-версии -> PR в `main` (Merge Commit) и тег -> обратный PR в `develop`.

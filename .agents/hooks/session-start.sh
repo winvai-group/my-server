@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-CURRENT_VER="1.0.0"
+CURRENT_VER="0.0.0-unknown"
 if [[ -f "${REPO_ROOT}/VERSION" ]]; then
     CURRENT_VER="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
 fi

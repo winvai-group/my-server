@@ -40,8 +40,12 @@ const rebuildPromptBtn = page.locator('button.rebuild-prompt');
 await rebuildPromptBtn.click();
 await page.waitForSelector('#confirm-rebuild.in, #confirm-rebuild[style*="block"]', { timeout: 5000 });
 
-// Step 4: Get server domain and fill confirmation input
-const domain = (await page.locator('#confirm-rebuild strong').nth(1).textContent()).trim() || '276524.com';
+// Step 4: Get server domain from confirmation dialog (or VPS_CONFIRM_DOMAIN env) and fill confirmation input
+const extractedDomain = (await page.locator('#confirm-rebuild strong').nth(1).textContent()).trim();
+const domain = extractedDomain || process.env.VPS_CONFIRM_DOMAIN || '';
+if (!domain) {
+  throw new Error('Could not resolve server confirmation domain from #confirm-rebuild or VPS_CONFIRM_DOMAIN.');
+}
 const confirmInput = page.locator('#cloudServer');
 await confirmInput.fill(domain);
 await confirmInput.dispatchEvent('input');

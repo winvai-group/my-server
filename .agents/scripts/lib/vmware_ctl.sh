@@ -5,6 +5,7 @@
 #          golden-template protection (clone-* only) and strict 1-VM-at-a-time
 #          RAM conservation.
 # ==============================================================================
+# shellcheck disable=SC2317
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_VMWARE_CTL_LOADED:-}" ]]; then
@@ -27,7 +28,7 @@ build_vmx_win_path() {
     local vm_root_win="$1"
     local vm_name="$2"
     vm_root_win="${vm_root_win%\\}"
-    echo "${vm_root_win}\\${vm_name}\\${vm_name}.vmx"
+    printf '%s\\%s\\%s.vmx\n' "${vm_root_win}" "${vm_name}" "${vm_name}"
 }
 
 get_running_vm_count() {

@@ -89,8 +89,14 @@ jobs:
       - name: Check Code Formatting (shfmt)
         run: .agents/scripts/format-code.sh --check
 
-      - name: Run ShellCheck (Scripts & Tests)
-        run: shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
+      - name: Run ShellCheck (Scripts, Libraries, Hooks & Tests)
+        run: |
+          shopt -s nullglob
+          printf '%s\0' \
+            deploy.sh setup.sh lib/*.sh tests/*.sh \
+            .agents/scripts/*.sh .agents/scripts/lib/*.sh \
+            .agents/hooks/*.sh .agents/hooks/git-hooks/* \
+            | xargs -0 -P "$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
       - name: Audit Secrets (Gitleaks)
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
@@ -177,7 +183,7 @@ jobs:
           skip-dirs: .git,coverage
 
   matrix-os-smoke:
-    name: Cross-OS Matrix Smoke (${{ matrix.target }})
+    name: Ubuntu LTS Matrix Smoke (${{ matrix.target }})
     needs: [unit-tests-and-coverage, security-scan]
     runs-on: ubuntu-latest
     strategy:
@@ -193,7 +199,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
 
-      - name: Run Cross-Distro Dry-Run & Unit Tests in Container
+      - name: Run Ubuntu LTS Matrix Smoke Dry-Run & Unit Tests in Container
         run: |
           docker run --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -c '
             set -euo pipefail
@@ -212,6 +218,7 @@ jobs:
                 tests/test_dns_bootstrap.sh \
                 tests/test_template_rendering.sh \
                 tests/test_cli_flags.sh \
+                tests/test_deploy_repeat_run.sh \
                 tests/test_style_guide.sh; do
                 bash "${mod}"
               done
