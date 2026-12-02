@@ -45,3 +45,10 @@ testing across supported Ubuntu LTS operating systems (`ubuntu-24.04`, `ubuntu-2
 - **Recorded**: 2026-12-01
 - **Observed Nuance**: Ubuntu 24.04 LTS ships Nginx `1.24.0`, where standalone `http2 on;` fails `nginx -t` with `unknown directive "http2"` (introduced in Nginx 1.25.1). Conversely, Ubuntu 26.04 LTS ships Nginx `1.28.3`, where `listen ... ssl http2;` emits a deprecation warning.
 - **Applied Remediation**: Implemented `nginx_supports_http2_directive` in `lib/phase5_nginx.sh` to emit `http2 on;` on Nginx >= 1.25.1 (Ubuntu 26.04) and `listen ... ssl http2;` on Nginx < 1.25.1 (Ubuntu 24.04).
+
+---
+
+### [ubuntu-24.04] WSL2 / Windows NAT Transparent TCP Proxy Handshake on Closed SSH Ports
+- **Recorded**: 2026-12-02
+- **Observed Nuance**: From WSL2 control hosts using mirrored/NAT or transparent VPN networking, TCP connection probes (`nc -z`) against offline VMware guest IPs or closed ports (e.g., `2222` before hardening) can receive synthetic TCP SYN/ACK handshakes and then time out waiting for server data, causing `detect_connection_profile()` to misclassify initial provisioning as a repeat hardened run.
+- **Applied Remediation**: Updated `probe_tcp_port()` in `lib/deploy_ssh.sh` to verify an actual `SSH-` protocol banner (with `SSH_BANNER_PROBE_TIMEOUT_SEC=3`) via `python3` socket connect + `recv` (or Bash `/dev/tcp` fallback), matching `vmware_ctl.sh`'s `tcp_port_open()` guarantee.
