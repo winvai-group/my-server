@@ -5,10 +5,11 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
-SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/hooks/git-hooks/*
+SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*
 
 .PHONY: help lint syntax shellcheck yamllint format format-fix test coverage \
-        audit audit-secrets matrix matrix-dry-run vmware-matrix vmware-dry-run \
+        audit audit-secrets check worktree-new pr-develop worktree-prune release-pr \
+        matrix matrix-dry-run vmware-matrix vmware-dry-run \
         vmware-cd cd cd-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
@@ -25,7 +26,9 @@ syntax: ## Validate Bash syntax (bash -n) across all scripts
 	exit "$${status}"
 
 shellcheck: ## Run ShellCheck static analysis across all scripts and tests
-	shellcheck -x -e SC1090,SC1091 $(SHELLCHECK_TARGETS)
+	shopt -s nullglob; \
+	printf '%s\0' $(SHELLCHECK_TARGETS) \
+		| xargs -0 -P "$$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
 yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml)
 	@if command -v yamllint > /dev/null 2>&1; then \
@@ -83,6 +86,22 @@ gatekeeper: ## Display Ubuntu 24.04 & 26.04 dual-tier Main Branch Gatekeeper sum
 
 worktree-clean: ## Preview merged/stale agent worktrees (use --prune to remove)
 	.agents/scripts/worktree-cleanup.sh --dry-run
+
+worktree-prune: ## Prune merged/stale agent worktrees and local branches
+	.agents/scripts/worktree-cleanup.sh --prune
+
+##@ Automated Workflow (dev-workflow.sh)
+worktree-new: ## Create clean worktree from origin/develop (BRANCH=feat/<name>)
+	.agents/scripts/dev-workflow.sh worktree-new --branch "$(BRANCH)"
+
+check: ## Run unified local quality gate (lint, test, audit, audit-secrets, sync-docs)
+	.agents/scripts/dev-workflow.sh check
+
+pr-develop: ## Rebase onto origin/develop, run check, push, and open/update PR -> develop
+	.agents/scripts/dev-workflow.sh pr-develop
+
+release-pr: ## Verify Docker+VMware matrix, bump SemVer, and open Release PR -> main (BUMP=patch|minor|major)
+	.agents/scripts/dev-workflow.sh release-pr --bump "$(BUMP)"
 
 ##@ Setup & GitHub Automation
 hooks: ## Install repository pre-commit and pre-push Git hooks

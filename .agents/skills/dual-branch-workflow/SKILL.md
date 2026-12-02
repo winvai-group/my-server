@@ -11,51 +11,62 @@ description: >-
 ## Branch Architecture
 
 - **Long-lived branches**: Only `develop` (integration / release candidate) and `main` (immutable production).
-- **Short-lived worktree branches**: Created from `origin/develop`, merged via **Squash & Merge** PR into `develop`, auto-deleted on GitHub, and pruned locally via `.agents/scripts/worktree-cleanup.sh --prune`.
+- **Short-lived worktree branches**: Created from `origin/develop`, merged via **Squash & Merge** PR into `develop`, auto-deleted on GitHub, and pruned locally via `make worktree-prune` (`.agents/scripts/worktree-cleanup.sh --prune`).
 - **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) pass both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
+
+---
+
+## Automated End-to-End Orchestrator (`.agents/scripts/dev-workflow.sh` / `Makefile`)
+
+| Step | Makefile Target | Direct Script Invocation | Purpose |
+| :--- | :--- | :--- | :--- |
+| 1. Start task | `make worktree-new BRANCH=feat/<name>` | `.agents/scripts/dev-workflow.sh worktree-new --branch feat/<name>` | Fetch `origin/develop`, create worktree/branch, install Git hooks |
+| 2. Local gate | `make check` | `.agents/scripts/dev-workflow.sh check [--fix]` | Run `lint`, `test`, `audit`, `audit-secrets`, and `sync-docs.sh --check` |
+| 3. PR to develop | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash]` | Rebase onto `origin/develop`, run `check`, push, open/update PR -> `develop` |
+| 4. Prune | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune` | Remove merged clean worktrees and local branches |
+| 5. Release PR | `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <type>` | Run `check`, Docker + VMware matrix, SemVer bump, and open Release PR `develop -> main` |
+
+All `dev-workflow.sh` subcommands support `--dry-run` for safe command preview.
 
 ---
 
 ## Standard Operating Procedures (SOP)
 
 ### SOP-1: Agent Worktree Task Delivery (`-> develop`)
-1. Sync with `origin/develop`:
+1. Create a clean worktree from `origin/develop`:
    ```bash
-   git fetch origin --prune
-   git merge --ff-only origin/develop || git rebase origin/develop
+   make worktree-new BRANCH=feat/<name>
    ```
-2. Implement changes adhering to Zero Magic Numbers and modular decomposition.
-3. Validate locally:
+2. Implement modular changes adhering to Zero Magic Numbers and synchronized docs (`README.md` & `README_RU.md`).
+3. Validate locally & open PR to `develop`:
    ```bash
-   make lint test audit audit-secrets
+   make check
+   make pr-develop
+   # Or with auto-squash enabled:
+   .agents/scripts/dev-workflow.sh pr-develop --auto-squash
    ```
-4. Push branch, open PR into `develop`, verify `CI Quality Gate` (including Ubuntu 24.04 & 26.04 Docker matrix), and **Squash & Merge**.
-5. Prune finished worktree:
+4. Wait for GitHub `CI Quality Gate` green and **Squash & Merge** into `develop`, then clean up:
    ```bash
-   .agents/scripts/worktree-cleanup.sh --prune
+   make worktree-prune
    ```
 
 ### SOP-2: Sequential VMware E2E & Release Promotion (`develop -> main -> CD`)
-1. On clean `develop`, verify Docker + sequential VMware matrix (strictly 1 clean `clone-test-*` VM at a time):
+1. On clean `develop`, run the automated release promotion up to Release PR creation:
    ```bash
-   .agents/scripts/run-docker-matrix.sh --record
-   .agents/scripts/run-vmware-matrix.sh --reclone
-   .agents/scripts/gatekeeper-main.sh --summary
+   make release-pr BUMP=patch
+   # Optional flags:
+   # .agents/scripts/dev-workflow.sh release-pr --bump minor --snapshot-revert
+   # .agents/scripts/dev-workflow.sh release-pr --bump patch --reuse-valid-matrix
    ```
-2. Bump SemVer on `develop`:
-   ```bash
-   .agents/scripts/release-version.sh --bump <minor|major|patch>
-   git push origin develop
-   ```
-3. Open PR `develop -> main` and merge via **Merge Commit** after `Main Branch Gatekeeper` passes.
-4. Pull `main`, create and push annotated tag `v$(cat VERSION)` to publish GitHub Release + SBOM:
+   This runs `check`, `.agents/scripts/run-docker-matrix.sh --record`, `.agents/scripts/run-vmware-matrix.sh --reclone`, `gatekeeper-main.sh --branch main`, `.agents/scripts/release-version.sh --bump <type>` (without `--tag`), commits `VERSION`/`CHANGELOG.md`/`os-matrix-state.json`, pushes `develop`, and opens/updates the Release PR `develop -> main` — stopping for human review & **Merge Commit**.
+2. Merge the Release PR `develop -> main` via **Merge Commit** after `Main Branch Gatekeeper` passes.
+3. Pull `main`, create and push annotated tag `v$(cat VERSION)` to publish GitHub Release + SBOM:
    ```bash
    git checkout main && git pull origin main
-   RELEASE_TAG="v$(tr -d '[:space:]' < VERSION)"
-   git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}: Ubuntu 24.04 & 26.04 verified hardening suite"
-   git push origin "${RELEASE_TAG}"
+   .agents/scripts/release-version.sh --tag
+   git push origin "v$(tr -d '[:space:]' < VERSION)"
    ```
-5. Deploy to any target CD server (VPS, bare-metal, cloud VM, or local VM) via `*.conf`:
+4. Deploy to any target CD server (VPS, bare-metal, cloud VM, or local VM) using the exact same `*.conf` for initial and repeat runs:
    ```bash
    .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
    # Or via Makefile: make cd CD_CONFIG=<path/to/server.conf>
@@ -64,5 +75,5 @@ description: >-
 
 ### SOP-3: Production Hotfix
 1. Branch `hotfix/<fix-name>` from `main`.
-2. Fix, update docs, run `make lint test audit audit-secrets`, verify via Docker + VMware, bump `patch` version.
-3. Open PR `hotfix/<fix-name> -> main` (Merge Commit), tag `vX.Y.Z`, and backport `main -> develop` via PR.
+2. Fix, update docs, run `make check`, verify via Docker + VMware, bump `patch` version.
+3. Open PR `hotfix/<fix-name> -> main` (Merge Commit), tag `vX.Y.Z` on `main`, and backport `main -> develop` via PR.

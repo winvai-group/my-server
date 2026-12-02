@@ -113,8 +113,8 @@ configure_main_protection() {
       "Unit Tests & Coverage",
       "Security Scan (Trivy)",
       "Main Branch Gatekeeper",
-      "Cross-OS Matrix Smoke (ubuntu-24.04)",
-      "Cross-OS Matrix Smoke (ubuntu-26.04)"
+      "Ubuntu LTS Matrix Smoke (ubuntu-24.04)",
+      "Ubuntu LTS Matrix Smoke (ubuntu-26.04)"
     ]
   },
   "enforce_admins": true,

@@ -332,7 +332,7 @@ resolve_target_admin_user() {
 
     if [[ -f "${passwd_file}" ]]; then
         while IFS=: read -r u _ uid _ _ _ _; do
-            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && ((uid >= 1000 && uid != 65534)); then
+            if [[ -n "${uid}" && "${uid}" =~ ^[0-9]+$ ]] && ((uid >= UID_MIN_NON_ROOT && uid != UID_NOBODY)); then
                 non_root_users+=("${u}")
             fi
         done < "${passwd_file}"
@@ -604,7 +604,7 @@ apply_doh_egress_ufw_rules() {
 }
 
 # ------------------------------------------------------------------------------
-# DNS Resilience & Cross-Distro Mirror Fallback Helpers
+# DNS Resilience Helpers (Ubuntu LTS)
 # ------------------------------------------------------------------------------
 ensure_functional_dns() {
     local dns_healthy=true

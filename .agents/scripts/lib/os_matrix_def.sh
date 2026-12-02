@@ -4,6 +4,7 @@
 # Purpose: Canonical Ubuntu LTS (24.04 & 26.04) test matrix definitions, content
 #          tree hashing, and dual-tier (docker_smoke + real_host_e2e) state verification.
 # ==============================================================================
+# shellcheck disable=SC2034,SC2317
 
 # Include guard
 if [[ -n "${_AGENTS_LIB_OS_MATRIX_LOADED:-}" ]]; then
