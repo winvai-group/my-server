@@ -214,8 +214,8 @@ execute_release_pr_flow() {
             echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode}"
         fi
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
-        echo "[DRY-RUN] ${script_dir}/release-version.sh --bump ${bump_type}"
         echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json (if modified)"
+        echo "[DRY-RUN] ${script_dir}/release-version.sh --bump ${bump_type}"
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
         echo "[DRY-RUN] timeout 20s git -C '${repo_root}' push origin develop"
         echo "[DRY-RUN] gh pr create --base main --head develop --title 'chore(release): promote v<NEW_VER> to main' (stop at PR creation)"
@@ -253,13 +253,15 @@ execute_release_pr_flow() {
     log_info "Verifying Main Branch Gatekeeper pre-bump..."
     "${script_dir}/gatekeeper-main.sh" --branch main
 
+    if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json")" ]]; then
+        local matrix_hash=""
+        matrix_hash="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("code_tree_hash", "")[:8])' "${repo_root}/.agents/knowledge/os-matrix-state.json" 2> /dev/null || echo "current")"
+        git -C "${repo_root}" add "${repo_root}/.agents/knowledge/os-matrix-state.json"
+        git -C "${repo_root}" commit -m "chore(matrix): record Ubuntu 24.04 & 26.04 matrix state for ${matrix_hash}"
+    fi
+
     log_info "Bumping SemVer (${bump_type}) on 'develop' (without tag)..."
     "${script_dir}/release-version.sh" --bump "${bump_type}"
-
-    if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json")" ]]; then
-        git -C "${repo_root}" add "${repo_root}/.agents/knowledge/os-matrix-state.json"
-        git -C "${repo_root}" commit -m "chore(matrix): record Ubuntu 24.04 & 26.04 matrix state for v$(tr -d '[:space:]' < "${repo_root}/VERSION")"
-    fi
 
     log_info "Re-verifying Main Branch Gatekeeper post-bump..."
     "${script_dir}/gatekeeper-main.sh" --branch main

@@ -214,7 +214,7 @@ groups = {
 
 conv_re = re.compile(r"^(feat|fix|security|docs|chore)(?:\([^)]*\))?!?:\s*(.+)$", re.IGNORECASE)
 for subject in get_commits_since_prev_tag(repo_root):
-    if subject.startswith("chore(release):"):
+    if subject.startswith(("chore(release):", "chore(matrix):")):
         continue
     m = conv_re.match(subject)
     if m:
