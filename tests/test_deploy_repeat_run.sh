@@ -272,7 +272,103 @@ test_privilege_escalation_resolution() {
     assert_equals "prompted-sudo-pass" "${SUDO_PASSWORD}" "Captures prompted sudo password cleanly"
 }
 
+test_real_ssh_banner_probe() {
+    echo "=== Running Real SSH Banner Probe Tests ==="
+
+    if ! command -v python3 &> /dev/null; then
+        echo "  [ SKIP ] python3 unavailable; skipping real socket banner probe tests"
+        return 0
+    fi
+
+    local port_file=""
+    port_file="$(mktemp /tmp/ssh_banner_probe_ports.XXXXXX)"
+    rm -f "${port_file}"
+
+    python3 - "${LOOPBACK_IPV4}" "${port_file}" << 'PYEOF' > /dev/null 2>&1 &
+import socket, sys, time
+
+host, port_file = sys.argv[1], sys.argv[2]
+
+ssh_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+ssh_srv.bind((host, 0))
+ssh_srv.listen(4)
+
+proxy_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+proxy_srv.bind((host, 0))
+proxy_srv.listen(4)
+
+closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+closed_sock.bind((host, 0))
+closed_port = closed_sock.getsockname()[1]
+closed_sock.close()
+
+with open(port_file + ".tmp", "w", encoding="utf-8") as f:
+    f.write(f"{ssh_srv.getsockname()[1]} {proxy_srv.getsockname()[1]} {closed_port}\n")
+import os
+os.replace(port_file + ".tmp", port_file)
+
+end_t = time.time() + 10
+ssh_srv.settimeout(0.2)
+proxy_srv.settimeout(0.2)
+held = []
+while time.time() < end_t:
+    try:
+        conn, _ = ssh_srv.accept()
+        conn.sendall(b"SSH-2.0-OpenSSH_test\r\n")
+        conn.close()
+    except OSError:
+        pass
+    try:
+        pconn, _ = proxy_srv.accept()
+        held.append(pconn)
+    except OSError:
+        pass
+for p in held:
+    p.close()
+ssh_srv.close()
+proxy_srv.close()
+PYEOF
+    local srv_pid=$!
+
+    local probe_info=""
+    local attempt=0
+    while ((attempt < 30)); do
+        if [[ -s "${port_file}" ]]; then
+            probe_info="$(cat "${port_file}")"
+            break
+        fi
+        sleep 0.1
+        attempt=$((attempt + 1))
+    done
+
+    local ssh_port="" proxy_port="" closed_port=""
+    if [[ -n "${probe_info}" ]]; then
+        read -r ssh_port proxy_port closed_port <<< "${probe_info}"
+    fi
+
+    local rc=0
+    if [[ -n "${ssh_port}" ]]; then
+        probe_tcp_port "${LOOPBACK_IPV4}" "${ssh_port}" "2" || rc=$?
+        assert_equals "0" "${rc}" "probe_tcp_port succeeds when real SSH- banner is received"
+
+        rc=0
+        probe_tcp_port "${LOOPBACK_IPV4}" "${proxy_port}" "1" || rc=$?
+        assert_equals "1" "${rc}" "probe_tcp_port rejects silent TCP proxy without SSH- banner"
+
+        rc=0
+        probe_tcp_port "${LOOPBACK_IPV4}" "${closed_port}" "1" || rc=$?
+        assert_equals "1" "${rc}" "probe_tcp_port fails cleanly on closed TCP port"
+    else
+        assert_equals "non-empty" "" "Local Python mock sockets started cleanly"
+    fi
+
+    kill "${srv_pid}" 2> /dev/null || true
+    wait "${srv_pid}" 2> /dev/null || true
+    rm -f "${port_file}" "${port_file}.tmp"
+}
+
 main() {
+    test_real_ssh_banner_probe
     test_initial_provisioning_detection
     test_repeat_run_non_root_ubuntu
     test_repeat_run_root_to_secadmin

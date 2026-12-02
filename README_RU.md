@@ -40,7 +40,7 @@ linux-hardening-setup/
 ├── lib/
 │   ├── constants.sh                  # Именованные константы и протоколы (Zero Magic Numbers)
 │   ├── common.sh                     # Общие утилиты, атомарный бэкап, откат, валидатор, ожидание apt lock
-│   ├── deploy_ssh.sh                 # SSH/SCP-транспорт, очистка ключей хоста, проверка портов и ключей
+│   ├── deploy_ssh.sh                 # SSH/SCP-транспорт, очистка ключей хоста, проверка SSH-баннера и ключей
 │   ├── deploy_profile.sh             # Автоопределение повторных запусков без правки *.conf, подбор admin и sudo
 │   ├── detect_os.sh                  # Определение Ubuntu LTS и системные проверки
 │   ├── phase1_iam.sh                 # Фаза 1: Обновления, авто-swap, cloud-init, IAM, SSH-ключи, NTP, hostname

@@ -45,13 +45,33 @@ reset_control_socket() {
 probe_tcp_port() {
     local host="$1"
     local port="$2"
+    local probe_timeout="${3:-${SSH_BANNER_PROBE_TIMEOUT_SEC}}"
 
-    if command -v nc &> /dev/null; then
-        timeout "${SLEEP_STEP_SEC}s" nc -z -w "${SLEEP_STEP_SEC}" "${host}" "${port}" 2> /dev/null
+    # Require an actual SSH- protocol banner so transparent NAT/WSL2 TCP proxies
+    # cannot falsely report closed ports as active SSH endpoints.
+    if command -v python3 &> /dev/null; then
+        python3 -c '
+import socket, sys
+host, port, timeout_s = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+try:
+    with socket.create_connection((host, port), timeout=timeout_s) as sock:
+        sock.settimeout(timeout_s)
+        banner = sock.recv(16)
+        sys.exit(0 if banner.startswith(b"SSH-") else 1)
+except Exception:
+    sys.exit(1)
+' "${host}" "${port}" "${probe_timeout}" > /dev/null 2>&1
         return $?
     fi
-    # shellcheck disable=SC2016 # Child bash expands $1/$2 positional args safely
-    timeout "${SLEEP_STEP_SEC}s" bash -c 'exec 3<>"/dev/tcp/$1/$2" && exec 3<&-' _ "${host}" "${port}" 2> /dev/null
+
+    # Fallback when python3 is unavailable locally: verify SSH- banner via /dev/tcp
+    # shellcheck disable=SC2016 # Child bash expands $1/$2/$3 positional args safely
+    timeout "${probe_timeout}s" bash -c '
+        exec 3<>"/dev/tcp/$1/$2" || exit 1
+        IFS= read -r -t "$3" -n 4 banner <&3 || exit 1
+        exec 3<&-
+        [[ "${banner}" == "SSH-" ]]
+    ' _ "${host}" "${port}" "${probe_timeout}" 2> /dev/null
 }
 
 resolve_ssh_key_file() {

@@ -81,15 +81,26 @@ detect_connection_profile() {
     if ((CONNECT_PORT == TARGET_SSH_PORT)); then
         IS_REPEAT_RUN=true
         REPEAT_DETECTION_REASON="configured SSH port (${CONNECT_PORT}) matches TARGET_SSH_PORT"
-    elif ! probe_tcp_port "${SERVER_IP}" "${CONNECT_PORT}" && probe_tcp_port "${SERVER_IP}" "${TARGET_SSH_PORT}"; then
-        IS_REPEAT_RUN=true
-        REPEAT_DETECTION_REASON="initial port ${CONNECT_PORT} is closed and hardened port ${TARGET_SSH_PORT} is open"
-    elif probe_tcp_port "${SERVER_IP}" "${TARGET_SSH_PORT}"; then
-        local matched_user=""
-        if matched_user="$(select_repeat_run_admin_user "${TARGET_SSH_PORT}" "${RESOLVED_KEY_FILE}")"; then
+    else
+        local initial_open=false
+        local target_open=false
+        if probe_tcp_port "${SERVER_IP}" "${CONNECT_PORT}"; then
+            initial_open=true
+        fi
+        if probe_tcp_port "${SERVER_IP}" "${TARGET_SSH_PORT}"; then
+            target_open=true
+        fi
+
+        if [[ "${initial_open}" == "false" && "${target_open}" == "true" ]]; then
             IS_REPEAT_RUN=true
-            CONNECT_USER="${matched_user}"
-            REPEAT_DETECTION_REASON="hardened port ${TARGET_SSH_PORT} accepts key auth for '${matched_user}'"
+            REPEAT_DETECTION_REASON="initial port ${CONNECT_PORT} is closed and hardened port ${TARGET_SSH_PORT} is open"
+        elif [[ "${target_open}" == "true" ]]; then
+            local matched_user=""
+            if matched_user="$(select_repeat_run_admin_user "${TARGET_SSH_PORT}" "${RESOLVED_KEY_FILE}")"; then
+                IS_REPEAT_RUN=true
+                CONNECT_USER="${matched_user}"
+                REPEAT_DETECTION_REASON="hardened port ${TARGET_SSH_PORT} accepts key auth for '${matched_user}'"
+            fi
         fi
     fi
 

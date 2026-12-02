@@ -40,7 +40,7 @@ linux-hardening-setup/
 ├── lib/
 │   ├── constants.sh                  # Named constants & protocols (Zero Magic Numbers)
 │   ├── common.sh                     # Shared helpers, atomic backup, rollback, config validator, apt lock wait
-│   ├── deploy_ssh.sh                 # SSH/SCP transport, host-key cleanup, port/key probing
+│   ├── deploy_ssh.sh                 # SSH/SCP transport, host-key cleanup, SSH- banner/key probing
 │   ├── deploy_profile.sh             # Zero-edit repeat-run detection, candidate admin & sudo resolution
 │   ├── detect_os.sh                  # Ubuntu LTS OS detection & system checks
 │   ├── phase1_iam.sh                 # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, hostname
