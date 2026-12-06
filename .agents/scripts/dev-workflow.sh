@@ -14,6 +14,7 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/workflow_pr.sh"
 
 REPO_ROOT="$(get_repo_root)"
+resolve_gh_config_dir "${REPO_ROOT}"
 DRY_RUN=false
 FIX_MODE=false
 AUTO_SQUASH=false

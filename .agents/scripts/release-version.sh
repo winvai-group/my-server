@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 REPO_ROOT="${RELEASE_REPO_ROOT:-$(get_repo_root)}"
+resolve_gh_config_dir "${REPO_ROOT}"
 VERSION_FILE="${REPO_ROOT}/VERSION"
 CHANGELOG_FILE="${REPO_ROOT}/CHANGELOG.md"
 
