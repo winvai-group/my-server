@@ -274,10 +274,85 @@ EOF
     cleanup_test_sandbox "${git_sandbox}"
 }
 
+run_resolve_gh_profile_case() {
+    local target_home="$1"
+    local repo_path="$2"
+    local custom_dir="${3:-}"
+    local custom_token="${4:-}"
+    HOME="${target_home}" bash -c '
+        unset GH_CONFIG_DIR GH_TOKEN
+        [[ -n "$3" ]] && export GH_CONFIG_DIR="$3"
+        [[ -n "$4" ]] && export GH_TOKEN="$4"
+        source "$1/.agents/scripts/lib/common.sh"
+        resolve_gh_config_dir "$2"
+        printf "%s" "${GH_CONFIG_DIR:-}"
+    ' _ "${REPO_ROOT}" "${repo_path}" "${custom_dir}" "${custom_token}"
+}
+
+test_resolve_gh_config_dir() {
+    echo "=== Running resolve_gh_config_dir Isolated Profile Tests ==="
+
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    # shellcheck disable=SC2064
+    trap "cleanup_test_sandbox '${sandbox}'" EXIT
+
+    local fake_home="${sandbox}/home"
+    local main_repo="${sandbox}/sample-repo"
+    local wt_dir="${sandbox}/wt-feature"
+    local expected_profile_dir="${fake_home}/.config/gh-profiles/sample-repo"
+    mkdir -p "${expected_profile_dir}" "${main_repo}"
+
+    git -C "${main_repo}" init -b develop > /dev/null 2>&1
+    git -C "${main_repo}" config user.name "Test Bot"
+    git -C "${main_repo}" config user.email "test@example.com"
+    echo "x" > "${main_repo}/README.md"
+    git -C "${main_repo}" add README.md
+    git -C "${main_repo}" commit -m "chore: init" > /dev/null 2>&1
+    git -C "${main_repo}" worktree add -b feat/test-wt "${wt_dir}" > /dev/null 2>&1
+
+    # Case 1: Main checkout resolves isolated profile automatically
+    local resolved_main=""
+    resolved_main="$(run_resolve_gh_profile_case "${fake_home}" "${main_repo}")"
+    assert_equals "${expected_profile_dir}" "${resolved_main}" \
+        "resolve_gh_config_dir resolves profile from main checkout"
+
+    # Case 2: Linked worktree resolves canonical repo name via --git-common-dir
+    local resolved_wt=""
+    resolved_wt="$(run_resolve_gh_profile_case "${fake_home}" "${wt_dir}")"
+    assert_equals "${expected_profile_dir}" "${resolved_wt}" \
+        "resolve_gh_config_dir resolves canonical repo profile from worktree"
+
+    # Case 3: Existing GH_CONFIG_DIR is respected
+    local resolved_override=""
+    resolved_override="$(run_resolve_gh_profile_case "${fake_home}" "${wt_dir}" "${sandbox}/custom-gh")"
+    assert_equals "${sandbox}/custom-gh" "${resolved_override}" \
+        "resolve_gh_config_dir preserves caller GH_CONFIG_DIR"
+
+    # Case 4: Existing GH_TOKEN skips GH_CONFIG_DIR override
+    local resolved_token=""
+    resolved_token="$(run_resolve_gh_profile_case "${fake_home}" "${wt_dir}" "" "dummy-token-for-unit-test")"
+    assert_equals "" "${resolved_token}" \
+        "resolve_gh_config_dir leaves GH_CONFIG_DIR unset when GH_TOKEN is set"
+
+    # Case 5: Missing profile directory leaves GH_CONFIG_DIR unset
+    local other_repo="${sandbox}/unconfigured-repo"
+    mkdir -p "${other_repo}"
+    git -C "${other_repo}" init -b develop > /dev/null 2>&1
+    local resolved_missing=""
+    resolved_missing="$(run_resolve_gh_profile_case "${fake_home}" "${other_repo}")"
+    assert_equals "" "${resolved_missing}" \
+        "resolve_gh_config_dir leaves GH_CONFIG_DIR unset when no profile exists"
+
+    cleanup_test_sandbox "${sandbox}"
+    trap - EXIT
+}
+
 main() {
     test_sync_docs_russian_localization
     test_dev_workflow_cli_and_dry_run
     test_release_and_hook_guards
+    test_resolve_gh_config_dir
 
     echo ""
     echo "Workflow Automation Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

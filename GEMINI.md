@@ -11,3 +11,4 @@ All agents must follow:
 6. GitHub readiness ([.agents/rules/02-github-readiness.md](.agents/rules/02-github-readiness.md))
 7. Persistent memory evolution ([.agents/rules/07-agents-evolution.md](.agents/rules/07-agents-evolution.md))
 8. Dual-Branch Strategy and Release Governance ([.agents/rules/08-dual-branch-workflow.md](.agents/rules/08-dual-branch-workflow.md))
+9. Isolated GitHub CLI Authentication ([.agents/rules/09-gh-cli-auth.md](.agents/rules/09-gh-cli-auth.md))

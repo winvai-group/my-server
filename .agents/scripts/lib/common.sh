@@ -60,3 +60,48 @@ get_repo_root() {
     dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
     echo "${dir}"
 }
+
+resolve_gh_config_dir() {
+    if [[ -n "${GH_CONFIG_DIR:-}" || -n "${GH_TOKEN:-}" || -z "${HOME:-}" ]]; then
+        return 0
+    fi
+
+    local target_dir="${1:-}"
+    if [[ -z "${target_dir}" ]]; then
+        target_dir="$(get_repo_root)"
+    fi
+
+    local git_common_dir=""
+    git_common_dir="$(git -C "${target_dir}" rev-parse --git-common-dir 2> /dev/null || true)"
+    if [[ -z "${git_common_dir}" ]]; then
+        return 0
+    fi
+
+    if [[ "${git_common_dir}" != /* ]]; then
+        git_common_dir="${target_dir}/${git_common_dir}"
+    fi
+
+    local abs_common_dir=""
+    abs_common_dir="$(cd "${git_common_dir}" 2> /dev/null && pwd || true)"
+    if [[ -z "${abs_common_dir}" ]]; then
+        return 0
+    fi
+
+    local repo_dir=""
+    if [[ "$(basename "${abs_common_dir}")" == ".git" ]]; then
+        repo_dir="$(dirname "${abs_common_dir}")"
+    else
+        repo_dir="${abs_common_dir%.git}"
+    fi
+
+    local repo_name=""
+    repo_name="$(basename "${repo_dir}")"
+    if [[ -z "${repo_name}" ]]; then
+        return 0
+    fi
+
+    local profile_dir="${HOME}/.config/gh-profiles/${repo_name}"
+    if [[ -d "${profile_dir}" ]]; then
+        export GH_CONFIG_DIR="${profile_dir}"
+    fi
+}

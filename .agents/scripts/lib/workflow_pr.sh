@@ -158,6 +158,7 @@ execute_pr_develop_flow() {
     if [[ -n "$(git -C "${repo_root}" status --porcelain)" ]]; then
         log_fatal "Working tree is dirty. Commit or stash changes before opening PR to develop."
     fi
+    resolve_gh_config_dir "${repo_root}"
     if ! command -v gh > /dev/null 2>&1; then
         log_fatal "GitHub CLI ('gh') is required for pr-develop."
     fi
@@ -230,6 +231,7 @@ execute_release_pr_flow() {
     if [[ -n "$(git -C "${repo_root}" status --porcelain)" ]]; then
         log_fatal "Working tree on 'develop' is dirty. Commit or clean changes before preparing release PR."
     fi
+    resolve_gh_config_dir "${repo_root}"
     if ! command -v gh > /dev/null 2>&1; then
         log_fatal "GitHub CLI ('gh') is required for release-pr."
     fi

@@ -42,3 +42,8 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 - Semantic Versioning 2.0.0 (`vMAJOR.MINOR.PATCH`) and annotated release tags.
 - Automated GitHub release distribution with SHA-256 checksums.
 - Rule definition: [.agents/rules/08-dual-branch-workflow.md](.agents/rules/08-dual-branch-workflow.md).
+
+## 8. Isolated GitHub CLI (`gh`) Authentication Profiles
+- Non-interactive agent shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set); `.agents/scripts/` resolve it dynamically via `resolve_gh_config_dir`.
+- Never log into global `~/.config/gh`, never inspect/print `hosts.yml` or `gh auth token`, and never hardcode `/home/<user>` paths.
+- Rule definition: [.agents/rules/09-gh-cli-auth.md](.agents/rules/09-gh-cli-auth.md).

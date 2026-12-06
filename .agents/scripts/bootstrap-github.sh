@@ -13,6 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 REPO_ROOT="$(get_repo_root)"
+resolve_gh_config_dir "${REPO_ROOT}"
 REPO_SLUG=""
 ENV_NAME="staging"
 CONF_FILE=""
