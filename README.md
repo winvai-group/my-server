@@ -104,6 +104,7 @@ linux-hardening-setup/
 | `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
+| `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with automatic deferral if an external listener already owns those ports). - "false": keep host nginx.service stopped and disabled so ports 80/443 remain free for containerized/external edge proxies, while UFW still opens 80/tcp and 443/tcp. |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
 | `ADDITIONAL_DOMAINS` | *(empty)* | Additional space-separated domains or subdomains (optional). Example: "api.example.com static.example.com" |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Internal backend host to which Nginx forwards reverse-proxied requests. MUST be loopback or internal interface. |
@@ -130,6 +131,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (configurable sudo via `ALLOW_PASSWORDLESS_SUDO`, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
+  - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy, `"false"` keeps ports `80`/`443` free for containerized/external edge proxies).
   - `PRIMARY_DOMAIN`: Primary domain served by Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Internal backend reverse proxy address (default: `127.0.0.1`).
   - `NGINX_BACKEND_PORT`: Internal application port (e.g., `8080`).
@@ -246,6 +248,9 @@ NGINX_BACKEND_PORT=8080
 ```
 - **Initial & repeat CD runs (same `.conf`)**: Zero interactive prompts. Initial run connects via key on port `22`; repeat CD runs automatically detect port `2222`, verify `sudo -n true` (`sudo_nopasswd`), and execute non-interactively.
 
+> [!NOTE]
+> **Container Hosts & External Edge Proxies**: When provisioning a host that runs Docker/containerized edge proxies (such as Traefik, Caddy, or Nginx containers binding ports `80`/`443`), set `ENABLE_HOST_NGINX="false"` and `ENABLE_IP_FORWARDING="true"` in your `*.conf` profile. UFW still allows `80/tcp` and `443/tcp`, `nginx.service` remains stopped and disabled, `net.ipv4.ip_forward=1` is preserved across repeat runs, and `lib/verify.sh` passes cleanly both before and after container deployment.
+
 ### Scenario A: Remote Deployment & Repeat CD (`deploy.sh` & `run-cd-deploy.sh`)
 ```bash
 # 1. Initial provisioning OR repeat idempotent CD run (same *.conf file, zero edits)
@@ -346,7 +351,7 @@ Post-hardening compliance is automatically validated across 12 critical security
 4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8 example.com`) are dropped on WAN.
 5. **Kernel Parameters**: Confirms `tcp_syncookies`, `kptr_restrict`, `bbr`, and `rp_filter`.
 6. **MAC Security**: Confirms AppArmor enabled/enforcing status.
-7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS.
+7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS (or verifies `nginx.service` remains disabled when `ENABLE_HOST_NGINX="false"`, reporting `WARN` on host-Nginx checks so container-proxy hosts pass with 0 failures).
 8. **Fail2ban**: Validates jail status (`systemd` backend for `sshd`, file-based log monitoring for Nginx).
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
 10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts).

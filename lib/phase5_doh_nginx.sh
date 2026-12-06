@@ -27,8 +27,12 @@ run_phase5_doh_nginx() {
     if ! apt-cache show bind9-dnsutils &> /dev/null; then
         dns_pkg="dnsutils"
     fi
+    local phase5_pkgs=("${dns_pkg}" "openssl")
+    if [[ "${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}" == "true" ]]; then
+        phase5_pkgs+=("nginx" "ssl-cert")
+    fi
     DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${phase5_pkgs[@]}"
     if apt-cache show dnscrypt-proxy &> /dev/null; then
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \

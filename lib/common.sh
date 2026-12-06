@@ -431,6 +431,12 @@ validate_config() {
     # Validate Nginx Backend Port
     validate_port_number "${NGINX_BACKEND_PORT:-}" "NGINX_BACKEND_PORT"
 
+    # Validate Host Nginx Reverse Proxy Toggle
+    ENABLE_HOST_NGINX="${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}"
+    if [[ "${ENABLE_HOST_NGINX}" != "true" && "${ENABLE_HOST_NGINX}" != "false" ]]; then
+        log_fatal "ENABLE_HOST_NGINX must be 'true' or 'false' (got '${ENABLE_HOST_NGINX}')."
+    fi
+
     # Default fallbacks for optional parameters
     TARGET_TIMEZONE="${TARGET_TIMEZONE:-UTC}"
     JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-${DEFAULT_JOURNALD_MAX_USE}}"
