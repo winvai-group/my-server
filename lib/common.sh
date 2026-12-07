@@ -120,6 +120,39 @@ get_user_home() {
 }
 
 #######################################
+# Safely appends a line to a file, inserting a leading newline if the existing
+# non-empty file does not end with a newline character.
+# Arguments:
+#   Target file path
+#   Line content string to append
+# Returns:
+#   0 on success
+#######################################
+append_line_safely() {
+    local target_file="$1"
+    local line="$2"
+    local target_dir
+    target_dir="$(dirname "${target_file}")"
+
+    if [[ ! -d "${target_dir}" ]]; then
+        mkdir -p "${target_dir}"
+    fi
+    if [[ ! -f "${target_file}" ]]; then
+        touch "${target_file}"
+    fi
+
+    if [[ -s "${target_file}" ]]; then
+        local trailing_nl_count
+        trailing_nl_count="$(tail -c 1 "${target_file}" | wc -l | tr -d '[:space:]')"
+        if [[ "${trailing_nl_count}" == "0" ]]; then
+            printf '\n' >> "${target_file}"
+        fi
+    fi
+
+    printf '%s\n' "${line}" >> "${target_file}"
+}
+
+#######################################
 # Detects whether the current process is running inside a container (Docker/LXC).
 # Globals:
 #   None
@@ -461,9 +494,30 @@ validate_config() {
     case "${SSH_ALLOW_TCP_FORWARDING}" in
         true) SSH_ALLOW_TCP_FORWARDING="yes" ;;
         false) SSH_ALLOW_TCP_FORWARDING="no" ;;
-        yes | no) ;;
+        yes | no | local) ;;
         *)
-            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'yes' or 'no' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'no', 'local', or 'yes' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            ;;
+    esac
+
+    PROTECT_UFW_APT_PIN="${PROTECT_UFW_APT_PIN:-${DEFAULT_PROTECT_UFW_APT_PIN}}"
+    if [[ "${PROTECT_UFW_APT_PIN}" != "true" && "${PROTECT_UFW_APT_PIN}" != "false" ]]; then
+        log_fatal "PROTECT_UFW_APT_PIN must be 'true' or 'false' (got '${PROTECT_UFW_APT_PIN}')."
+    fi
+
+    FAIL2BAN_BANACTION="${FAIL2BAN_BANACTION:-${DEFAULT_FAIL2BAN_BANACTION}}"
+    case "${FAIL2BAN_BANACTION}" in
+        ufw | nftables-multiport | iptables-multiport) ;;
+        *)
+            log_fatal "FAIL2BAN_BANACTION must be 'ufw', 'nftables-multiport', or 'iptables-multiport' (got '${FAIL2BAN_BANACTION}')."
+            ;;
+    esac
+
+    FAIL2BAN_ENABLE_NGINX_JAILS="${FAIL2BAN_ENABLE_NGINX_JAILS:-${DEFAULT_FAIL2BAN_ENABLE_NGINX_JAILS}}"
+    case "${FAIL2BAN_ENABLE_NGINX_JAILS}" in
+        auto | true | false) ;;
+        *)
+            log_fatal "FAIL2BAN_ENABLE_NGINX_JAILS must be 'auto', 'true', or 'false' (got '${FAIL2BAN_ENABLE_NGINX_JAILS}')."
             ;;
     esac
 
@@ -783,7 +837,7 @@ ensure_sufficient_swap() {
         local fstab_file="/etc/fstab"
         if [[ -f "${fstab_file}" ]] && ! grep -q "^${swap_file} " "${fstab_file}"; then
             backup_config_file "${fstab_file}"
-            echo "${swap_file} none swap sw 0 0" >> "${fstab_file}"
+            append_line_safely "${fstab_file}" "${swap_file} none swap sw 0 0"
             log_info "Appended ${swap_file} mount entry to ${fstab_file}."
         fi
 

@@ -133,6 +133,14 @@ test_vmware_safety_guards() {
     assert_match "clone-test-u2404ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
     assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
+    local dry_reboot_out=""
+    rc=0
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
+    assert_match "colocated=true" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run reflects --colocated mode"
+    assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
+    assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
+
     # Regression: vm_wait_ssh must emit ONLY IPv4 on stdout (logs go to stderr)
     vm_resolve_reachable_ip() {
         echo "192.0.2.55"

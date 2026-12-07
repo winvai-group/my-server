@@ -18,14 +18,14 @@ maxretry = {{FAIL2BAN_MAXRETRY}}
 
 # Nginx HTTP Authentication Failure Jail (file-backed Nginx error log)
 [nginx-http-auth]
-enabled  = true
+enabled  = {{FAIL2BAN_NGINX_ENABLED}}
 port     = {{PORT_HTTP}},{{PORT_HTTPS}}
 backend  = auto
 logpath  = %(nginx_error_log)s
 
 # Nginx Bot / Scanner Mitigation Jail (file-backed Nginx access log)
 [nginx-botsearch]
-enabled  = true
+enabled  = {{FAIL2BAN_NGINX_ENABLED}}
 port     = {{PORT_HTTP}},{{PORT_HTTPS}}
 backend  = auto
 logpath  = %(nginx_access_log)s

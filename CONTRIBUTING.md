@@ -2,6 +2,11 @@
 
 Thank you for your interest in contributing to `linux-hardening-setup`!
 
+## Table of Contents
+
+- [Code of Conduct & Production Philosophy](#code-of-conduct--production-philosophy)
+- [Development & Branching Workflow (Dual-Branch Model)](#development--branching-workflow-dual-branch-model)
+
 ## Code of Conduct & Production Philosophy
 This suite secures production Linux infrastructure. All contributions must adhere to strict production-grade engineering principles:
 1. **Zero Magic Numbers**: Never hardcode operational parameters, addresses, or ports. Immutable protocol defaults belong in `lib/constants.sh`; runtime values belong in `config/server.conf`.

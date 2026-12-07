@@ -232,6 +232,7 @@ test_agent_scripts_cli_flags() {
         ".agents/scripts/run-os-matrix.sh"
         ".agents/scripts/run-vmware-matrix.sh"
         ".agents/scripts/sync-docs.sh"
+        ".agents/scripts/verify-live-server.sh"
         ".agents/scripts/worktree-cleanup.sh"
     )
 
@@ -282,6 +283,34 @@ test_agent_scripts_cli_flags() {
     output="$("${cd_script}" --config "${REPO_ROOT}/config/server.conf.example" --dry-run 2>&1)" || code=$?
     assert_equals "0" "${code}" "run-cd-deploy.sh --dry-run exits with code 0"
     assert_match "DRY-RUN" "${output}" "run-cd-deploy.sh --dry-run outputs dry-run preview"
+
+    # verify-live-server.sh missing --config / --config without arg / --dry-run
+    local live_script="${REPO_ROOT}/.agents/scripts/verify-live-server.sh"
+    code=0
+    output="$(CD_CONFIG="" "${live_script}" 2>&1)" || code=$?
+    assert_equals "3" "${code}" "verify-live-server.sh without --config exits with EXIT_CODE_INVALID_ARGS (3)"
+
+    code=0
+    output="$("${live_script}" --config 2>&1)" || code=$?
+    assert_equals "3" "${code}" "verify-live-server.sh --config without arg exits with EXIT_CODE_INVALID_ARGS (3)"
+
+    code=0
+    output="$("${live_script}" --config "${REPO_ROOT}/config/server.conf.example" --dry-run 2>&1)" || code=$?
+    assert_equals "0" "${code}" "verify-live-server.sh --dry-run exits with code 0"
+    assert_match "Probe .*22 -> expect NO SSH- banner" "${output}" "verify-live-server.sh --dry-run previews port 22 probe"
+    assert_match "SSH_ALLOW_TCP_FORWARDING=no" "${output}" "verify-live-server.sh --dry-run previews TCP forwarding probe"
+    assert_match "deploy\.sh --config .* --verify" "${output}" "verify-live-server.sh --dry-run previews on-host verify"
+
+    local local_fwd_conf="${REPO_ROOT}/config/.tmp-live-dry-run.conf"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${local_fwd_conf}" \
+        --set SSH_ALLOW_TCP_FORWARDING="local" > /dev/null
+    code=0
+    output="$("${live_script}" --config "${local_fwd_conf}" --dry-run 2>&1)" || code=$?
+    rm -f "${local_fwd_conf}"
+    assert_equals "0" "${code}" "verify-live-server.sh --dry-run with SSH_ALLOW_TCP_FORWARDING=local exits 0"
+    assert_match "Expect local \(-L\) forwarding ALLOWED and reverse \(-R\) forwarding REJECTED" "${output}" \
+        "verify-live-server.sh --dry-run previews local forwarding allowed and reverse rejected"
 
     if [[ "${dummy_key_created}" == true ]]; then
         rm -f "${HOME}/.ssh/id_ed25519.pub"

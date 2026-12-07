@@ -17,7 +17,7 @@ DEFAULT_TEMPLATE="${REPO_ROOT}/config/server.conf.example"
 
 TEMPLATE_FILE="${DEFAULT_TEMPLATE}"
 OUTPUT_FILE=""
-declare -A OVERRIDES_MAP
+declare -A OVERRIDES_MAP=()
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"

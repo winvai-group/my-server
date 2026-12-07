@@ -24,6 +24,7 @@ main() {
     local test_modules=(
         "${TEST_DIR}/test_backup_timestamp.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
+        "${TEST_DIR}/test_hosts_and_append.sh"
         "${TEST_DIR}/test_config_generator.sh"
         "${TEST_DIR}/test_port_conflict.sh"
         "${TEST_DIR}/test_verify_checks.sh"

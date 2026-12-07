@@ -10,6 +10,50 @@ source "${LIB_DIR}/constants.sh"
 # shellcheck source=lib/common.sh
 source "${LIB_DIR}/common.sh"
 
+#######################################
+# Disables Ubuntu apport crash reporter and deploys CIS core dump limits so
+# fs.suid_dumpable=0 cannot be overridden by apport on boot or package upgrades.
+# Globals:
+#   APPORT_DEFAULT_FILE, COREDUMP_LIMITS_FILE, PERM_PUBLIC_CONFIG
+#######################################
+disable_apport_and_coredumps() {
+    local apport_default="${APPORT_DEFAULT_FILE:-/etc/default/apport}"
+    if [[ -f "${apport_default}" ]]; then
+        log_info "Disabling Ubuntu Apport crash reporting in ${apport_default}..."
+        backup_config_file "${apport_default}"
+        if grep -Eq '^[[:space:]]*enabled=' "${apport_default}"; then
+            sed -i -E 's/^[[:space:]]*enabled=.*/enabled=0/' "${apport_default}"
+        else
+            append_line_safely "${apport_default}" "enabled=0"
+        fi
+        chmod "${PERM_PUBLIC_CONFIG}" "${apport_default}"
+    fi
+
+    if command -v systemctl &> /dev/null; then
+        local unit
+        # Note: apport.service on Ubuntu 24.04/26.04 is a SysV-generated unit
+        # that does not appear in 'systemctl list-unit-files', so stop/disable/mask directly.
+        for unit in apport.service apport-autoreport.timer apport-autoreport.path apport-forward.socket; do
+            systemctl stop "${unit}" 2> /dev/null || true
+            systemctl disable "${unit}" 2> /dev/null || true
+        done
+        systemctl mask apport.service apport-autoreport.timer apport-autoreport.path 2> /dev/null || true
+        systemctl daemon-reload 2> /dev/null || true
+    fi
+    if [[ -x /etc/init.d/apport ]]; then
+        /etc/init.d/apport stop 2> /dev/null || true
+    fi
+
+    local coredump_limits="${COREDUMP_LIMITS_FILE:-/etc/security/limits.d/99-hardening-coredump.conf}"
+    local coredump_dir
+    coredump_dir="$(dirname "${coredump_limits}")"
+    mkdir -p "${coredump_dir}"
+    backup_config_file "${coredump_limits}"
+    printf '* hard core 0\n' > "${coredump_limits}"
+    chmod "${PERM_PUBLIC_CONFIG}" "${coredump_limits}"
+    log_success "CIS core dump limit deployed at ${coredump_limits}."
+}
+
 run_phase4_kernel() {
     log_info "================================================================="
     log_info "PHASE 4: Kernel Parameter Hardening & Network Optimization"
@@ -56,9 +100,14 @@ run_phase4_kernel() {
     fi
 
     # --------------------------------------------------------------------------
-    # 3. Deploy sysctl 99-hardening.conf
+    # 3. Deploy sysctl 99-zz-hardening.conf (sorts after 99-protect-links.conf)
     # --------------------------------------------------------------------------
-    local sysctl_file="/etc/sysctl.d/99-hardening.conf"
+    local legacy_sysctl_file="/etc/sysctl.d/99-hardening.conf"
+    if [[ -f "${legacy_sysctl_file}" ]]; then
+        backup_config_file "${legacy_sysctl_file}"
+        rm -f "${legacy_sysctl_file}"
+    fi
+    local sysctl_file="/etc/sysctl.d/99-zz-hardening.conf"
     backup_config_file "${sysctl_file}"
 
     local template_file="${LIB_DIR}/../templates/sysctl/99-hardening.conf.template"
@@ -73,7 +122,12 @@ run_phase4_kernel() {
     chmod "${PERM_PUBLIC_CONFIG}" "${sysctl_file}"
 
     # --------------------------------------------------------------------------
-    # 4. Apply sysctl parameters
+    # 4. Disable Apport & Enforce CIS Core Dump Restrictions Prior to sysctl
+    # --------------------------------------------------------------------------
+    disable_apport_and_coredumps
+
+    # --------------------------------------------------------------------------
+    # 5. Apply sysctl parameters
     # --------------------------------------------------------------------------
     log_info "Applying sysctl hardening parameters..."
     sysctl --system > /dev/null 2>&1 || sysctl -p "${sysctl_file}"
@@ -85,6 +139,26 @@ run_phase4_kernel() {
         log_success "Kernel parameters applied successfully (SYN Cookies active)."
     else
         log_warn "Warning: net.ipv4.tcp_syncookies reported value: ${syncookies_active}"
+    fi
+
+    local suid_dumpable_active
+    suid_dumpable_active="$(sysctl -n fs.suid_dumpable 2> /dev/null || echo "unknown")"
+    if [[ "${suid_dumpable_active}" == "${SUID_DUMPABLE_DISABLE}" ]]; then
+        log_success "Kernel core dump restriction active (fs.suid_dumpable = ${SUID_DUMPABLE_DISABLE})."
+    elif is_container_env; then
+        log_warn "Container environment prevented modifying fs.suid_dumpable (active: ${suid_dumpable_active})."
+    else
+        log_fatal "Verification Failed: fs.suid_dumpable is '${suid_dumpable_active}' (expected '${SUID_DUMPABLE_DISABLE}') after disabling apport.service."
+    fi
+
+    local protected_fifos_active
+    protected_fifos_active="$(sysctl -n fs.protected_fifos 2> /dev/null || echo "unknown")"
+    if [[ "${protected_fifos_active}" == "${PROTECTED_FIFOS_STRICT}" ]]; then
+        log_success "Filesystem FIFO protection active (fs.protected_fifos = ${PROTECTED_FIFOS_STRICT})."
+    elif is_container_env; then
+        log_warn "Container environment prevented modifying fs.protected_fifos (active: ${protected_fifos_active})."
+    else
+        log_fatal "Verification Failed: fs.protected_fifos is '${protected_fifos_active}' (expected '${PROTECTED_FIFOS_STRICT}')."
     fi
 
     log_success "Phase 4 Kernel Hardening complete."

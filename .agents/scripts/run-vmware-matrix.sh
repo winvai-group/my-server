@@ -24,6 +24,9 @@ TARGET_CHOICE="all"
 CLEAN_MODE="snapshot"
 CD_MODE=false
 VERIFY_ONLY=false
+VERIFY_REBOOT=false
+VERIFY_LIVE=false
+COLOCATED_MODE=false
 DRY_RUN=false
 RECORD=true
 
@@ -47,6 +50,9 @@ Options:
       --no-reset            Use existing clone-* state without reclone or snapshot revert
       --cd                  Deploy to Content Delivery server (VMWARE_CD_TARGET)
       --verify-only         Run deploy.sh --verify without re-applying hardening
+      --verify-reboot       Reboot VM after hardening and re-run --verify to assert persistence
+      --verify-live         Run non-destructive verify-live-server.sh probes before VM shutdown
+      --colocated           Test co-located container profile (ENABLE_HOST_NGINX=false, SSH_ALLOW_TCP_FORWARDING=local)
       --no-record           Do not update os-matrix-state.json
   -n, --dry-run             Preview all VMware & deploy steps without booting VMs
   -h, --help                Show this help message
@@ -90,6 +96,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --verify-only)
             VERIFY_ONLY=true
+            shift 1
+            ;;
+        --verify-reboot)
+            VERIFY_REBOOT=true
+            shift 1
+            ;;
+        --verify-live)
+            VERIFY_LIVE=true
+            shift 1
+            ;;
+        --colocated)
+            COLOCATED_MODE=true
             shift 1
             ;;
         --no-record)
@@ -177,11 +195,17 @@ run_single_vm_entry() {
         echo "[DRY-RUN] 2. Prepare clean clone '${clone_name}' (mode=${CLEAN_MODE}, source='${template_name}')"
         echo "[DRY-RUN] 3. Start '${clone_vmx}' nogui"
         echo "[DRY-RUN] 4. Wait SSH on port ${PORT_SSH_DEFAULT} (nat=${nat_ip}, host_only=${host_ip})"
-        echo "[DRY-RUN] 5. Render '${tmp_conf}' via generate-test-conf.sh (zero hardcoded creds)"
+        echo "[DRY-RUN] 5. Render '${tmp_conf}' via generate-test-conf.sh (zero hardcoded creds, colocated=${COLOCATED_MODE})"
         if [[ "${VERIFY_ONLY}" == true ]]; then
             echo "[DRY-RUN] 6. Execute ./deploy.sh --config '${tmp_conf}' --verify"
         else
             echo "[DRY-RUN] 6. Execute ./deploy.sh --config '${tmp_conf}' && ./deploy.sh --config '${tmp_conf}' --verify"
+        fi
+        if [[ "${VERIFY_REBOOT}" == true ]]; then
+            echo "[DRY-RUN] 6b. Reboot '${clone_name}', wait SSH on port ${VMWARE_TARGET_SSH_PORT}, and re-run ./deploy.sh --config '${tmp_conf}' --verify"
+        fi
+        if [[ "${VERIFY_LIVE}" == true ]]; then
+            echo "[DRY-RUN] 6c. Execute external SSH/forwarding probes via verify-live-server.sh --config '${tmp_conf}'"
         fi
         echo "[DRY-RUN] 7. Stop '${clone_name}' cleanly before next VM"
         return 0
@@ -222,23 +246,6 @@ run_single_vm_entry() {
         return 1
     fi
 
-    local conf_args=(
-        --output "${tmp_conf}"
-        --set "SERVER_IP=${active_ip}"
-        --set "INITIAL_USER=${init_user}"
-        --set "INITIAL_AUTH_METHOD=password"
-        --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
-        --set "INITIAL_PRIVILEGE_ESCALATION=${priv_esc}"
-        --set "INITIAL_PASSWORD=${init_pass}"
-        --set "SUDO_PASSWORD=${init_pass}"
-        --set "TARGET_ADMIN_USER=${VMWARE_TARGET_ADMIN_USER}"
-        --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
-        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
-        --set "TARGET_HOSTNAME=${clone_name}"
-        --set "PRIMARY_DOMAIN=${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}"
-    )
-    "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${conf_args[@]}"
-
     local post_admin_user="${VMWARE_TARGET_ADMIN_USER}"
     if [[ "${init_user}" != "root" ]]; then
         post_admin_user="${init_user}"
@@ -251,34 +258,76 @@ run_single_vm_entry() {
         verify_priv_esc="sudo_password"
     fi
 
-    local verify_args=(
+    local common_args=(
         --output "${tmp_conf}"
         --set "SERVER_IP=${active_ip}"
-        --set "SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
-        --set "SSH_USER=${post_admin_user}"
         --set "INITIAL_USER=${init_user}"
-        --set "INITIAL_AUTH_METHOD=key"
-        --set "INITIAL_SSH_KEY_PATH=${privkey_path}"
         --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
-        --set "INITIAL_PRIVILEGE_ESCALATION=${verify_priv_esc}"
         --set "SUDO_PASSWORD=${init_pass}"
-        --set "TARGET_ADMIN_USER=${post_admin_user}"
         --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
         --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
         --set "TARGET_HOSTNAME=${clone_name}"
         --set "PRIMARY_DOMAIN=${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}"
     )
+    if [[ "${COLOCATED_MODE}" == true ]]; then
+        common_args+=(--set "ENABLE_HOST_NGINX=false" --set "SSH_ALLOW_TCP_FORWARDING=local" --set "ENABLE_IP_FORWARDING=true")
+    fi
+
+    local conf_args=(
+        "${common_args[@]}"
+        --set "INITIAL_AUTH_METHOD=password"
+        --set "INITIAL_PRIVILEGE_ESCALATION=${priv_esc}"
+        --set "INITIAL_PASSWORD=${init_pass}"
+        --set "TARGET_ADMIN_USER=${VMWARE_TARGET_ADMIN_USER}"
+    )
+    "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${conf_args[@]}"
+
+    local verify_args=(
+        "${common_args[@]}"
+        --set "SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
+        --set "SSH_USER=${post_admin_user}"
+        --set "INITIAL_AUTH_METHOD=key"
+        --set "INITIAL_SSH_KEY_PATH=${privkey_path}"
+        --set "INITIAL_PRIVILEGE_ESCALATION=${verify_priv_esc}"
+        --set "TARGET_ADMIN_USER=${post_admin_user}"
+    )
+
+    local deploy_opts=(--config "${tmp_conf}")
+    if [[ "${CLEAN_MODE}" != "existing" ]]; then
+        deploy_opts+=(--reset-host-keys)
+    fi
 
     local status=0
     if [[ "${VERIFY_ONLY}" == true ]]; then
         "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
         "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
     else
-        "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" || status=$?
+        "${REPO_ROOT}/deploy.sh" "${deploy_opts[@]}" || status=$?
         if [[ "${status}" -eq 0 ]]; then
             "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
             "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
         fi
+    fi
+
+    if [[ "${status}" -eq 0 && "${VERIFY_REBOOT}" == true ]]; then
+        log_info "Rebooting '${clone_name}' to verify post-reboot persistence (fs.suid_dumpable=0, ufw, DoH egress, dnscrypt-proxy)..."
+        vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
+        if ! vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
+            status=1
+        else
+            local reboot_ip=""
+            if ! reboot_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${VMWARE_TARGET_SSH_PORT}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
+                status=1
+            else
+                "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}" --set "SERVER_IP=${reboot_ip}"
+                "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+            fi
+        fi
+    fi
+
+    if [[ "${status}" -eq 0 && "${VERIFY_LIVE}" == true ]]; then
+        log_info "Running external live probes on '${clone_name}' via verify-live-server.sh..."
+        "${_RUN_VMWARE_DIR}/verify-live-server.sh" --config "${tmp_conf}" || status=$?
     fi
 
     rm -f "${tmp_conf}"

@@ -111,8 +111,10 @@ TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
 # Recommended values: 2222, 5022, 52222
 TARGET_SSH_PORT=2222
 
-# Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes").
-# Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed.
+# Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes").
+# - "no" (default): strictly disables all TCP forwarding (standalone hardening).
+# - "local": permits local loopback forwarding (ssh -L) for admin tunnels while blocking reverse forwarding (ssh -R) via GatewayPorts=no / PermitTunnel=no.
+# - "yes": enables full TCP port forwarding (use only if explicitly required).
 SSH_ALLOW_TCP_FORWARDING="no"
 
 # System FQDN hostname.
@@ -162,6 +164,19 @@ RP_FILTER_MODE="auto"
 # Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP).
 # Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress)
 ALLOW_CLOUD_DNS_IP=""
+
+# Protect UFW from silent APT removal via /etc/apt/preferences.d/99-hardening-firewall (Pin-Priority: -1 on iptables-persistent/netfilter-persistent).
+# Keeps ufw eligible for security upgrades while failing loudly if any package tries to replace it.
+PROTECT_UFW_APT_PIN="true"
+
+# Fail2ban firewall banaction backend: "ufw" (default), "nftables-multiport", or "iptables-multiport".
+FAIL2BAN_BANACTION="ufw"
+
+# Conditional Fail2ban Nginx jails ([nginx-http-auth], [nginx-botsearch]):
+# - "auto" (default): enable only when ENABLE_HOST_NGINX="true".
+# - "false": disable Nginx jails and skip placeholder /var/log/nginx log files.
+# - "true": force-enable Nginx jails (e.g., when containerized proxy logs are mounted on host).
+FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 
 
 # ==============================================================================
