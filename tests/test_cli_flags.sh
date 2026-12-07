@@ -301,10 +301,10 @@ test_agent_scripts_cli_flags() {
     assert_match "SSH_ALLOW_TCP_FORWARDING=no" "${output}" "verify-live-server.sh --dry-run previews TCP forwarding probe"
     assert_match "deploy\.sh --config .* --verify" "${output}" "verify-live-server.sh --dry-run previews on-host verify"
 
-    local local_fwd_conf="${REPO_ROOT}/config/.tmp-live-dry-run.conf"
-    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
-        --output "${local_fwd_conf}" \
-        --set SSH_ALLOW_TCP_FORWARDING="local" > /dev/null
+    local local_fwd_conf
+    local_fwd_conf="$(mktemp /tmp/live-dry-run.XXXXXX)"
+    sed 's|^SSH_ALLOW_TCP_FORWARDING=.*|SSH_ALLOW_TCP_FORWARDING="local"|' \
+        "${REPO_ROOT}/config/server.conf.example" > "${local_fwd_conf}"
     code=0
     output="$("${live_script}" --config "${local_fwd_conf}" --dry-run 2>&1)" || code=$?
     rm -f "${local_fwd_conf}"
