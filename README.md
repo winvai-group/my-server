@@ -6,6 +6,21 @@ Production-grade, modular, and idempotent Bash automation suite for provisioning
 
 ---
 
+## Table of Contents
+
+- [1. Operating System Compatibility & Test Matrix](#1-operating-system-compatibility--test-matrix)
+- [2. Architecture & Modular Layout](#2-architecture--modular-layout)
+- [3. Configuration Management & Zero Magic Numbers](#3-configuration-management--zero-magic-numbers)
+- [4. Quick Start, Practical `*.conf` Examples & Execution Scenarios](#4-quick-start-practical-conf-examples--execution-scenarios)
+- [5. CLI Options Reference](#5-cli-options-reference)
+- [6. Atomic Backup & Rollback Subsystem](#6-atomic-backup--rollback-subsystem)
+- [7. Automated Verification Suite (`lib/verify.sh`)](#7-automated-verification-suite-libverifysh)
+- [8. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)](#8-verified-test-matrix-ubuntu-2404--2604-lts-vmware--docker-targets)
+- [9. Continuous Integration, DevSecOps & Developer Experience](#9-continuous-integration-devsecops--developer-experience)
+- [10. Dual-Branch Strategy & Release Governance](#10-dual-branch-strategy--release-governance)
+
+---
+
 ## 1. Operating System Compatibility & Test Matrix
 
 The project is engineered and validated **exclusively** for the following Ubuntu LTS releases:
@@ -50,7 +65,9 @@ linux-hardening-setup/
 │   ├── phase5_doh_nginx.sh           # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 egress block
 │   ├── phase5_nginx.sh               # Phase 5 (Nginx): Reverse proxy hardening, systemd sandbox, HTTP/2 auto-detect
 │   ├── phase6_audit.sh               # Phase 6: auditd rules, journald limits, Lynis, Restic backup
-│   └── verify.sh                     # Post-hardening compliance verification suite (12 security domains)
+│   ├── verify.sh                     # Post-hardening compliance verification orchestrator (12 security domains)
+│   ├── verify_network.sh             # Verification domain checks: sockets, sshd -T, UFW/APT pin, DoH UDP/TCP, Fail2ban
+│   └── verify_system.sh              # Verification domain checks: sysctl/apport, MAC, Nginx, auditd, Restic, IAM, hosts, Lynis
 ├── templates/
 │   ├── audit/                        # auditd rules templates
 │   ├── dnscrypt/                     # dnscrypt-proxy.toml template
@@ -101,7 +118,7 @@ linux-hardening-setup/
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes"). Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed. |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes"). - "no" (default): strictly disables all TCP forwarding (standalone hardening). - "local": permits local loopback forwarding (ssh -L) for admin tunnels while blocking reverse forwarding (ssh -R) via GatewayPorts=no / PermitTunnel=no. - "yes": enables full TCP port forwarding (use only if explicitly required). |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
 | `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with automatic deferral if an external listener already owns those ports). - "false": keep host nginx.service stopped and disabled so ports 80/443 remain free for containerized/external edge proxies, while UFW still opens 80/tcp and 443/tcp. |
@@ -112,6 +129,9 @@ linux-hardening-setup/
 | `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) for VPN, WireGuard, or container routing. Values: "false" (strict host), "true" (router / VPN host) |
 | `RP_FILTER_MODE` | `auto` | Reverse Path Filtering mode: - "strict": CIS Benchmark default (rp_filter = 1). Best for single-WAN servers. - "loose": (rp_filter = 2). Required for multi-homed / VMware / asymmetric routing. - "auto": Detects multi-homed interfaces automatically and sets loose mode if needed. |
 | `ALLOW_CLOUD_DNS_IP` | *(empty)* | Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP). Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress) |
+| `PROTECT_UFW_APT_PIN` | `true` | Protect UFW from silent APT removal via /etc/apt/preferences.d/99-hardening-firewall (Pin-Priority: -1 on iptables-persistent/netfilter-persistent). Keeps ufw eligible for security upgrades while failing loudly if any package tries to replace it. |
+| `FAIL2BAN_BANACTION` | `ufw` | Fail2ban firewall banaction backend: "ufw" (default), "nftables-multiport", or "iptables-multiport". |
+| `FAIL2BAN_ENABLE_NGINX_JAILS` | `auto` | Conditional Fail2ban Nginx jails ([nginx-http-auth], [nginx-botsearch]): - "auto" (default): enable only when ENABLE_HOST_NGINX="true". - "false": disable Nginx jails and skip placeholder /var/log/nginx log files. - "true": force-enable Nginx jails (e.g., when containerized proxy logs are mounted on host). |
 | `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Upstream DoH servers used by dnscrypt-proxy. Space-separated list of recognized server stamps (Quad9, Cloudflare, etc.). |
 | `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Static IP bootstrap resolvers used by dnscrypt-proxy to resolve initial DoH endpoints. Comma-separated list with port 53. |
 | `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | External DNS IP used by the post-hardening verification suite to verify WAN port 53 egress blocking. Must be an external IP outside of DOH_BOOTSTRAP_RESOLVERS and ALLOW_CLOUD_DNS_IP. |
@@ -131,7 +151,11 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (configurable sudo via `ALLOW_PASSWORDLESS_SUDO`, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
+  - `SSH_ALLOW_TCP_FORWARDING`: SSH TCP forwarding mode (`"no"` strict default, `"local"` for loopback `ssh -L` tunnels with `GatewayPorts no` and `PermitTunnel no`, or `"yes"`).
   - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy, `"false"` keeps ports `80`/`443` free for containerized/external edge proxies).
+  - `PROTECT_UFW_APT_PIN`: Deploys `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` on `iptables-persistent`/`netfilter-persistent`) so `ufw` cannot be silently uninstalled by APT.
+  - `FAIL2BAN_BANACTION`: Fail2ban ban backend (`"ufw"` default, `"nftables-multiport"`, or `"iptables-multiport"`), verified active before rendering `jail.local`.
+  - `FAIL2BAN_ENABLE_NGINX_JAILS`: Controls Fail2ban Nginx jails (`"auto"` enables only when `ENABLE_HOST_NGINX="true"`, `"false"` disables and skips placeholder logs, `"true"` forces enabled).
   - `PRIMARY_DOMAIN`: Primary domain served by Nginx HTTPS.
   - `NGINX_BACKEND_HOST`: Internal backend reverse proxy address (default: `127.0.0.1`).
   - `NGINX_BACKEND_PORT`: Internal application port (e.g., `8080`).
@@ -249,29 +273,33 @@ NGINX_BACKEND_PORT=8080
 - **Initial & repeat CD runs (same `.conf`)**: Zero interactive prompts. Initial run connects via key on port `22`; repeat CD runs automatically detect port `2222`, verify `sudo -n true` (`sudo_nopasswd`), and execute non-interactively.
 
 > [!NOTE]
-> **Container Hosts & External Edge Proxies**: When provisioning a host that runs Docker/containerized edge proxies (such as Traefik, Caddy, or Nginx containers binding ports `80`/`443`), set `ENABLE_HOST_NGINX="false"` and `ENABLE_IP_FORWARDING="true"` in your `*.conf` profile. UFW still allows `80/tcp` and `443/tcp`, `nginx.service` remains stopped and disabled, `net.ipv4.ip_forward=1` is preserved across repeat runs, and `lib/verify.sh` passes cleanly both before and after container deployment.
+> **Container Hosts & External Edge Proxies**: When provisioning a host that runs Docker/containerized edge proxies (such as Traefik, Caddy, or Nginx containers binding ports `80`/`443`), set `ENABLE_HOST_NGINX="false"` and `ENABLE_IP_FORWARDING="true"` in your `*.conf` profile. For SSH-tunneled admin workflows (e.g., reaching loopback dashboards via `ssh -L`), set `SSH_ALLOW_TCP_FORWARDING="local"`, which permits loopback forwarding while keeping reverse forwarding (`ssh -R`), external binding (`GatewayPorts no`), and L2/L3 tunneling (`PermitTunnel no`) strictly blocked. UFW still allows `80/tcp` and `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` automatically disables unused host Nginx jails, and `lib/verify.sh` passes cleanly both before and after container deployment.
 
-### Scenario A: Remote Deployment & Repeat CD (`deploy.sh` & `run-cd-deploy.sh`)
+### Scenario A: Remote Deployment, Repeat CD & Live Verification (`deploy.sh`, `run-cd-deploy.sh`, `verify-live-server.sh`)
 ```bash
 # 1. Initial provisioning OR repeat idempotent CD run (same *.conf file, zero edits)
 ./deploy.sh --config config/server.conf
 
-# 2. Dry-run validation (locally validates config, or with --local previews setup.sh)
+# 2. Non-destructive live-server verification (external SSH/forwarding probes + on-host --verify)
+make verify-live CD_CONFIG=config/server.conf
+make verify-live-dry-run CD_CONFIG=config/server.conf
+
+# 3. Dry-run validation (locally validates config, or with --local previews setup.sh)
 ./deploy.sh --config config/server.conf --local --dry-run
 
-# 3. Run 12-domain automated verification suite remotely (auto-detects port 2222 + key auth)
+# 4. Run 12-domain automated verification suite remotely (auto-detects port 2222 + key auth)
 ./deploy.sh --config config/server.conf --verify
 
-# 4. Re-run a single hardening phase remotely (e.g., Phase 2 OpenSSH or Phase 5 Nginx/DoH)
+# 5. Re-run a single hardening phase remotely (e.g., Phase 2 OpenSSH or Phase 5 Nginx/DoH)
 ./deploy.sh --config config/server.conf --phase 2
 
-# 5. Clear stale ~/.ssh/known_hosts entries after VPS OS reinstall before connecting
+# 6. Clear stale ~/.ssh/known_hosts entries after VPS OS reinstall before connecting
 ./deploy.sh --config config/server.conf --reset-host-keys
 
-# 6. Restore remote server from an atomic backup snapshot
+# 7. Restore remote server from an atomic backup snapshot
 ./deploy.sh --config config/server.conf --rollback /var/backups/hardening-20261202-120000.123
 
-# 7. Server-agnostic Continuous Delivery orchestrator (enforces Main Branch Gatekeeper)
+# 8. Server-agnostic Continuous Delivery orchestrator (enforces Main Branch Gatekeeper)
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
 .agents/scripts/run-cd-deploy.sh --config config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
@@ -344,19 +372,21 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 7. Automated Verification Suite (`lib/verify.sh`)
 
-Post-hardening compliance is automatically validated across 12 critical security domains using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
+Post-hardening compliance is automatically validated across 12 critical security domains (`lib/verify.sh`, `lib/verify_network.sh`, `lib/verify_system.sh`) using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
-2. **OpenSSH Configuration**: Verifies effective `sshd -T` flags (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowTcpForwarding`, `LogLevel VERBOSE`, and modern Kex/Ciphers/MACs via `00-hardening.conf`).
-3. **Host Firewall**: Verifies UFW active enforcement with default incoming deny (isolated `--phase 3` re-runs automatically preserve Phase 5 DoH port-53 egress rules when active).
-4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8 example.com`) are dropped on WAN.
-5. **Kernel Parameters**: Confirms `tcp_syncookies`, `kptr_restrict`, `bbr`, and `rp_filter`.
-6. **MAC Security**: Confirms AppArmor enabled/enforcing status.
+2. **OpenSSH Configuration**: Verifies the full effective `sshd -T` matrix (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `Port`, `AllowUsers`, `AllowTcpForwarding`, `GatewayPorts no`, `X11Forwarding no`, `AllowAgentForwarding no`, `PermitTunnel no`, `LogLevel VERBOSE`, and modern Kex/Ciphers/MACs via `00-hardening.conf`).
+3. **Host Firewall & APT Protection**: Verifies UFW `Status: active`, `Default: deny (incoming)`, absence of legacy port `22`, presence of `80/tcp`, `443/tcp`, and `${TARGET_SSH_PORT}/tcp`, `/etc/apt/preferences.d/99-hardening-firewall` (`PROTECT_UFW_APT_PIN`), and absence of `iptables-persistent` / `netfilter-persistent` (isolated `--phase 3` re-runs automatically preserve Phase 5 DoH port-53 egress rules when active).
+4. **Outgoing DoH & Egress Block**: Verifies that local DoH (`dig @127.0.0.1 example.com`) succeeds while external plaintext queries (`dig @8.8.8.8` over both UDP and TCP `+tcp`) are dropped on WAN.
+5. **Kernel Parameters & Core Dumps**: Confirms `tcp_syncookies`, `fs.suid_dumpable == 0` with `apport.service` inactive/masked/absent, `kernel.kptr_restrict == 2`, `kernel.dmesg_restrict == 1`, `kernel.yama.ptrace_scope >= 2`, `kernel.unprivileged_bpf_disabled == 1`, `fs.protected_fifos == 2`, `fs.protected_regular == 2`, and `bbr`.
+6. **MAC Security**: Confirms AppArmor enabled/enforcing status and `/dev/shm` mount flags (`nodev,nosuid,noexec`).
 7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS (or verifies `nginx.service` remains disabled when `ENABLE_HOST_NGINX="false"`, reporting `WARN` on host-Nginx checks so container-proxy hosts pass with 0 failures).
-8. **Fail2ban**: Validates jail status (`systemd` backend for `sshd`, file-based log monitoring for Nginx).
+8. **Fail2ban**: Validates `fail2ban.service`, `sshd` jail, active `banaction` backend consistency (`ufw` / `nftables-multiport` / `iptables-multiport`), recent logs/journal clean of action execution errors, and conditional Nginx jail state matching `ENABLE_HOST_NGINX` / `FAIL2BAN_ENABLE_NGINX_JAILS`.
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
 10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts).
-11. **Identity & Access Management (IAM)**: Validates administrator account existence, group membership, sudoers drop-in (`ALLOW_PASSWORDLESS_SUDO`), authorized SSH keys, and root baseline security.
-12. **Lynis Compliance Audit**: Automated quick security assessment.
+11. **Identity, Access Management (IAM) & Hostname**: Validates administrator account existence, group membership, sudoers drop-in (`ALLOW_PASSWORDLESS_SUDO`), authorized SSH keys, root baseline security (`umask 027`), `hostname -f == TARGET_HOSTNAME` with no concatenated IP tokens, and clean `127.0.1.1` `/etc/hosts` mapping.
+12. **Lynis Compliance Audit**: Automated quick security assessment using secure `mktemp` temporary files.
+
+For operator-side external verification safe against Fail2ban lockouts, run `make verify-live CD_CONFIG=<path/to/server.conf>` (`.agents/scripts/verify-live-server.sh`), which probes port 22 closure, `TARGET_SSH_PORT` banner, `root` rejection, admin key auth, functional `ssh -L` / `ssh -R` forwarding policy, and executes `./deploy.sh --config <path> --verify`.
 
 ---
 
@@ -398,7 +428,8 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — safely removes merged clean worktrees and deletes local feature branches. |
 | `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix, SemVer bump, and opens Release PR `develop -> main` (stops for human Merge Commit). |
 | `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 container smoke & unit tests. |
-| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix or CD deployment. |
+| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--verify-reboot] [--verify-live] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (with optional reboot persistence, live probes & co-located container profile) or CD deployment. |
+| `.agents/scripts/verify-live-server.sh` | `--config <path> [--dry-run]` (or `make verify-live CD_CONFIG=<path>`) — non-destructive external SSH/forwarding probes + on-host `deploy.sh --verify`. |
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — verifies `2/2 docker_smoke` + `2/2 real_host_e2e` PASS for active `code_tree_hash`. |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` on `develop`; tags on `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |

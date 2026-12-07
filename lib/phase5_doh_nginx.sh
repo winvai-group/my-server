@@ -12,6 +12,20 @@ source "${LIB_DIR}/common.sh"
 # shellcheck source=lib/phase5_nginx.sh
 source "${LIB_DIR}/phase5_nginx.sh"
 
+_PHASE5_TMP_DOH_DIR=""
+
+#######################################
+# Cleans up temporary dnscrypt-proxy download directory created in Phase 5.
+# Globals:
+#   _PHASE5_TMP_DOH_DIR (read/write)
+#######################################
+cleanup_phase5_tmp_doh_dir() {
+    if [[ -n "${_PHASE5_TMP_DOH_DIR:-}" && -d "${_PHASE5_TMP_DOH_DIR}" ]]; then
+        rm -rf "${_PHASE5_TMP_DOH_DIR}"
+        _PHASE5_TMP_DOH_DIR=""
+    fi
+}
+
 run_phase5_doh_nginx() {
     log_info "================================================================="
     log_info "PHASE 5: Outgoing DoH DNS, MAC, and Nginx Reverse Proxy"
@@ -42,8 +56,9 @@ run_phase5_doh_nginx() {
     # Upstream binary installation fallback if package is absent in current APT repositories
     if ! command -v dnscrypt-proxy &> /dev/null; then
         log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
-        local tmp_doh_dir="/tmp/dnscrypt-install-$$"
-        mkdir -p "${tmp_doh_dir}"
+        _PHASE5_TMP_DOH_DIR="$(mktemp -d /tmp/dnscrypt-install.XXXXXX)"
+        local tmp_doh_dir="${_PHASE5_TMP_DOH_DIR}"
+        trap cleanup_phase5_tmp_doh_dir RETURN EXIT
         local arch="x86_64"
         local expected_sha256="${DNSCRYPT_SHA256_X86_64}"
         case "$(uname -m)" in
@@ -115,10 +130,11 @@ EOF
                 systemctl daemon-reload
             fi
         else
-            rm -rf "${tmp_doh_dir}"
+            cleanup_phase5_tmp_doh_dir
             log_fatal "Failed to download upstream dnscrypt-proxy release from ${doh_url}"
         fi
-        rm -rf "${tmp_doh_dir}"
+        cleanup_phase5_tmp_doh_dir
+        trap - RETURN EXIT
     fi
 
     local dnscrypt_conf="/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
@@ -181,6 +197,20 @@ EOF
         systemctl daemon-reload
         systemctl restart dnscrypt-proxy.socket 2> /dev/null || true
     fi
+
+    # Ensure dnscrypt-proxy waits for network-online.target on reboot so DoH TLS bootstrap
+    # does not stall for 10+ seconds racing DHCP initialization
+    local dnscrypt_unit_dropin_dir="/etc/systemd/system/dnscrypt-proxy.service.d"
+    local dnscrypt_unit_dropin="${dnscrypt_unit_dropin_dir}/99-network-online.conf"
+    mkdir -p "${dnscrypt_unit_dropin_dir}"
+    backup_config_file "${dnscrypt_unit_dropin}"
+    cat << 'EOF' > "${dnscrypt_unit_dropin}"
+[Unit]
+After=network-online.target
+Wants=network-online.target
+EOF
+    chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_unit_dropin}"
+    systemctl daemon-reload 2> /dev/null || true
 
     # Disable dnscrypt-proxy-resolvconf.service if present to prevent systemctl invoke errors
     systemctl disable --now dnscrypt-proxy-resolvconf.service 2> /dev/null || true
@@ -253,7 +283,7 @@ EOF
     local fstab="/etc/fstab"
     backup_config_file "${fstab}"
     if ! grep -Eq '^[[:space:]]*tmpfs[[:space:]]+/dev/shm' "${fstab}"; then
-        echo -e "tmpfs\t/dev/shm\ttmpfs\tdefaults,nodev,nosuid,noexec\t0\t0" >> "${fstab}"
+        append_line_safely "${fstab}" $'tmpfs\t/dev/shm\ttmpfs\tdefaults,nodev,nosuid,noexec\t0\t0'
         log_info "Appended hardened /dev/shm mount options to ${fstab}."
     else
         sed -i -E 's|^[[:space:]]*tmpfs[[:space:]]+/dev/shm.*|tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0|' "${fstab}"

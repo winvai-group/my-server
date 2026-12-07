@@ -162,7 +162,7 @@ EOF
         chmod "${PERM_PUBLIC_CONFIG}" "/root/.bashrc"
     fi
     if ! grep -q "umask 027" "/root/.bashrc"; then
-        echo "umask 027" >> "/root/.bashrc"
+        append_line_safely "/root/.bashrc" "umask 027"
     fi
 
     local user_home
@@ -195,7 +195,7 @@ EOF
     if [[ -n "${pubkey_to_add}" ]]; then
         # Check if already present
         if ! grep -Fxq "${pubkey_to_add}" "${auth_keys}" 2> /dev/null; then
-            echo "${pubkey_to_add}" >> "${auth_keys}"
+            append_line_safely "${auth_keys}" "${pubkey_to_add}"
             log_info "Added designated SSH public key to ${auth_keys}."
         else
             log_info "Designated SSH public key already present in ${auth_keys}."
@@ -255,12 +255,76 @@ EOF
 
     local hosts_file="/etc/hosts"
     backup_config_file "${hosts_file}"
-
-    local short_hostname="${TARGET_HOSTNAME%%.*}"
-    if ! grep -q " ${TARGET_HOSTNAME}" "${hosts_file}"; then
-        echo "127.0.1.1 ${TARGET_HOSTNAME} ${short_hostname}" >> "${hosts_file}"
-        log_info "Appended ${TARGET_HOSTNAME} mapping to ${hosts_file}."
-    fi
+    update_hosts_file "${hosts_file}" "${TARGET_HOSTNAME}"
+    log_info "Updated ${hosts_file} mapping for ${TARGET_HOSTNAME}."
 
     log_success "Phase 1 IAM and Base Initialization complete."
+}
+
+#######################################
+# Safely updates a hosts file with a canonical 127.0.1.1 entry for the target
+# hostname, repairing concatenated '<ip><host>127.0.1.1 ...' lines and ensuring
+# trailing newlines prior to appending.
+# Arguments:
+#   Path to hosts file (e.g. /etc/hosts)
+#   Target hostname / FQDN
+#######################################
+update_hosts_file() {
+    local hosts_file="$1"
+    local target_hostname="$2"
+
+    if [[ -z "${target_hostname}" ]]; then
+        log_fatal "update_hosts_file requires a non-empty target hostname."
+    fi
+
+    local short_hostname="${target_hostname%%.*}"
+    local desired_line="127.0.1.1 ${target_hostname}"
+    if [[ -n "${short_hostname}" && "${short_hostname}" != "${target_hostname}" ]]; then
+        desired_line="127.0.1.1 ${target_hostname} ${short_hostname}"
+    fi
+
+    local hosts_dir
+    hosts_dir="$(dirname "${hosts_file}")"
+    if [[ ! -d "${hosts_dir}" ]]; then
+        mkdir -p "${hosts_dir}"
+    fi
+    if [[ ! -f "${hosts_file}" ]]; then
+        touch "${hosts_file}"
+    fi
+
+    local tmp_hosts
+    tmp_hosts="$(mktemp "${hosts_file}.XXXXXX")"
+    local replaced="false"
+    local line=""
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ ! "${line}" =~ ^[[:space:]]*# ]] \
+            && [[ ! "${line}" =~ ^[^#]*#.*127\.0\.1\.1 ]] \
+            && [[ "${line}" =~ ^([[:space:]]*[^#[:space:]].*[^[:space:]])[[:space:]]*(127\.0\.1\.1([[:space:]]+.*)?)$ ]]; then
+            local prefix_part="${BASH_REMATCH[1]}"
+            printf '%s\n' "${prefix_part}" >> "${tmp_hosts}"
+            if [[ "${replaced}" == "false" ]]; then
+                printf '%s\n' "${desired_line}" >> "${tmp_hosts}"
+                replaced="true"
+            fi
+            continue
+        fi
+
+        if [[ "${line}" =~ ^[[:space:]]*127\.0\.1\.1([[:space:]]+|$) ]]; then
+            if [[ "${replaced}" == "false" ]]; then
+                printf '%s\n' "${desired_line}" >> "${tmp_hosts}"
+                replaced="true"
+            fi
+            continue
+        fi
+
+        printf '%s\n' "${line}" >> "${tmp_hosts}"
+    done < "${hosts_file}"
+
+    cat "${tmp_hosts}" > "${hosts_file}"
+    rm -f "${tmp_hosts}"
+
+    if [[ "${replaced}" == "false" ]]; then
+        append_line_safely "${hosts_file}" "${desired_line}"
+    fi
 }

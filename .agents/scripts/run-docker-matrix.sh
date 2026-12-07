@@ -132,7 +132,7 @@ for target in "${TARGETS_TO_RUN[@]}"; do
         continue
     fi
 
-    test_cmd="set -euo pipefail; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && if command -v python3 >/dev/null 2>&1; then tests/run_tests.sh; else for m in tests/test_backup_timestamp.sh tests/test_iam_resolution.sh tests/test_port_conflict.sh tests/test_verify_checks.sh tests/test_dns_bootstrap.sh tests/test_template_rendering.sh tests/test_cli_flags.sh tests/test_deploy_repeat_run.sh tests/test_style_guide.sh; do bash \"\${m}\"; done; fi"
+    test_cmd="set -euo pipefail; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && if command -v python3 >/dev/null 2>&1; then tests/run_tests.sh; else for m in tests/test_backup_timestamp.sh tests/test_iam_resolution.sh tests/test_hosts_and_append.sh tests/test_port_conflict.sh tests/test_verify_checks.sh tests/test_dns_bootstrap.sh tests/test_template_rendering.sh tests/test_cli_flags.sh tests/test_deploy_repeat_run.sh tests/test_style_guide.sh; do bash \"\${m}\"; done; fi"
 
     if docker run --rm -v "${REPO_ROOT}:/work:ro" -w /work "${img}" bash -c "${test_cmd}"; then
         log_success "Target ${target} (${img}) PASSED docker_smoke validation!"

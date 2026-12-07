@@ -17,6 +17,10 @@ source "${REPO_ROOT}/lib/constants.sh"
 source "${REPO_ROOT}/lib/common.sh"
 # shellcheck source=lib/phase2_ssh.sh
 source "${REPO_ROOT}/lib/phase2_ssh.sh"
+# shellcheck source=lib/phase3_perimeter.sh
+source "${REPO_ROOT}/lib/phase3_perimeter.sh"
+# shellcheck source=lib/phase4_kernel.sh
+source "${REPO_ROOT}/lib/phase4_kernel.sh"
 # shellcheck source=lib/phase5_nginx.sh
 source "${REPO_ROOT}/lib/phase5_nginx.sh"
 
@@ -39,10 +43,56 @@ test_phase2_ssh_dropin_and_sanitization() {
     assert_match "Port 2222" "${content}" "00-hardening.conf sets custom TARGET_SSH_PORT"
     assert_match "PermitRootLogin no" "${content}" "00-hardening.conf enforces PermitRootLogin no"
     assert_match "AllowTcpForwarding no" "${content}" "00-hardening.conf enforces AllowTcpForwarding no"
+    assert_match "GatewayPorts no" "${content}" "00-hardening.conf enforces GatewayPorts no"
+    assert_match "PermitTunnel no" "${content}" "00-hardening.conf enforces PermitTunnel no"
     assert_match "LogLevel VERBOSE" "${content}" "00-hardening.conf enforces LogLevel VERBOSE"
     assert_match "KexAlgorithms " "${content}" "00-hardening.conf defines explicit KexAlgorithms"
     assert_match "Ciphers " "${content}" "00-hardening.conf defines explicit Ciphers"
     assert_match "MACs " "${content}" "00-hardening.conf defines explicit MACs"
+
+    # Granular SSH_ALLOW_TCP_FORWARDING='local' and 'yes' preserve GatewayPorts no & PermitTunnel no
+    SSH_ALLOW_TCP_FORWARDING="local"
+    render_ssh_hardening_dropin "${dropin}"
+    local content_local
+    content_local="$(< "${dropin}")"
+    assert_match "AllowTcpForwarding local" "${content_local}" "00-hardening.conf renders AllowTcpForwarding local"
+    assert_match "GatewayPorts no" "${content_local}" "00-hardening.conf enforces GatewayPorts no in local mode"
+    assert_match "PermitTunnel no" "${content_local}" "00-hardening.conf enforces PermitTunnel no in local mode"
+
+    SSH_ALLOW_TCP_FORWARDING="yes"
+    render_ssh_hardening_dropin "${dropin}"
+    local content_yes
+    content_yes="$(< "${dropin}")"
+    assert_match "AllowTcpForwarding yes" "${content_yes}" "00-hardening.conf renders AllowTcpForwarding yes"
+    assert_match "GatewayPorts no" "${content_yes}" "00-hardening.conf enforces GatewayPorts no in yes mode"
+    assert_match "PermitTunnel no" "${content_yes}" "00-hardening.conf enforces PermitTunnel no in yes mode"
+
+    # validate_config accepts no/local/yes and normalizes true/false, rejects invalid values
+    local pubkey_file="${sandbox}/test_key.pub"
+    echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${pubkey_file}"
+    local val_conf="${sandbox}/val.conf"
+    cp "${REPO_ROOT}/config/server.conf.example" "${val_conf}"
+    chmod "${PERM_SECURE_CONFIG}" "${val_conf}"
+    printf '\nTARGET_ADMIN_SSH_PUBKEY_FILE="%s"\n' "${pubkey_file}" >> "${val_conf}"
+
+    local rc=0
+    for fwd_val in no local yes true false; do
+        rc=0
+        (
+            load_config "${val_conf}" > /dev/null 2>&1
+            SSH_ALLOW_TCP_FORWARDING="${fwd_val}"
+            validate_config > /dev/null 2>&1
+        ) || rc=$?
+        assert_equals "0" "${rc}" "validate_config accepts SSH_ALLOW_TCP_FORWARDING='${fwd_val}'"
+    done
+
+    rc=0
+    (
+        load_config "${val_conf}" > /dev/null 2>&1
+        SSH_ALLOW_TCP_FORWARDING="remote"
+        validate_config > /dev/null 2>&1
+    ) || rc=$?
+    assert_equals "${EXIT_ERR_EXEC}" "${rc}" "validate_config rejects invalid SSH_ALLOW_TCP_FORWARDING='remote'"
 
     # Verify sanitize_sshd_directives neutralizes all PermitRootLogin permissive variants
     local cloud_init_conf="${sandbox}/50-cloud-init.conf"
@@ -156,16 +206,10 @@ test_fail2ban_and_nginx_templates() {
     # shellcheck disable=SC2064
     trap "cleanup_test_sandbox '${sandbox}'" EXIT
 
-    # Fail2ban jail.local.template check
+    # Fail2ban jail.local.template check (enabled and disabled Nginx jails + banaction)
     local jail_rendered="${sandbox}/jail.local"
-    sed -e "s|{{FAIL2BAN_BANTIME}}|3600|g" \
-        -e "s|{{FAIL2BAN_FINDTIME}}|600|g" \
-        -e "s|{{FAIL2BAN_MAXRETRY}}|5|g" \
-        -e "s|{{TARGET_SSH_PORT}}|2222|g" \
-        -e "s|{{PORT_HTTP}}|80|g" \
-        -e "s|{{PORT_HTTPS}}|443|g" \
-        -e "s|{{BANACTION}}|ufw|g" \
-        "${REPO_ROOT}/templates/fail2ban/jail.local.template" > "${jail_rendered}"
+    TARGET_SSH_PORT=2222
+    render_fail2ban_jail_local "${jail_rendered}" "ufw" "true"
 
     local nginx_jails
     nginx_jails="$(awk '/^\[nginx-/{flag=1} flag{print}' "${jail_rendered}")"
@@ -174,10 +218,123 @@ test_fail2ban_and_nginx_templates() {
     else
         log_test_pass "Fail2ban Nginx jails do not use systemd backend"
     fi
+    assert_match 'enabled[[:space:]]*=[[:space:]]*true' "${nginx_jails}" \
+        "Fail2ban Nginx jails render enabled = true when enabled"
+    assert_match 'banaction[[:space:]]*=[[:space:]]*ufw' "$(< "${jail_rendered}")" \
+        "Fail2ban jail.local renders banaction = ufw"
     assert_match 'logpath[[:space:]]*=[[:space:]]*%\(nginx_error_log\)s' "${nginx_jails}" \
         "Fail2ban nginx-http-auth monitors %(nginx_error_log)s"
     assert_match 'logpath[[:space:]]*=[[:space:]]*%\(nginx_access_log\)s' "${nginx_jails}" \
         "Fail2ban nginx-botsearch monitors %(nginx_access_log)s"
+
+    local jail_disabled="${sandbox}/jail_disabled.local"
+    render_fail2ban_jail_local "${jail_disabled}" "nftables-multiport" "false"
+    local nginx_jails_disabled
+    nginx_jails_disabled="$(awk '/^\[nginx-/{flag=1} flag{print}' "${jail_disabled}")"
+    assert_match 'banaction[[:space:]]*=[[:space:]]*nftables-multiport' "$(< "${jail_disabled}")" \
+        "Fail2ban jail.local renders banaction = nftables-multiport"
+    assert_match 'enabled[[:space:]]*=[[:space:]]*false' "${nginx_jails_disabled}" \
+        "Fail2ban Nginx jails render enabled = false when disabled"
+    if grep -q 'enabled[[:space:]]*=[[:space:]]*true' <<< "${nginx_jails_disabled}"; then
+        log_test_fail "Fail2ban disabled Nginx jails omit enabled = true" "Found enabled = true"
+    else
+        log_test_pass "Fail2ban disabled Nginx jails omit enabled = true"
+    fi
+
+    # resolve_fail2ban_nginx_enabled combinations
+    assert_equals "true" "$(FAIL2BAN_ENABLE_NGINX_JAILS=auto ENABLE_HOST_NGINX=true resolve_fail2ban_nginx_enabled)" \
+        "resolve_fail2ban_nginx_enabled(auto, host=true) returns true"
+    assert_equals "false" "$(FAIL2BAN_ENABLE_NGINX_JAILS=auto ENABLE_HOST_NGINX=false resolve_fail2ban_nginx_enabled)" \
+        "resolve_fail2ban_nginx_enabled(auto, host=false) returns false"
+    assert_equals "true" "$(FAIL2BAN_ENABLE_NGINX_JAILS=true ENABLE_HOST_NGINX=false resolve_fail2ban_nginx_enabled)" \
+        "resolve_fail2ban_nginx_enabled(true, host=false) returns true"
+    assert_equals "false" "$(FAIL2BAN_ENABLE_NGINX_JAILS=false ENABLE_HOST_NGINX=true resolve_fail2ban_nginx_enabled)" \
+        "resolve_fail2ban_nginx_enabled(false, host=true) returns false"
+
+    # deploy_ufw_apt_pin and verify_fail2ban_banaction_ready
+    local pin_file="${sandbox}/99-hardening-firewall"
+    APT_UFW_PIN_FILE="${pin_file}" PROTECT_UFW_APT_PIN="true" BACKUP_BASE_DIR="${sandbox}/backups" deploy_ufw_apt_pin > /dev/null 2>&1
+    assert_file_exists "${pin_file}" "deploy_ufw_apt_pin creates APT preference file when enabled"
+    assert_match 'Pin-Priority: -1' "$(< "${pin_file}")" "APT preference file pins conflicting packages at -1"
+    APT_UFW_PIN_FILE="${pin_file}" PROTECT_UFW_APT_PIN="false" BACKUP_BASE_DIR="${sandbox}/backups" deploy_ufw_apt_pin > /dev/null 2>&1
+    if [[ ! -f "${pin_file}" ]]; then
+        log_test_pass "deploy_ufw_apt_pin removes APT preference file when disabled"
+    else
+        log_test_fail "deploy_ufw_apt_pin removes APT preference file when disabled" "File still exists"
+    fi
+
+    local f2b_mock_bin="${sandbox}/f2b_bin"
+    local action_dir="${sandbox}/action.d"
+    mkdir -p "${f2b_mock_bin}" "${action_dir}"
+    cat << 'EOF' > "${f2b_mock_bin}/ufw"
+#!/bin/bash
+echo "Status: inactive"
+EOF
+    cat << 'EOF' > "${f2b_mock_bin}/nft"
+#!/bin/bash
+exit 0
+EOF
+    chmod +x "${f2b_mock_bin}"/*
+    local rc_f2b=0
+    (
+        PATH="${f2b_mock_bin}:/bin:/usr/bin"
+        verify_fail2ban_banaction_ready "ufw"
+    ) > /dev/null 2>&1 || rc_f2b=$?
+    assert_equals "${EXIT_ERR_EXEC}" "${rc_f2b}" \
+        "verify_fail2ban_banaction_ready aborts when banaction=ufw but ufw is inactive"
+
+    touch "${action_dir}/nftables.conf"
+    rc_f2b=0
+    (
+        PATH="${f2b_mock_bin}:/bin:/usr/bin"
+        FAIL2BAN_ACTION_DIR="${action_dir}"
+        verify_fail2ban_banaction_ready "nftables-multiport"
+    ) > /dev/null 2>&1 || rc_f2b=$?
+    assert_equals "0" "${rc_f2b}" \
+        "verify_fail2ban_banaction_ready passes for nftables-multiport when nft and nftables.conf exist"
+
+    # should_preserve_doh_egress detects '53/udp on eth0 DENY OUT' even when dnscrypt-proxy is inactive
+    cat << 'EOF' > "${f2b_mock_bin}/ufw"
+#!/bin/bash
+echo "Status: active"
+echo "53/udp on eth0             DENY OUT    Anywhere"
+EOF
+    cat << 'EOF' > "${f2b_mock_bin}/systemctl"
+#!/bin/bash
+exit 3
+EOF
+    chmod +x "${f2b_mock_bin}/ufw" "${f2b_mock_bin}/systemctl"
+    local rc_doh_preserve=0
+    (
+        PATH="${f2b_mock_bin}:/bin:/usr/bin"
+        should_preserve_doh_egress
+    ) || rc_doh_preserve=$?
+    assert_equals "0" "${rc_doh_preserve}" \
+        "should_preserve_doh_egress detects interface-scoped '53/udp on eth0 DENY OUT' rules"
+
+    # Phase 4 apport & coredump limit rendering
+    local apport_file="${sandbox}/apport"
+    local coredump_file="${sandbox}/99-hardening-coredump.conf"
+    local systemctl_log="${sandbox}/systemctl_calls.log"
+    printf 'enabled=1\n' > "${apport_file}"
+    : > "${systemctl_log}"
+    cat << EOF > "${f2b_mock_bin}/systemctl"
+#!/bin/bash
+printf '%s\n' "\$*" >> "${systemctl_log}"
+exit 0
+EOF
+    chmod +x "${f2b_mock_bin}/systemctl"
+    (
+        PATH="${f2b_mock_bin}:/bin:/usr/bin"
+        APPORT_DEFAULT_FILE="${apport_file}"
+        COREDUMP_LIMITS_FILE="${coredump_file}"
+        BACKUP_BASE_DIR="${sandbox}/backups"
+        disable_apport_and_coredumps > /dev/null 2>&1
+    )
+    assert_match '^enabled=0$' "$(< "${apport_file}")" "disable_apport_and_coredumps sets enabled=0 in apport config"
+    assert_match '^\* hard core 0$' "$(< "${coredump_file}")" "disable_apport_and_coredumps writes CIS '* hard core 0' limit"
+    assert_match 'stop apport\.service' "$(< "${systemctl_log}")" "disable_apport_and_coredumps stops apport.service unconditionally (SysV-safe)"
+    assert_match 'mask apport\.service' "$(< "${systemctl_log}")" "disable_apport_and_coredumps masks apport.service and timers"
 
     # Nginx global 99-hardening.conf.template check
     local nginx_global="${sandbox}/99-hardening.conf"

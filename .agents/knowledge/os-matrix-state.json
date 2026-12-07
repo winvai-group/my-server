@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-02T13:22:58Z",
-  "commit_sha": "880a890d7e81c385aa4a9b2d6946674e51ed1852",
-  "code_tree_hash": "6b91da4729cee155422709545f5f72032c45cc747dd9fa00a4c4d650fc5a1e94",
+  "last_updated": "2026-12-07T16:48:38Z",
+  "commit_sha": "152db567a0ca37f98a34c20fd605f074e0c442e8",
+  "code_tree_hash": "8d3bab3b0ec6bdcbe28da22b9df10401e49ea908b6cfcf48190ccfd5d096bcdf",
   "targets": {
     "ubuntu-24.04": {
       "family": "debian",
@@ -16,8 +16,8 @@
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-02T13:13:30Z",
-        "code_tree_hash": "6b91da4729cee155422709545f5f72032c45cc747dd9fa00a4c4d650fc5a1e94",
+        "last_run": "2026-12-07T16:01:34Z",
+        "code_tree_hash": "8d3bab3b0ec6bdcbe28da22b9df10401e49ea908b6cfcf48190ccfd5d096bcdf",
         "details": "VMware E2E deploy + verify passed on clone-test-u2404ser64b"
       }
     },
@@ -34,8 +34,8 @@
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-02T13:22:58Z",
-        "code_tree_hash": "6b91da4729cee155422709545f5f72032c45cc747dd9fa00a4c4d650fc5a1e94",
+        "last_run": "2026-12-07T16:48:38Z",
+        "code_tree_hash": "8d3bab3b0ec6bdcbe28da22b9df10401e49ea908b6cfcf48190ccfd5d096bcdf",
         "details": "VMware E2E deploy + verify passed on clone-test-u2604ser64b"
       }
     }

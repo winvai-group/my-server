@@ -240,7 +240,7 @@ cmd_check() {
                 deploy.sh setup.sh lib/*.sh tests/*.sh \
                 .agents/scripts/*.sh .agents/scripts/lib/*.sh \
                 .agents/hooks/*.sh .agents/hooks/git-hooks/* \
-                | xargs -0 -P "$(nproc 2> /dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
+                | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
         )
     else
         log_warn "shellcheck not installed locally; skipping shellcheck step."
