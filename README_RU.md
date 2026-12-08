@@ -80,6 +80,8 @@ linux-hardening-setup/
 │   ├── framework.sh                  # Общий каркас проверок и assert-функций
 │   └── run_tests.sh                  # Главный запускатор всех модулей (test_*.sh)
 ├── docs/
+│   ├── COLOCATED_CONTAINERS.md       # Руководство по совмещённому хостингу Docker / Supabase (EN)
+│   ├── COLOCATED_CONTAINERS_RU.md    # Руководство по совмещённому хостингу контейнеров (RU)
 │   └── adr/                          # Архитектурные решения (ADR 0001, 0002)
 ├── .agents/                          # Автоматизация, правила, хуки, навыки и база знаний
 │   ├── AGENTS.md                     # Спецификация каталога .agents
@@ -113,20 +115,20 @@ linux-hardening-setup/
 | `SUDO_PASSWORD` | *(пусто)* | Пароль sudo/root для INITIAL_USER (при INITIAL_PRIVILEGE_ESCALATION="sudo_password"). Рекомендация: оставьте пустым для интерактивного запроса или повторного использования INITIAL_PASSWORD. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
 | `TARGET_ADMIN_USER` | `secadmin` | Выделенная непривилегированная учётная запись администратора с правами sudo. Вход под root по SSH будет полностью отключён. |
-| `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем); используйте "true" только для полностью автоматизированного CD без ввода пароля. |
-| `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false". Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
+| `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем). Защита от блокировки (ensure_sudo_anti_lockout): если создаётся новая учётная запись с пустым TARGET_ADMIN_PASSWORD_HASH (статус L/LK/NP), развёртывание намеренно прервётся при "false" до отключения root в Фазе 2. Для автоматизации задайте "true" (только вход по SSH-ключу), укажите хэш или переиспользуйте существующего INITIAL_USER с паролем. |
+| `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false" для прохождения ensure_sudo_anti_lockout(). Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(пусто)* | Строка публичного ключа Ed25519 или RSA для авторизации TARGET_ADMIN_USER. Оставьте пустым, если используется TARGET_ADMIN_SSH_PUBKEY_FILE. Пример: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation". |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Путь к файлу публичного SSH-ключа на локальной рабочей станции (используется, если TARGET_ADMIN_SSH_PUBKEY не задан). |
 | `TARGET_SSH_PORT` | `2222` | Целевой нестандартный порт прослушивания OpenSSH после харденинга. НЕ должен быть 22, 80, 443 или в эфемерном диапазоне (32768-60999). Рекомендуется: 2222, 5022, 52222. |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Режим перенаправления TCP-портов через SSH (AllowTcpForwarding: "no", "local" или "yes"). По умолчанию "no" полностью запрещает туннелирование; "local" разрешает локальный проброс (ssh -L) при блокировке обратного (ssh -R) через GatewayPorts=no / PermitTunnel=no; "yes" включает полное перенаправление. |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Режим перенаправления TCP-портов через SSH (AllowTcpForwarding: "no", "local" или "yes"). По умолчанию "no" полностью запрещает туннелирование; "local" рекомендуется для совмещённых Docker/Supabase-стеков (например, Supabase Studio MCP в режиме MCP_MODE="ssh-tunnel" на 127.0.0.1) — разрешает локальный проброс (ssh -L), сохраняя GatewayPorts=no и PermitTunnel=no (блокировка обратного проброса ssh -R); "yes" включает полное перенаправление. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | Системное полное доменное имя хоста (FQDN). Примеры: "web01.example.com", "gateway.infra.internal". |
 | `TARGET_TIMEZONE` | `UTC` | Системный часовой пояс (для согласованности логов строго рекомендуется "UTC"). |
-| `ENABLE_HOST_NGINX` | `true` | Включить хостовый реверс-прокси Nginx на портах 80/443: "true" (по умолчанию: установить, настроить харденинг и запустить nginx.service с автоотсрочкой при занятых портах) или "false" (остановить и отключить nginx.service, оставив порты 80/443 свободными для контейнерных/внешних прокси при открытых правилах UFW). |
+| `ENABLE_HOST_NGINX` | `true` | Включить хостовый реверс-прокси Nginx на портах 80/443: "true" (по умолчанию: установить, настроить харденинг и запустить nginx.service с защитой от конфликтов портов) или "false" (рекомендуется для совмещённых контейнерных edge-прокси, например Nginx-контейнера Supabase Stack: отключает nginx.service и оставляет порты 80/443 свободными при разрешённых правилах UFW 80/tcp и 443/tcp). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Основное доменное имя, обслуживаемое Nginx по HTTPS. Пример: "app.example.com". |
 | `ADDITIONAL_DOMAINS` | *(пусто)* | Дополнительные домены или поддомены через пробел (необязательно). Пример: "api.example.com static.example.com". |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Внутренний адрес бэкенда, на который Nginx проксирует запросы. ДОЛЖЕН быть loopback или внутренним интерфейсом. |
 | `NGINX_BACKEND_PORT` | `8080` | Внутренний TCP-порт прослушивания бэкенда. Пример: 8080 (Node.js, Go, Python или Docker). |
-| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) для VPN, WireGuard или маршрутизации контейнеров. Значения: "false" (строгий хост), "true" (маршрутизатор / VPN). |
+| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) в /etc/sysctl.d/99-zz-hardening.conf: "false" (строгий автономный хост) или "true" (обязательно для bridge-сетей Docker, изоляции DOCKER-USER, VPN/WireGuard и контейнеров Supabase). Важно о порядке загрузки: файл 99-zz-hardening.conf применяется после 99-supabase-stack.conf (и большинства 99-*.conf) и при "false" перезапишет net.ipv4.ip_forward в 0 при перезагрузке или вызове systemd-sysctl. |
 | `RP_FILTER_MODE` | `auto` | Режим Reverse Path Filtering: "strict" (CIS Benchmark, rp_filter=1 для single-WAN), "loose" (rp_filter=2 для multi-homed / VMware / асимметричной маршрутизации), "auto" (автовыбор). |
 | `ALLOW_CLOUD_DNS_IP` | *(пусто)* | Необязательный IP облачного DNS/метаданных для разрешения исходящего plaintext DNS (для AWS/GCP), например "169.254.169.254" или "169.254.169.253" (оставьте пустым для строгой блокировки). |
 | `PROTECT_UFW_APT_PIN` | `true` | Защита UFW от тихого удаления через APT (/etc/apt/preferences.d/99-hardening-firewall с Pin-Priority: -1 для iptables-persistent и netfilter-persistent). Сохраняет обновления безопасности ufw и вызывает явную ошибку APT при попытке установки конфликтующих пакетов. |
@@ -150,9 +152,11 @@ linux-hardening-setup/
   - `INITIAL_USER`: Пользователь для первичного подключения (`ubuntu`, `root` или существующий sudo-администратор).
   - `INITIAL_AUTH_METHOD`: Метод аутентификации (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (настраиваемый sudo через `ALLOW_PASSWORDLESS_SUDO`, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`). Как удаленный деплой (`deploy.sh`), так и локальная установка (`setup.sh`) строго соблюдают это правило разрешения.
+  - `ALLOW_PASSWORDLESS_SUDO` и `TARGET_ADMIN_PASSWORD_HASH`: В `lib/phase1_iam.sh` проверка `ensure_sudo_anti_lockout()` намеренно прерывает развёртывание при `ALLOW_PASSWORDLESS_SUDO="false"`, если `TARGET_ADMIN_USER` — свежесозданная учётная запись с пустым `TARGET_ADMIN_PASSWORD_HASH` (заблокированный/пустой пароль `L`/`LK`/`NP`), предотвращая необратимую потерю `sudo` после отключения `root` в Фазе 2. Для автоматических прогонов укажите `ALLOW_PASSWORDLESS_SUDO="true"` (вход только по SSH-ключу), задайте хэш SHA-512/yescrypt в `TARGET_ADMIN_PASSWORD_HASH` либо переиспользуйте существующего sudo-пользователя `INITIAL_USER` с паролем.
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
-  - `SSH_ALLOW_TCP_FORWARDING`: Режим перенаправления TCP через SSH (`"no"` строгий режим по умолчанию, `"local"` для локальных туннелей `ssh -L` с `GatewayPorts no` и `PermitTunnel no`, либо `"yes"`).
-  - `ENABLE_HOST_NGINX`: Переключатель хостового `nginx.service` (`"true"` по умолчанию — автономный веб-прокси, `"false"` — оставляет порты `80`/`443` свободными для контейнерных/внешних прокси).
+  - `SSH_ALLOW_TCP_FORWARDING`: Записывается в `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` — строгий автономный режим по умолчанию; `"local"` — рекомендуется для совмещённых стеков Docker/Supabase, где шлюзы вроде Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"` слушают только `127.0.0.1`: разрешает клиентский `ssh -L`, сохраняя `GatewayPorts no` и `PermitTunnel no` для блокировки обратного проброса `ssh -R`; либо `"yes"`).
+  - `ENABLE_HOST_NGINX`: Переключатель хостового `nginx.service` (`"true"` по умолчанию — автономный веб-прокси с защитой от конфликтов портов; `"false"` — останавливает и отключает `nginx.service`, оставляя порты `80`/`443` свободными для контейнерных edge-прокси вроде Nginx-контейнера Supabase Stack при открытых правилах UFW `80/tcp` и `443/tcp`).
+  - `ENABLE_IP_FORWARDING`: Записывается в `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` по умолчанию для строгого хоста, `"true"` — обязательно для bridge-сетей Docker, изоляции периметра `DOCKER-USER` и VPN). Поскольку `99-zz-hardening.conf` сортируется лексикографически **после** `/etc/sysctl.d/99-supabase-stack.conf` и большинства сторонних `99-*.conf`, значение `"false"` перезапишет `net.ipv4.ip_forward` обратно в `0` при вызове `systemd-sysctl` или перезагрузке.
   - `PROTECT_UFW_APT_PIN`: Развёртывает `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` для `iptables-persistent`/`netfilter-persistent`), защищая `ufw` от тихого удаления через APT.
   - `FAIL2BAN_BANACTION`: Бэкенд блокировки Fail2ban (`"ufw"` по умолчанию, `"nftables-multiport"` или `"iptables-multiport"`), проверяется на активность до генерации `jail.local`.
   - `FAIL2BAN_ENABLE_NGINX_JAILS`: Управление джейлами Nginx в Fail2ban (`"auto"` — включаются только при `ENABLE_HOST_NGINX="true"`, `"false"` — отключаются без создания заглушек логов, `"true"` — принудительно включены).
@@ -272,8 +276,41 @@ NGINX_BACKEND_PORT=8080
 ```
 - **Первичный и повторные запуски CD (тот же `.conf`)**: полностью без интерактивного ввода. Первичный запуск подключается по ключу на порт `22`; повторные автоматически определяют порт `2222`, проверяют `sudo -n true` (`sudo_nopasswd`) и применяют обновления.
 
-> [!NOTE]
-> **Хосты с контейнерами и внешними edge-прокси**: При настройке сервера под Docker-стеки с собственным edge-прокси на портах `80`/`443` (Traefik, Caddy, контейнерный Nginx и т. п.) укажите в `*.conf` параметры `ENABLE_HOST_NGINX="false"` и `ENABLE_IP_FORWARDING="true"`. Для администрирования через SSH-туннели (например, доступ к локальным панелям через `ssh -L`) задайте `SSH_ALLOW_TCP_FORWARDING="local"` — это разрешит локальный loopback-проброс, сохраняя строгую блокировку обратного проброса (`ssh -R`), внешнего биндинга (`GatewayPorts no`) и L2/L3-туннелей (`PermitTunnel no`). При этом UFW по-прежнему открывает `80/tcp` и `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` отключает неиспользуемые Nginx-джейлы, а `lib/verify.sh` успешно проходит как до, так и после запуска контейнеров.
+#### Сценарий 3: Совмещённый хостинг контейнеров / Docker / Supabase Stack (`--colocated`)
+Подробное обоснование параметров, разбор защиты от блокировки `sudo` и команды проверки вынесены в [docs/COLOCATED_CONTAINERS_RU.md](docs/COLOCATED_CONTAINERS_RU.md) ([English](docs/COLOCATED_CONTAINERS.md)).
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="root"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="none"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="true"          # Либо "false" + TARGET_ADMIN_PASSWORD_HASH / существующий INITIAL_USER с паролем
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="local"        # Разрешает ssh -L для шлюзов на 127.0.0.1 (например, MCP_MODE="ssh-tunnel"); GatewayPorts=no и PermitTunnel=no сохраняются
+TARGET_HOSTNAME="stack01.example.com"
+TARGET_TIMEZONE="UTC"
+
+ENABLE_HOST_NGINX="false"               # Отключает хостовый nginx.service, освобождая порты 80/443 для контейнерного Nginx/Traefik при открытом UFW (80/tcp, 443/tcp)
+ENABLE_IP_FORWARDING="true"             # Сохраняет net.ipv4.ip_forward=1 в /etc/sysctl.d/99-zz-hardening.conf (сортируется после 99-supabase-stack.conf)
+FAIL2BAN_ENABLE_NGINX_JAILS="auto"
+```
+- **Почему эти четыре параметра критичны в связке**:
+  - `SSH_ALLOW_TCP_FORWARDING="local"` открывает клиентский проброс (`ssh -L`) к локально привязанным сервисам (например, Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"` на `127.0.0.1`), сохраняя `GatewayPorts no` и `PermitTunnel no` в `/etc/ssh/sshd_config.d/00-hardening.conf`.
+  - `ENABLE_IP_FORWARDING="true"` гарантирует сохранность bridge-сетей Docker и периметра `DOCKER-USER` после перезапуска `systemd-sysctl` или перезагрузки (`99-zz-hardening.conf` применяется **после** `/etc/sysctl.d/99-supabase-stack.conf` и сбросил бы `ip_forward` в `0` при `"false"`).
+  - `ENABLE_HOST_NGINX="false"` оставляет порты `80`/`443` свободными для контейнерного edge-прокси (например, Nginx-контейнера Supabase Stack) с защитой от конфликтов портов, UFW открывает `80/tcp` и `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` отключает неиспользуемые Nginx-джейлы, а `lib/verify.sh` завершается с `0` ошибок.
+  - `ALLOW_PASSWORDLESS_SUDO` / `TARGET_ADMIN_PASSWORD_HASH`: на свежем сервере, где `TARGET_ADMIN_USER` создаётся с пустым хэшем (`L`/`LK`/`NP`), `ensure_sudo_anti_lockout()` прервёт установку при `ALLOW_PASSWORDLESS_SUDO="false"`. Для неинтерактивных перезапусков выберите `ALLOW_PASSWORDLESS_SUDO="true"` (по SSH-ключу), укажите `TARGET_ADMIN_PASSWORD_HASH` или переиспользуйте `INITIAL_USER` с паролем.
 
 ### Сценарий A: Удалённое развёртывание, повторный CD и live-верификация (`deploy.sh`, `run-cd-deploy.sh`, `verify-live-server.sh`)
 ```bash
@@ -393,8 +430,8 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 | ID цели | Клон VMware | ОС | Служба SSH | Фаервол и MAC | Контур верификации |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone и `--colocated`) |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone и `--colocated`) |
 | **CD-сервер** | Любой сервер по `*.conf` (VPS / bare-metal / VM) или `clone-dev-u2604ser64b` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Пострелизная доставка (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
 
 > [!NOTE]

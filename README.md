@@ -80,6 +80,8 @@ linux-hardening-setup/
 │   ├── framework.sh                  # Shared assertion & test harness
 │   └── run_tests.sh                  # Master test suite runner (test_*.sh)
 ├── docs/
+│   ├── COLOCATED_CONTAINERS.md       # Co-located Docker / Supabase Stack hosting profile guide
+│   ├── COLOCATED_CONTAINERS_RU.md    # Co-located container profile guide (Russian)
 │   └── adr/                          # Architecture Decision Records (0001, 0002)
 ├── .agents/                          # Agent governance, hooks, skills, knowledge & automation
 │   ├── AGENTS.md                     # Agent directory specification
@@ -113,20 +115,20 @@ linux-hardening-setup/
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
 | `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo. Root login will be completely disabled. |
-| `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required (or ensure TARGET_ADMIN_USER has an interactive password configured). |
-| `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
+| `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Anti-lockout note (lib/phase1_iam.sh -> ensure_sudo_anti_lockout()): if TARGET_ADMIN_USER is a newly created account with an empty TARGET_ADMIN_PASSWORD_HASH (locked/empty status L/LK/NP) and ALLOW_PASSWORDLESS_SUDO="false", deployment intentionally aborts before Phase 2 disables root login. For automated CD / co-located stacks, either set "true" (SSH key auth only), provide TARGET_ADMIN_PASSWORD_HASH, or reuse an existing sudo-enabled INITIAL_USER with a password. |
+| `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so ensure_sudo_anti_lockout() passes. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes"). - "no" (default): strictly disables all TCP forwarding (standalone hardening). - "local": permits local loopback forwarding (ssh -L) for admin tunnels while blocking reverse forwarding (ssh -R) via GatewayPorts=no / PermitTunnel=no. - "yes": enables full TCP port forwarding (use only if explicitly required). |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes"). - "no" (default): strictly disables all TCP forwarding (standalone hardening). - "local": recommended for co-located Docker/Supabase stacks (e.g., Supabase Studio MCP under MCP_MODE="ssh-tunnel" bound to 127.0.0.1); permits client-initiated local loopback forwarding (ssh -L) while keeping GatewayPorts no and PermitTunnel no (blocking reverse/exposed ssh -R forwarding). - "yes": enables full TCP port forwarding (use only if explicitly required). |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
-| `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with automatic deferral if an external listener already owns those ports). - "false": keep host nginx.service stopped and disabled so ports 80/443 remain free for containerized/external edge proxies, while UFW still opens 80/tcp and 443/tcp. |
+| `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with host-neutral port-conflict protection if an external listener already owns those ports). - "false": recommended for co-located containerized edge proxies (e.g., Supabase Stack Nginx container); keeps host nginx.service stopped and disabled so ports 80/443 remain free while UFW still permits inbound 80/tcp and 443/tcp. |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
 | `ADDITIONAL_DOMAINS` | *(empty)* | Additional space-separated domains or subdomains (optional). Example: "api.example.com static.example.com" |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Internal backend host to which Nginx forwards reverse-proxied requests. MUST be loopback or internal interface. |
 | `NGINX_BACKEND_PORT` | `8080` | Internal backend listening TCP port. Example: 8080 (Node.js, Go, Python, or Docker backend) |
-| `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) for VPN, WireGuard, or container routing. Values: "false" (strict host), "true" (router / VPN host) |
+| `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) in /etc/sysctl.d/99-zz-hardening.conf. Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, VPN/WireGuard, and co-located Supabase containers). Load-order caveat: 99-zz-hardening.conf sorts after /etc/sysctl.d/99-supabase-stack.conf (and most 99-*.conf files); if set to "false", systemd-sysctl reloads or reboots will overwrite net.ipv4.ip_forward back to 0. |
 | `RP_FILTER_MODE` | `auto` | Reverse Path Filtering mode: - "strict": CIS Benchmark default (rp_filter = 1). Best for single-WAN servers. - "loose": (rp_filter = 2). Required for multi-homed / VMware / asymmetric routing. - "auto": Detects multi-homed interfaces automatically and sets loose mode if needed. |
 | `ALLOW_CLOUD_DNS_IP` | *(empty)* | Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP). Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress) |
 | `PROTECT_UFW_APT_PIN` | `true` | Protect UFW from silent APT removal via /etc/apt/preferences.d/99-hardening-firewall (Pin-Priority: -1 on iptables-persistent/netfilter-persistent). Keeps ufw eligible for security upgrades while failing loudly if any package tries to replace it. |
@@ -150,9 +152,11 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `INITIAL_USER`: Initial access username (`ubuntu`, `root`, or existing sudo account).
   - `INITIAL_AUTH_METHOD`: Authentication type (`key`, `password`, `key_with_passphrase`).
   - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (configurable sudo via `ALLOW_PASSWORDLESS_SUDO`, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
+  - `ALLOW_PASSWORDLESS_SUDO` & `TARGET_ADMIN_PASSWORD_HASH`: In `lib/phase1_iam.sh`, `ensure_sudo_anti_lockout()` intentionally aborts deployment if `ALLOW_PASSWORDLESS_SUDO="false"` while `TARGET_ADMIN_USER` is a newly created account with an empty `TARGET_ADMIN_PASSWORD_HASH` (locked/empty status `L`/`LK`/`NP`), preventing permanent `sudo` lockout once Phase 2 disables root login. For automated deployments and re-runs, either set `ALLOW_PASSWORDLESS_SUDO="true"` (with SSH key authentication only), provide a SHA-512/yescrypt hash in `TARGET_ADMIN_PASSWORD_HASH`, or reuse an existing sudo-enabled `INITIAL_USER` that already has a password.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
-  - `SSH_ALLOW_TCP_FORWARDING`: SSH TCP forwarding mode (`"no"` strict default, `"local"` for loopback `ssh -L` tunnels with `GatewayPorts no` and `PermitTunnel no`, or `"yes"`).
-  - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy, `"false"` keeps ports `80`/`443` free for containerized/external edge proxies).
+  - `SSH_ALLOW_TCP_FORWARDING`: Rendered into `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` strict standalone default, `"local"` recommended for co-located Docker/Supabase stacks where admin gateways such as Supabase Studio MCP under `MCP_MODE="ssh-tunnel"` bind strictly to `127.0.0.1` — permits client `ssh -L` tunnels while keeping `GatewayPorts no` and `PermitTunnel no` to block reverse `ssh -R` forwarding — or `"yes"`).
+  - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy with host-neutral port-conflict protection, `"false"` leaves host `nginx.service` stopped and disabled so ports `80`/`443` remain free for containerized edge proxies such as Supabase Stack's Nginx container while UFW still permits inbound `80/tcp` and `443/tcp`).
+  - `ENABLE_IP_FORWARDING`: Written to `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` strict host default, `"true"` required for Docker bridge networking, `DOCKER-USER` perimeter isolation, and VPNs). Because `99-zz-hardening.conf` sorts lexicographically **after** `/etc/sysctl.d/99-supabase-stack.conf` and most third-party `99-*.conf` files, leaving it `"false"` overwrites `net.ipv4.ip_forward` back to `0` on `systemd-sysctl` reload or reboot.
   - `PROTECT_UFW_APT_PIN`: Deploys `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` on `iptables-persistent`/`netfilter-persistent`) so `ufw` cannot be silently uninstalled by APT.
   - `FAIL2BAN_BANACTION`: Fail2ban ban backend (`"ufw"` default, `"nftables-multiport"`, or `"iptables-multiport"`), verified active before rendering `jail.local`.
   - `FAIL2BAN_ENABLE_NGINX_JAILS`: Controls Fail2ban Nginx jails (`"auto"` enables only when `ENABLE_HOST_NGINX="true"`, `"false"` disables and skips placeholder logs, `"true"` forces enabled).
@@ -272,8 +276,41 @@ NGINX_BACKEND_PORT=8080
 ```
 - **Initial & repeat CD runs (same `.conf`)**: Zero interactive prompts. Initial run connects via key on port `22`; repeat CD runs automatically detect port `2222`, verify `sudo -n true` (`sudo_nopasswd`), and execute non-interactively.
 
-> [!NOTE]
-> **Container Hosts & External Edge Proxies**: When provisioning a host that runs Docker/containerized edge proxies (such as Traefik, Caddy, or Nginx containers binding ports `80`/`443`), set `ENABLE_HOST_NGINX="false"` and `ENABLE_IP_FORWARDING="true"` in your `*.conf` profile. For SSH-tunneled admin workflows (e.g., reaching loopback dashboards via `ssh -L`), set `SSH_ALLOW_TCP_FORWARDING="local"`, which permits loopback forwarding while keeping reverse forwarding (`ssh -R`), external binding (`GatewayPorts no`), and L2/L3 tunneling (`PermitTunnel no`) strictly blocked. UFW still allows `80/tcp` and `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` automatically disables unused host Nginx jails, and `lib/verify.sh` passes cleanly both before and after container deployment.
+#### Scenario 3: Co-located Container / Docker / Supabase Stack Hosting Profile (`--colocated`)
+Full rationale, anti-lockout permutations, and verification commands are documented in [docs/COLOCATED_CONTAINERS.md](docs/COLOCATED_CONTAINERS.md) ([Русский](docs/COLOCATED_CONTAINERS_RU.md)).
+```bash
+EXECUTION_MODE="remote"
+SERVER_IP="203.0.113.10"
+SSH_PORT=22
+INITIAL_SSH_PORT=22
+SSH_USER=""
+INITIAL_USER="root"
+INITIAL_AUTH_METHOD="password"
+INITIAL_SSH_KEY_PATH=""
+INITIAL_PASSWORD=""
+INITIAL_PRIVILEGE_ESCALATION="none"
+SUDO_PASSWORD=""
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+
+TARGET_ADMIN_USER="secadmin"
+ALLOW_PASSWORDLESS_SUDO="true"          # Or "false" with TARGET_ADMIN_PASSWORD_HASH / existing passworded INITIAL_USER
+TARGET_ADMIN_PASSWORD_HASH=""
+TARGET_ADMIN_SSH_PUBKEY=""
+TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
+TARGET_SSH_PORT=2222
+SSH_ALLOW_TCP_FORWARDING="local"        # Permits ssh -L for 127.0.0.1 gateways (e.g. MCP_MODE="ssh-tunnel"); keeps GatewayPorts=no & PermitTunnel=no
+TARGET_HOSTNAME="stack01.example.com"
+TARGET_TIMEZONE="UTC"
+
+ENABLE_HOST_NGINX="false"               # Keeps host nginx.service disabled so ports 80/443 stay free for container Nginx/Traefik; UFW allows 80/tcp & 443/tcp
+ENABLE_IP_FORWARDING="true"             # Keeps net.ipv4.ip_forward=1 in /etc/sysctl.d/99-zz-hardening.conf (sorts after 99-supabase-stack.conf)
+FAIL2BAN_ENABLE_NGINX_JAILS="auto"
+```
+- **Why these four settings matter together**:
+  - `SSH_ALLOW_TCP_FORWARDING="local"` lets operators tunnel (`ssh -L`) to loopback-only gateways such as Supabase Studio MCP (`MCP_MODE="ssh-tunnel"` on `127.0.0.1`) while preserving `GatewayPorts no` and `PermitTunnel no` in `/etc/ssh/sshd_config.d/00-hardening.conf`.
+  - `ENABLE_IP_FORWARDING="true"` ensures Docker bridge networking and `DOCKER-USER` perimeter isolation remain functional after `systemd-sysctl` reloads or reboots (`99-zz-hardening.conf` sorts **after** `/etc/sysctl.d/99-supabase-stack.conf` and would reset `ip_forward` to `0` if left `"false"`).
+  - `ENABLE_HOST_NGINX="false"` keeps ports `80`/`443` free for containerized edge proxies (such as Supabase Stack's Nginx container) with host-neutral port-conflict protection while UFW opens `80/tcp` and `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` disables unused host Nginx jails, and `lib/verify.sh` reports `0` failures.
+  - `ALLOW_PASSWORDLESS_SUDO` / `TARGET_ADMIN_PASSWORD_HASH`: on fresh hosts where `TARGET_ADMIN_USER` is created with an empty password hash (`L`/`LK`/`NP`), `ensure_sudo_anti_lockout()` aborts if `ALLOW_PASSWORDLESS_SUDO="false"`. For unattended automation, either set `ALLOW_PASSWORDLESS_SUDO="true"` (with SSH key auth only), supply `TARGET_ADMIN_PASSWORD_HASH`, or reuse a password-bearing `INITIAL_USER`.
 
 ### Scenario A: Remote Deployment, Repeat CD & Live Verification (`deploy.sh`, `run-cd-deploy.sh`, `verify-live-server.sh`)
 ```bash
@@ -394,8 +431,8 @@ For operator-side external verification safe against Fail2ban lockouts, run `mak
 
 | Target ID | VMware Clone Node | Target OS | SSH Mechanism | Firewall & MAC | Verification Scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E |
+| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone & `--colocated`) |
+| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone & `--colocated`) |
 | **CD Target** | Any `*.conf` server (VPS / bare-metal / VM) or `clone-dev-u2604ser64b` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
 
 > [!NOTE]
