@@ -51,6 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016
           JQ_FILTER='
             if (.total_count // 0) > (.workflow_runs | length) then
               "truncated"
