@@ -139,7 +139,8 @@ validate_and_load_conf() {
             SSH_EXTRA_OPTS) SSH_EXTRA_OPTS="${val}" ;;
             SSH_ALLOW_TCP_FORWARDING) SSH_ALLOW_TCP_FORWARDING="${val}" ;;
         esac
-    done < <(python3 - "${abs_conf}" "${HOME:-}" << 'PYEOF'
+    done < <(
+        python3 - "${abs_conf}" "${HOME:-}" << 'PYEOF'
 import re, sys
 pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
 home_dir = sys.argv[2]

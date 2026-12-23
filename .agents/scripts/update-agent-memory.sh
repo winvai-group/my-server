@@ -81,7 +81,8 @@ esac
 
 # Validate against prompt-injection instructions, secrets, and duplicate entries
 mkdir -p "${KNOWLEDGE_DIR}"
-if ! python3 - "${QUIRKS_FILE}" "${DISTRO}" "${QUIRK_TITLE}" "${QUIRK_DESC}" "${QUIRK_FIX}" << 'PYEOF'
+local_py_rc=0
+python3 - "${QUIRKS_FILE}" "${DISTRO}" "${QUIRK_TITLE}" "${QUIRK_DESC}" "${QUIRK_FIX}" << 'PYEOF' || local_py_rc=$?
 import os, re, sys
 
 quirks_file, distro, title, desc, fix = sys.argv[1:6]
@@ -121,7 +122,7 @@ if os.path.isfile(quirks_file):
         sys.stderr.write(f"ERROR: Duplicate quirk entry already recorded: {heading}\n")
         sys.exit(1)
 PYEOF
-then
+if [[ "${local_py_rc}" -ne 0 ]]; then
     log_fatal "Rejected invalid, duplicate, secret-bearing, or instruction-like memory entry."
 fi
 

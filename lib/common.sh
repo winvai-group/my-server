@@ -349,7 +349,8 @@ load_config() {
     local parsed_tmp=""
     parsed_tmp="$(mktemp /tmp/lh-conf-parse.XXXXXX)"
     chmod "${PERM_SECURE_CONFIG}" "${parsed_tmp}"
-    if ! python3 - "${config_path}" "${HOME:-}" > "${parsed_tmp}" << 'PYEOF'
+    local parse_rc=0
+    python3 - "${config_path}" "${HOME:-}" > "${parsed_tmp}" << 'PYEOF' || parse_rc=$?
 import re, sys
 
 conf_path = sys.argv[1]
@@ -413,7 +414,7 @@ with open(conf_path, "r", encoding="utf-8") as f:
             val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
         sys.stdout.buffer.write(key.encode("utf-8") + b"\0" + val.encode("utf-8") + b"\0")
 PYEOF
-    then
+    if [[ "${parse_rc}" -ne 0 ]]; then
         rm -f "${parsed_tmp}"
         log_fatal "Failed to safely parse configuration file: ${config_path}"
     fi

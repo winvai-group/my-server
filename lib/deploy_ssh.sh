@@ -104,7 +104,8 @@ append_ssh_extra_opts() {
     fi
 
     local parsed=()
-    mapfile -d '' -t parsed < <(python3 - "${raw_opts}" << 'PYEOF'
+    mapfile -d '' -t parsed < <(
+        python3 - "${raw_opts}" << 'PYEOF'
 import shlex, sys
 for tok in shlex.split(sys.argv[1]):
     sys.stdout.buffer.write(tok.encode("utf-8") + b"\0")

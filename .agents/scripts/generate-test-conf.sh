@@ -69,7 +69,8 @@ while [[ $# -gt 0 ]]; do
         -f | --file)
             kv_file="$2"
             if [[ -f "${kv_file}" ]]; then
-                OVERRIDES_JSON="$(python3 - "${kv_file}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
+                OVERRIDES_JSON="$(
+                    python3 - "${kv_file}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
 import json, os, re, sys
 
 kv_path = sys.argv[1]
@@ -133,7 +134,8 @@ if [[ ${#OVERRIDES_MAP[@]} -gt 0 ]]; then
     for k in "${!OVERRIDES_MAP[@]}"; do
         kv_pairs+=("${k}" "${OVERRIDES_MAP[$k]}")
     done
-    OVERRIDES_JSON="$(python3 - "${kv_pairs[@]}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
+    OVERRIDES_JSON="$(
+        python3 - "${kv_pairs[@]}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
 import json, os, sys
 with os.fdopen(3, "r", encoding="utf-8") as jf:
     data = json.load(jf)

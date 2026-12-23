@@ -462,7 +462,7 @@ All **9** tools below are mandatory for running `make doctor` and `make check` (
 | # | Tool | Purpose | Ubuntu 24.04 / 26.04 LTS Installation | Verification Command |
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `shellcheck` | Static analysis of Bash scripts | `sudo apt-get install -y --no-install-recommends shellcheck` | `shellcheck --version` |
-| 2 | `shfmt` | Google Shell Style formatting & checks | `apt` or official GitHub release binary verified via SHA-256 into `${HOME}/.local/bin` | `shfmt --version` |
+| 2 | `shfmt` | Google Shell Style formatting & checks | `apt` (`3.8.0` on Ubuntu 24.04 CI) or official GitHub release binary verified via SHA-256 into `${HOME}/.local/bin` (kept compatible with both `3.8.0` and `3.15+`) | `shfmt --version` |
 | 3 | `actionlint` | GitHub Actions workflow validation | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `actionlint -version` |
 | 4 | `yamllint` | YAML linting enforcing `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
 | 5 | `gitleaks` | Secret & credential scanning (`.gitleaks.toml`) | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `gitleaks version` |

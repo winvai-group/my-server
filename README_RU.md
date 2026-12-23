@@ -461,7 +461,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | # | Инструмент | Назначение | Установка на Ubuntu 24.04 / 26.04 LTS | Команда проверки |
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `shellcheck` | Статический анализ Bash-скриптов | `sudo apt-get install -y --no-install-recommends shellcheck` | `shellcheck --version` |
-| 2 | `shfmt` | Проверка и форматирование Google Shell Style | `apt` либо официальный бинарник из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `shfmt --version` |
+| 2 | `shfmt` | Проверка и форматирование Google Shell Style | `apt` (`3.8.0` в CI Ubuntu 24.04) либо официальный бинарник из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` (совместимость с `3.8.0` и `3.15+`) | `shfmt --version` |
 | 3 | `actionlint` | Валидация workflow GitHub Actions | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `actionlint -version` |
 | 4 | `yamllint` | Проверка YAML по правилам `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
 | 5 | `gitleaks` | Поиск секретов и учётных данных (`.gitleaks.toml`) | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `gitleaks version` |

@@ -152,7 +152,8 @@ load_conf_defaults() {
             NGINX_BACKEND_HOST) STAGING_NGINX_BACKEND_HOST="${STAGING_NGINX_BACKEND_HOST:-${val}}" ;;
             NGINX_BACKEND_PORT) STAGING_NGINX_BACKEND_PORT="${STAGING_NGINX_BACKEND_PORT:-${val}}" ;;
         esac
-    done < <(python3 - "${conf_path}" << 'PYEOF'
+    done < <(
+        python3 - "${conf_path}" << 'PYEOF'
 import re, sys
 
 pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")

@@ -32,7 +32,8 @@ fi
 
 # 2. Check CLI options consistency dynamically from setup.sh & deploy.sh
 CLI_FLAGS=()
-mapfile -t CLI_FLAGS < <(python3 - "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/deploy.sh" << 'PYEOF'
+mapfile -t CLI_FLAGS < <(
+    python3 - "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/deploy.sh" << 'PYEOF'
 import re, sys
 flags = set()
 for path in sys.argv[1:]:
