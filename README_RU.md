@@ -531,7 +531,7 @@ flowchart TD
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: сверяет тег с `VERSION`, собирает `linux-hardening-setup.tar.gz`, генерирует CycloneDX SBOM, вычисляет `SHA-256` контрольные суммы в `SHA256SUMS`, формирует build provenance attestation (для публичных репозиториев) и публикует релиз на GitHub.
+- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: сверяет тег с `VERSION`, проверяет GPG-подпись тега по ключу `origin/main:.github/release-gpg-pubkey.asc` во временном изолированном `GNUPGHOME` (fail-closed), собирает `linux-hardening-setup.tar.gz`, генерирует CycloneDX SBOM, вычисляет `SHA-256` контрольные суммы в `SHA256SUMS`, формирует build provenance attestation (для публичных репозиториев) и публикует релиз на GitHub.
 - Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`), последовательный прогон VMware и опциональный VMware CD (`.agents/scripts/run-vmware-matrix.sh`) дополняются проверкой Staging VPS (`.github/workflows/staging-verify.yml`).
 
 ### Стандартные операционные процедуры (SOP)

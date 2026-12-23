@@ -385,6 +385,53 @@ PYEOF
     fi
 }
 
+test_release_workflow_gpg_tag_verification() {
+    echo "=== Testing release.yml GPG Tag Signature Verification Contract ==="
+
+    local wf="${REPO_ROOT}/.github/workflows/release.yml"
+    local pubkey="${REPO_ROOT}/.github/release-gpg-pubkey.asc"
+    local step_block
+    step_block="$(awk '/- name: Verify Cryptographic Tag Signature/{flag=1} /- name: Verify Green CI Workflow for Tagged Commit/{flag=0} flag' "${wf}")"
+
+    if grep -qF 'set -euo pipefail' <<< "${step_block}"; then
+        log_test_pass "release.yml GPG verification step enables set -euo pipefail"
+    else
+        log_test_fail "release.yml GPG verification step enables set -euo pipefail" "Missing set -euo pipefail"
+    fi
+
+    # shellcheck disable=SC2016
+    if grep -qF 'GNUPGHOME="$(mktemp -d)"' <<< "${step_block}" \
+        && grep -qF 'export GNUPGHOME' <<< "${step_block}" \
+        && grep -qF 'chmod 700 "${GNUPGHOME}"' <<< "${step_block}" \
+        && grep -qF "trap 'rm -rf \"\${GNUPGHOME}\"' EXIT" <<< "${step_block}"; then
+        log_test_pass "release.yml uses isolated mode-700 GNUPGHOME with EXIT cleanup trap"
+    else
+        log_test_fail "release.yml uses isolated mode-700 GNUPGHOME with EXIT cleanup trap" "Missing isolated GNUPGHOME or trap"
+    fi
+
+    if grep -qF 'git show origin/main:.github/release-gpg-pubkey.asc | gpg --batch --import' <<< "${step_block}"; then
+        log_test_pass "release.yml imports GPG public key strictly from origin/main"
+    else
+        log_test_fail "release.yml imports GPG public key strictly from origin/main" "Missing origin/main import command"
+    fi
+
+    # shellcheck disable=SC2016
+    if grep -qF 'if ! git verify-tag "${GITHUB_REF_NAME}"; then' <<< "${step_block}" \
+        && grep -qF 'exit 1' <<< "${step_block}"; then
+        log_test_pass "release.yml calls git verify-tag and fails closed on error"
+    else
+        log_test_fail "release.yml calls git verify-tag and fails closed on error" "Missing fail-closed git verify-tag"
+    fi
+
+    if [[ -f "${pubkey}" ]] \
+        && [[ "$(head -n 1 "${pubkey}")" == "-----BEGIN PGP PUBLIC KEY BLOCK-----" ]] \
+        && ! grep -qi 'PRIVATE KEY' "${pubkey}"; then
+        log_test_pass ".github/release-gpg-pubkey.asc contains strictly a public PGP block"
+    else
+        log_test_fail ".github/release-gpg-pubkey.asc contains strictly a public PGP block" "Invalid or private key material detected"
+    fi
+}
+
 test_configure_branch_protection_solo_flag() {
     echo "=== Testing configure-branch-protection.sh Strict Default & --solo-maintainer ==="
     local out=""
@@ -421,6 +468,7 @@ main() {
     test_bypass_and_memory_guards
     test_version_and_doc_contracts
     test_release_workflow_latest_ci_check
+    test_release_workflow_gpg_tag_verification
     test_configure_branch_protection_solo_flag
 
     echo ""
