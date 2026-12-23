@@ -79,10 +79,10 @@ if [[ -z "${DEVELOP_REF}" && -z "${MAIN_REF}" ]]; then
     log_fatal "Could not locate develop or main refs in repository."
 fi
 
-# Collect squash-merged branch names from GitHub if gh CLI is authenticated
-MERGED_PR_BRANCHES=""
+# Collect squash-merged PR (headRefName -> headRefOid) from GitHub if gh CLI is authenticated
+MERGED_PR_SHAS=""
 if command -v gh > /dev/null 2>&1 && gh auth status > /dev/null 2>&1; then
-    MERGED_PR_BRANCHES="$(timeout 10s gh pr list --state merged --limit 100 --json headRefName --jq '.[].headRefName' 2> /dev/null || true)"
+    MERGED_PR_SHAS="$(timeout 10s gh pr list --state merged --limit 100 --json headRefName,headRefOid --jq '.[] | "\(.headRefName) \(.headRefOid)"' 2> /dev/null || true)"
 fi
 
 is_branch_merged() {
@@ -93,8 +93,12 @@ is_branch_merged() {
     if [[ -n "${MAIN_REF}" ]] && git -C "${REPO_ROOT}" merge-base --is-ancestor "${branch}" "${MAIN_REF}" 2> /dev/null; then
         return 0
     fi
-    if [[ -n "${MERGED_PR_BRANCHES}" ]] && grep -Fxq "${branch}" <<< "${MERGED_PR_BRANCHES}"; then
-        return 0
+    if [[ -n "${MERGED_PR_SHAS}" ]]; then
+        local local_tip=""
+        local_tip="$(git -C "${REPO_ROOT}" rev-parse --verify "refs/heads/${branch}" 2> /dev/null || true)"
+        if [[ -n "${local_tip}" ]] && grep -Fxq "${branch} ${local_tip}" <<< "${MERGED_PR_SHAS}"; then
+            return 0
+        fi
     fi
     return 1
 }

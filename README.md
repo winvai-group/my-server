@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
 ├── setup.sh                          # Main orchestrator (for local server execution)
 ├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer (2.0.0)
+├── VERSION                           # Single source of truth for active SemVer (2.1.0)
 ├── CHANGELOG.md                      # Keep a Changelog release history
 ├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
 ├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
@@ -340,7 +340,7 @@ make verify-live-dry-run CD_CONFIG=config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
 .agents/scripts/run-cd-deploy.sh --config config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
-CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys
 ```
 
 ### Scenario B: Local Server Execution (`setup.sh`)
@@ -492,7 +492,7 @@ All **9** tools below are mandatory for running `make doctor` and `make check` (
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — verifies `2/2 docker_smoke` + `2/2 real_host_e2e` PASS for active `code_tree_hash`. |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` on `develop`; tags on `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |
-| `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
 - Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).

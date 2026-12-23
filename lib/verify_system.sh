@@ -99,6 +99,8 @@ verify_mac_and_shm_section() {
 
     if command -v aa-status &> /dev/null && aa-status --enabled 2> /dev/null; then
         report_result "AppArmor Status" "PASS" "AppArmor is enabled and enforcing."
+    elif is_container_env; then
+        report_result "AppArmor Status" "WARN" "AppArmor unavailable or unprivileged in container environment."
     else
         report_result "AppArmor Status" "FAIL" "AppArmor is disabled."
     fi
@@ -176,12 +178,16 @@ verify_nginx_section() {
         report_result "Nginx Worker Capacity" "FAIL" "worker_connections (${active_wc:-unset}) is below required threshold (${NGINX_WORKER_CONNECTIONS})."
     fi
 
-    if systemctl show nginx.service -p NoNewPrivileges 2> /dev/null | grep -q "NoNewPrivileges=yes"; then
+    local sandbox_props=""
+    sandbox_props="$(systemctl show nginx.service -p NoNewPrivileges -p ProtectSystem -p ProtectHome 2> /dev/null || true)"
+    if grep -qE '^NoNewPrivileges=yes$' <<< "${sandbox_props}" \
+        && grep -qE '^ProtectSystem=(full|strict|yes)$' <<< "${sandbox_props}" \
+        && grep -qE '^ProtectHome=(yes|true|read-only|tmpfs)$' <<< "${sandbox_props}"; then
         report_result "Nginx Systemd Sandbox" "PASS" "NoNewPrivileges, ProtectSystem, and ProtectHome active."
     elif [[ "${nginx_deferred}" == "true" ]]; then
         report_result "Nginx Systemd Sandbox" "WARN" "Nginx deferred to external web server; Nginx systemd sandbox not enforced."
     else
-        report_result "Nginx Systemd Sandbox" "FAIL" "Nginx systemd unit lacks NoNewPrivileges=yes sandboxing!"
+        report_result "Nginx Systemd Sandbox" "FAIL" "Nginx systemd unit lacks required sandboxing (NoNewPrivileges/ProtectSystem/ProtectHome): ${sandbox_props:-unavailable}."
     fi
 }
 

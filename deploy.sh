@@ -25,6 +25,8 @@ RESET_HOST_KEYS=false
 TARGET_PHASE=""
 ROLLBACK_DIR=""
 ASKPASS_SCRIPT=""
+LOCAL_BUNDLE_DIR=""
+BUNDLE_TAR=""
 CM_SOCK="/tmp/deploy-cm-$$"
 CONNECT_PORT=""
 CONNECT_USER=""
@@ -33,6 +35,12 @@ REPEAT_DETECTION_REASON=""
 RESOLVED_KEY_FILE=""
 
 cleanup() {
+    if [[ -n "${LOCAL_BUNDLE_DIR:-}" && -d "${LOCAL_BUNDLE_DIR}" ]]; then
+        rm -rf "${LOCAL_BUNDLE_DIR}"
+    fi
+    if [[ -n "${BUNDLE_TAR:-}" && -f "${BUNDLE_TAR}" ]]; then
+        rm -f "${BUNDLE_TAR}"
+    fi
     if [[ -n "${ASKPASS_SCRIPT:-}" && -f "${ASKPASS_SCRIPT}" ]]; then
         rm -f "${ASKPASS_SCRIPT}"
     fi
@@ -233,12 +241,7 @@ verify_post_hardening_ssh() {
             -o "BatchMode=yes"
             -o "ConnectTimeout=${CONNECT_TIMEOUT_SEC}"
         )
-        if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
-            # shellcheck disable=SC2206
-            test_ssh_opts+=(${SSH_EXTRA_OPTS})
-        else
-            test_ssh_opts+=(-o "StrictHostKeyChecking=accept-new")
-        fi
+        append_ssh_extra_opts test_ssh_opts "${SSH_EXTRA_OPTS:-}"
         if timeout "${SSH_COMMAND_TIMEOUT_SEC}s" ssh "${test_ssh_opts[@]}" \
             "${TARGET_ADMIN_USER}@${SERVER_IP}" "whoami; hostname" 2> /dev/null; then
             log_success "Post-Hardening Verification PASSED: Successfully connected to port ${TARGET_SSH_PORT} as ${TARGET_ADMIN_USER}!"
@@ -278,12 +281,14 @@ main() {
     # Ensure remote host has basic tools before bundle transfer
     ensure_remote_prerequisites
 
-    # Create temporary bundle tarball on local machine
+    # Create temporary bundle tarball on local machine (registered in EXIT trap)
     log_info "Creating deployment bundle..."
-    local local_bundle_dir
-    local_bundle_dir="$(mktemp -d /tmp/hardening-build.XXXXXX)"
+    LOCAL_BUNDLE_DIR="$(mktemp -d /tmp/hardening-build.XXXXXX)"
+    chmod "${PERM_BACKUP_DIR}" "${LOCAL_BUNDLE_DIR}"
+    local local_bundle_dir="${LOCAL_BUNDLE_DIR}"
     cp -a "${DEPLOY_ROOT_DIR}/." "${local_bundle_dir}/"
     cp -a "${CONFIG_FILE}" "${local_bundle_dir}/config/server.conf"
+    chmod "${PERM_SECURE_CONFIG}" "${local_bundle_dir}/config/server.conf"
 
     # Embed local admin public key if set via file so remote machine has the exact key
     if [[ -z "${TARGET_ADMIN_SSH_PUBKEY:-}" && -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE}" ]]; then
@@ -306,14 +311,16 @@ main() {
         } >> "${local_bundle_dir}/config/server.conf"
     fi
 
-    local bundle_tar
-    bundle_tar="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
+    BUNDLE_TAR="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
+    chmod "${PERM_SECURE_CONFIG}" "${BUNDLE_TAR}"
+    local bundle_tar="${BUNDLE_TAR}"
     tar -czf "${bundle_tar}" \
         --exclude=".git" \
         --exclude="*.log" \
         --exclude="*.swp" \
         -C "${local_bundle_dir}" .
     rm -rf "${local_bundle_dir}"
+    LOCAL_BUNDLE_DIR=""
 
     # Prepare restricted remote directory
     local remote_temp_dir
@@ -325,6 +332,7 @@ main() {
     log_info "Uploading deployment bundle to ${SERVER_IP}..."
     run_remote_scp "${bundle_tar}" "${remote_temp_dir}/bundle.tar.gz"
     rm -f "${bundle_tar}"
+    BUNDLE_TAR=""
 
     # Extract and execute setup.sh on remote server
     log_info "Extracting bundle and executing setup.sh remotely..."

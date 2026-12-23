@@ -128,13 +128,10 @@ load_conf_defaults() {
     local conf_initial_port=""
     local conf_pubkey_file=""
 
-    # Read operational keys safely without executing arbitrary shell code
+    # Read operational keys safely via Python data-only parser (no shell execution,
+    # preserves '#', quotes, spaces, and backslashes in passwords/values).
     local key val
-    while IFS='=' read -r key val || [[ -n "${key}" ]]; do
-        [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
-        key="$(echo "${key}" | xargs)"
-        val="${val%%#*}"
-        val="$(echo "${val}" | xargs | sed -e 's/^"//' -e 's/"$//')"
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
         case "${key}" in
             SERVER_IP) STAGING_SERVER_IP="${STAGING_SERVER_IP:-${val}}" ;;
             SSH_PORT) conf_ssh_port="${val}" ;;
@@ -155,7 +152,43 @@ load_conf_defaults() {
             NGINX_BACKEND_HOST) STAGING_NGINX_BACKEND_HOST="${STAGING_NGINX_BACKEND_HOST:-${val}}" ;;
             NGINX_BACKEND_PORT) STAGING_NGINX_BACKEND_PORT="${STAGING_NGINX_BACKEND_PORT:-${val}}" ;;
         esac
-    done < "${conf_path}"
+    done < <(python3 - "${conf_path}" << 'PYEOF'
+import re, sys
+
+pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        key, rhs = m.group(1), m.group(2).lstrip()
+        if rhs.startswith("'"):
+            end = rhs.find("'", 1)
+            val = rhs[1:end] if end != -1 else rhs[1:]
+        elif rhs.startswith('"'):
+            out = []
+            i = 1
+            while i < len(rhs):
+                ch = rhs[i]
+                if ch == "\\" and i + 1 < len(rhs):
+                    out.append(rhs[i + 1])
+                    i += 2
+                elif ch == '"':
+                    break
+                else:
+                    out.append(ch)
+                    i += 1
+            val = "".join(out)
+        else:
+            # Unquoted: strip trailing whitespace + inline comment only if preceded by whitespace
+            val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
+        sys.stdout.buffer.write(key.encode("utf-8") + b"\0" + val.encode("utf-8") + b"\0")
+PYEOF
+    )
 
     if [[ -z "${STAGING_SSH_PORT:-}" ]]; then
         STAGING_SSH_PORT="${conf_ssh_port:-${conf_initial_port}}"
@@ -298,14 +331,9 @@ upload_staging_configuration() {
         fi
     fi
 
-    if [[ -z "${known_hosts}" && -n "${server_ip}" && -n "${ssh_port}" && "${DRY_RUN}" == false ]]; then
-        if command -v ssh-keyscan > /dev/null 2>&1; then
-            log_info "Scanning SSH host key for staging target..."
-            known_hosts="$(timeout 8s ssh-keyscan -p "${ssh_port}" -H "${server_ip}" 2> /dev/null || true)"
-            if [[ -z "${known_hosts}" ]]; then
-                log_warn "Could not reach staging host for ssh-keyscan from this network; staging workflow will use StrictHostKeyChecking=accept-new."
-            fi
-        fi
+    if [[ -z "${known_hosts}" && -n "${server_ip}" && "${DRY_RUN}" == false ]]; then
+        log_warn "STAGING_SSH_KNOWN_HOSTS is not set; blind TOFU (ssh-keyscan / accept-new) is disabled (P1-6)."
+        log_warn "Supply a verified pinned host-key line via STAGING_SSH_KNOWN_HOSTS before running staging-verify.yml."
     fi
 
     if [[ -z "${server_ip}" && -z "${priv_key}" && -z "${init_pass}" && -z "${ssh_user}" ]]; then

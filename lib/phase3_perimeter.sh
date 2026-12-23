@@ -179,8 +179,10 @@ run_phase3_perimeter() {
         preserve_doh_egress=true
     fi
 
-    # Reset / default policy
-    ufw --force reset > /dev/null 2>&1 || true
+    # Reset / default policy (fail-closed if reset fails)
+    if ! ufw --force reset > /dev/null 2>&1; then
+        log_fatal "ufw --force reset failed; aborting firewall perimeter reconfiguration."
+    fi
     ufw default deny incoming
     ufw default allow outgoing
 

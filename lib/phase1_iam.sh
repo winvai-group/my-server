@@ -104,7 +104,7 @@ exit 101
 EOF
         chmod +x "${_PHASE1_POLICY_RC_FILE}"
         _PHASE1_POLICY_RC_CREATED=true
-        trap cleanup_phase1_policy_rc RETURN EXIT
+        trap cleanup_phase1_policy_rc RETURN
     fi
 
     DEBIAN_FRONTEND=noninteractive dpkg --configure -a 2> /dev/null || true
@@ -119,7 +119,7 @@ EOF
         sudo unattended-upgrades apt-listchanges curl wget tar gawk
 
     cleanup_phase1_policy_rc
-    trap - RETURN EXIT
+    trap - RETURN
 
     # Configure unattended-upgrades
     local auto_upgrades_file="/etc/apt/apt.conf.d/20auto-upgrades"

@@ -30,8 +30,26 @@ if [[ ! -f "${DOC_RU}" ]]; then
     VIOLATIONS=$((VIOLATIONS + 1))
 fi
 
-# 2. Check CLI options consistency
-CLI_FLAGS=("--config" "--dry-run" "--verify" "--phase" "--rollback" "--reset-host-keys" "--help")
+# 2. Check CLI options consistency dynamically from setup.sh & deploy.sh
+CLI_FLAGS=()
+mapfile -t CLI_FLAGS < <(python3 - "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/deploy.sh" << 'PYEOF'
+import re, sys
+flags = set()
+for path in sys.argv[1:]:
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"parse_arguments\(\)\s*\{.*?\n\}", text, re.DOTALL)
+    block = m.group(0) if m else text
+    for flag in re.findall(r"(--[a-z][a-z0-9-]*)", block):
+        flags.add(flag)
+for flag in sorted(flags):
+    print(flag)
+PYEOF
+)
+if [[ "${#CLI_FLAGS[@]}" -eq 0 ]]; then
+    log_fatal "Failed to dynamically extract CLI flags from setup.sh/deploy.sh (fail-closed)."
+fi
+
 for flag in "${CLI_FLAGS[@]}"; do
     if ! grep -q -- "${flag}" "${DOC_EN}"; then
         log_warn "README.md is missing documentation for CLI flag: ${flag}"
@@ -42,18 +60,6 @@ for flag in "${CLI_FLAGS[@]}"; do
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
 done
-
-# Check --local flag in deploy.sh
-if grep -q -- "--local" "${REPO_ROOT}/deploy.sh"; then
-    if ! grep -q -- "--local" "${DOC_EN}"; then
-        log_warn "README.md is missing documentation for deploy.sh flag: --local"
-        VIOLATIONS=$((VIOLATIONS + 1))
-    fi
-    if ! grep -q -- "--local" "${DOC_RU}"; then
-        log_warn "README_RU.md is missing documentation for deploy.sh flag: --local"
-        VIOLATIONS=$((VIOLATIONS + 1))
-    fi
-fi
 
 # 3. Check Target OS coverage in documentation
 REQUIRED_DISTRO_NAMES=("Ubuntu" "24.04" "26.04")
@@ -75,15 +81,22 @@ if [[ -x "${SCRIPT_DIR}/sync-docs.sh" ]]; then
     fi
 fi
 
-# 5. Git Pre-Commit Sync Invariant Check (if in a git repository)
+# 5. Git Pre-Commit Sync Invariant Check (fail-closed if git diff fails)
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
-    # Check if code files are staged/modified while docs are untouched
-    code_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'lib/*.sh' 'deploy.sh' 'setup.sh' 'templates/*' || true)"
-    doc_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'README.md' 'README_RU.md' || true)"
+    code_changes=""
+    doc_changes=""
+    if ! code_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'lib/*.sh' 'deploy.sh' 'setup.sh' 'templates/*')"; then
+        log_fatal "git diff --cached failed while auditing code changes (fail-closed)."
+    fi
+    if ! doc_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'README.md' 'README_RU.md')"; then
+        log_fatal "git diff --cached failed while auditing doc changes (fail-closed)."
+    fi
 
     if [[ -n "${code_changes}" && -z "${doc_changes}" ]]; then
-        # Check if there are unstaged doc modifications
-        unstaged_docs="$(git -C "${REPO_ROOT}" diff --name-only -- 'README.md' 'README_RU.md' || true)"
+        unstaged_docs=""
+        if ! unstaged_docs="$(git -C "${REPO_ROOT}" diff --name-only -- 'README.md' 'README_RU.md')"; then
+            log_fatal "git diff failed while checking unstaged docs (fail-closed)."
+        fi
         if [[ -n "${unstaged_docs}" ]]; then
             log_warn "Pre-commit check: Documentation has unstaged changes. Stage README.md and README_RU.md before committing!"
             VIOLATIONS=$((VIOLATIONS + 1))

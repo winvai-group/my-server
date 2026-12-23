@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Оркестратор удалённого развёртывания (с автоопределением повторных запусков)
 ├── setup.sh                          # Основной оркестратор (для локального запуска на сервере)
 ├── Makefile                          # Единые команды DX и автоматизации рабочего процесса
-├── VERSION                           # Единый источник версии SemVer (2.0.0)
+├── VERSION                           # Единый источник версии SemVer (2.1.0)
 ├── CHANGELOG.md                      # История релизов (Keep a Changelog)
 ├── CONTRIBUTING.md                   # Руководство по участию и dual-branch разработке
 ├── SECURITY.md                       # Поддерживаемые версии и политика раскрытия уязвимостей
@@ -340,7 +340,7 @@ make verify-live-dry-run CD_CONFIG=config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
 .agents/scripts/run-cd-deploy.sh --config config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
-CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys
 ```
 
 ### Сценарий B: Локальный запуск на сервере (`setup.sh`)
@@ -491,7 +491,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — проверяет наличие `2/2 docker_smoke` + `2/2 real_host_e2e` PASS для активного `code_tree_hash`. |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits на `develop`; ставит теги на `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — синхронизирует и проверяет русскоязычную (`README_RU.md`) и англоязычную (`README.md`) таблицы параметров через `server-conf-descriptions-ru.json`. |
-| `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
 - Автоматическая настройка GitHub Environment `staging` и автоудаления веток (`delete_branch_on_merge=true`): `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).

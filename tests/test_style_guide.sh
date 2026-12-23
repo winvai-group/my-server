@@ -16,13 +16,7 @@ run_style_tests() {
     echo "=== Running Google Shell Style Guide Compliance Tests ==="
 
     local script_list=()
-    mapfile -t script_list < <(cd "${REPO_ROOT}" && find . -maxdepth 3 -name "*.sh" -not -path "./.*/*" -not -path "./coverage/*" | sed 's|^\./||' | sort)
-    if [[ -f "${REPO_ROOT}/.agents/scripts/run-cd-deploy.sh" ]]; then
-        script_list+=(".agents/scripts/run-cd-deploy.sh")
-    fi
-    if [[ -f "${REPO_ROOT}/.agents/scripts/dev-workflow.sh" ]]; then
-        script_list+=(".agents/scripts/dev-workflow.sh")
-    fi
+    mapfile -t script_list < <(cd "${REPO_ROOT}" && find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sed 's|^\./||' | sort)
 
     if ((${#script_list[@]} > 0)); then
         log_test_pass "Discovered ${#script_list[@]} shell scripts in workspace to validate"

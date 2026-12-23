@@ -93,11 +93,12 @@ for k, v in overrides.items():
         sys.exit(1)
 
 def escape_double_quoted(val):
+    bt = chr(96)
     return (
         val.replace("\\", "\\\\")
         .replace('"', '\\"')
         .replace("$", "\\$")
-        .replace("`", "\\`")
+        .replace(bt, "\\" + bt)
     )
 
 for line in lines:

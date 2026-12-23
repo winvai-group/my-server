@@ -72,9 +72,13 @@ resolve_gh_config_dir() {
     fi
 
     local git_common_dir=""
-    git_common_dir="$(git -C "${target_dir}" rev-parse --git-common-dir 2> /dev/null || true)"
+    if ! git_common_dir="$(git -C "${target_dir}" rev-parse --git-common-dir 2> /dev/null)"; then
+        log_error "resolve_gh_config_dir: 'git rev-parse --git-common-dir' failed in '${target_dir}' (fail-closed; refusing fallback to global ~/.config/gh)."
+        return 1
+    fi
     if [[ -z "${git_common_dir}" ]]; then
-        return 0
+        log_error "resolve_gh_config_dir: empty git-common-dir in '${target_dir}' (fail-closed)."
+        return 1
     fi
 
     if [[ "${git_common_dir}" != /* ]]; then

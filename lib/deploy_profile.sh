@@ -234,9 +234,16 @@ resolve_remote_privilege_escalation() {
     INITIAL_PRIVILEGE_ESCALATION="sudo_password"
     local sudo_pass="${SUDO_PASSWORD:-${INITIAL_PASSWORD:-}}"
     if [[ -z "${sudo_pass}" ]]; then
-        echo -n "Enter sudo password for ${CONNECT_USER}@${SERVER_IP}: "
-        read -r -s sudo_pass
-        echo ""
+        if [[ -t 0 ]]; then
+            echo -n "Enter sudo password for ${CONNECT_USER}@${SERVER_IP}: "
+            read -r -s sudo_pass || true
+            echo ""
+        else
+            # Non-TTY: allow piped secret on stdin (e.g. automated tests), fail cleanly on EOF/empty
+            if ! read -r -s sudo_pass; then
+                sudo_pass=""
+            fi
+        fi
     fi
 
     if [[ -z "${sudo_pass}" ]] || ! run_remote_ssh_with_stdin "${sudo_pass}" "sudo -S -p '' true" 2> /dev/null; then

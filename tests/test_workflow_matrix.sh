@@ -207,17 +207,18 @@ test_generic_cd_orchestrator() {
     assert_equals "7" "${rc}" "run-cd-deploy.sh --dry-run rejects plaintext TARGET_ADMIN_PASSWORD_HASH"
     rm -f "${bad_ip_conf}" "${bad_hash_conf}"
 
-    # 2. Live mode rejects using server.conf.example directly
+    # 2. Live mode rejects using server.conf.example directly (requires explicit break-glass phrase to skip gatekeeper)
     rc=0
-    out="$("${cd_script}" --config "${example_conf}" --skip-gatekeeper 2>&1)" || rc=$?
+    out="$("${cd_script}" --config "${example_conf}" --skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "run-cd-deploy.sh rejects server.conf.example in live mode"
     assert_match "Refusing to use template" "${out}" \
         "run-cd-deploy.sh emits clear error when template is passed for live CD"
 
     # 3. Live mode rejects missing config file
     rc=0
-    out="$("${cd_script}" --config "${REPO_ROOT}/config/nonexistent-cd-test.conf" --skip-gatekeeper 2>&1)" || rc=$?
+    out="$("${cd_script}" --config "${REPO_ROOT}/config/nonexistent-cd-test.conf" --skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "run-cd-deploy.sh aborts when target *.conf file does not exist"
+    rm -f "${REPO_ROOT}/.agents/knowledge/break-glass-audit.log"
 
     # 4. CD_CONFIG environment variable works with --dry-run
     rc=0

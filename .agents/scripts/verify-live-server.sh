@@ -125,8 +125,53 @@ validate_and_load_conf() {
 
     "${SCRIPT_DIR}/lib/cd_dry_run_validate.sh" "${REPO_ROOT}" "${abs_conf}"
 
-    # shellcheck source=/dev/null
-    source "${abs_conf}"
+    # Read verified operational parameters safely via non-executing data-only parser
+    local key val
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
+        case "${key}" in
+            SERVER_IP) SERVER_IP="${val}" ;;
+            TARGET_SSH_PORT) TARGET_SSH_PORT="${val}" ;;
+            SSH_USER) SSH_USER="${val}" ;;
+            INITIAL_USER) INITIAL_USER="${val}" ;;
+            TARGET_ADMIN_USER) TARGET_ADMIN_USER="${val}" ;;
+            INITIAL_SSH_KEY_PATH) INITIAL_SSH_KEY_PATH="${val}" ;;
+            TARGET_ADMIN_SSH_PUBKEY_FILE) TARGET_ADMIN_SSH_PUBKEY_FILE="${val}" ;;
+            SSH_EXTRA_OPTS) SSH_EXTRA_OPTS="${val}" ;;
+            SSH_ALLOW_TCP_FORWARDING) SSH_ALLOW_TCP_FORWARDING="${val}" ;;
+        esac
+    done < <(python3 - "${abs_conf}" "${HOME:-}" << 'PYEOF'
+import re, sys
+pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+home_dir = sys.argv[2]
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    for raw in f:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = pat.match(raw.rstrip("\r\n"))
+        if not m:
+            continue
+        k, rhs = m.group(1), m.group(2).lstrip()
+        if rhs.startswith("'"):
+            end = rhs.find("'", 1)
+            v = rhs[1:end] if end != -1 else rhs[1:]
+        elif rhs.startswith('"'):
+            out, i = [], 1
+            while i < len(rhs):
+                if rhs[i] == "\\" and i + 1 < len(rhs):
+                    out.append(rhs[i + 1]); i += 2
+                elif rhs[i] == '"':
+                    break
+                else:
+                    out.append(rhs[i]); i += 1
+            v = "".join(out)
+            if home_dir:
+                v = v.replace("${HOME}", home_dir).replace("$HOME", home_dir)
+        else:
+            v = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
+        sys.stdout.buffer.write(k.encode("utf-8") + b"\0" + v.encode("utf-8") + b"\0")
+PYEOF
+    )
 
     SSH_ALLOW_TCP_FORWARDING="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
     case "${SSH_ALLOW_TCP_FORWARDING}" in

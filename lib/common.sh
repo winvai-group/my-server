@@ -266,35 +266,62 @@ restore_backup() {
 
     log_warn "Starting rollback from backup snapshot: ${backup_dir}"
 
-    # Read manifest in reverse order (LIFO)
-    tac "${manifest}" | while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
+    local restore_errors=0
+    local _ts _orig_hash orig_perm orig_owner orig_file
+    while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
+        [[ -z "${orig_file}" ]] && continue
+        # Validate absolute target path with no traversal segments
+        if [[ "${orig_file}" != /* || "${orig_file}" =~ (^|/)\.\.(/|$) ]]; then
+            log_error "Refusing unsafe rollback target path: '${orig_file}'"
+            restore_errors=$((restore_errors + 1))
+            continue
+        fi
         local backup_source="${backup_dir}${orig_file}"
 
         if [[ -f "${backup_source}" || -d "${backup_source}" ]]; then
             log_info "Restoring ${orig_file} from backup..."
             mkdir -p "$(dirname "${orig_file}")"
-            cp -a "${backup_source}" "${orig_file}"
-            chmod "${orig_perm}" "${orig_file}" 2> /dev/null || true
-            chown "${orig_owner}" "${orig_file}" 2> /dev/null || true
+            if ! cp -a "${backup_source}" "${orig_file}"; then
+                log_error "Failed to restore '${orig_file}' from '${backup_source}'."
+                restore_errors=$((restore_errors + 1))
+                continue
+            fi
+            if ! chmod "${orig_perm}" "${orig_file}"; then
+                log_warn "Failed to restore permissions '${orig_perm}' on '${orig_file}'."
+                restore_errors=$((restore_errors + 1))
+            fi
+            if ! chown "${orig_owner}" "${orig_file}"; then
+                log_warn "Failed to restore ownership '${orig_owner}' on '${orig_file}'."
+                restore_errors=$((restore_errors + 1))
+            fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
         fi
-    done
+    done < <(tac "${manifest}")
 
+    # Reload services whose configs may have been restored
+    if command -v systemctl &> /dev/null; then
+        systemctl daemon-reload 2> /dev/null || true
+        systemctl unmask ssh.socket apport.service 2> /dev/null || true
+        systemctl reload ssh 2> /dev/null || systemctl reload sshd 2> /dev/null || true
+        systemctl reload nginx 2> /dev/null || true
+    fi
+
+    if ((restore_errors > 0)); then
+        log_fatal "Rollback completed with ${restore_errors} error(s) from ${backup_dir}."
+    fi
     log_success "Rollback completed successfully from ${backup_dir}."
 }
 
 # ------------------------------------------------------------------------------
-# Configuration Loading & Validation
+# Configuration Loading & Validation (Safe Data-Only Parser)
 # ------------------------------------------------------------------------------
 #######################################
-# Loads and sources the specified configuration file, enforcing safe permissions.
-# Globals:
-#   PERM_SECURE_CONFIG (read)
+# Parses a *.conf file strictly as key=value data WITHOUT executing shell code.
+# Validates key names, expands only safe ${HOME}/$HOME references, and assigns
+# variables in the current shell scope.
 # Arguments:
 #   Path to configuration file (.conf)
-# Outputs:
-#   Log messages regarding config load status
 #######################################
 load_config() {
     local config_path="$1"
@@ -303,18 +330,92 @@ load_config() {
         log_fatal "Configuration file not found: ${config_path}"
     fi
 
-    # Check safe permissions (warn if world-writable)
-    local perms
-    perms="$(stat -c '%a' "${config_path}" 2> /dev/null || echo "")"
-    if [[ "${perms: -1}" != "0" ]]; then
-        log_warn "Config file ${config_path} has loose permissions (${perms}). Fixing to ${PERM_SECURE_CONFIG}."
-        chmod "${PERM_SECURE_CONFIG}" "${config_path}" 2> /dev/null || true
+    # Enforce strict permissions (0600 or 0400) for real *.conf files
+    # (read-only *.example templates checked out from Git are excluded).
+    local base_name
+    base_name="$(basename "${config_path}")"
+    if [[ "${base_name}" != *.example ]]; then
+        local perms
+        perms="$(stat -c '%a' "${config_path}" 2> /dev/null || echo "")"
+        if [[ "${perms}" != "${PERM_SECURE_CONFIG}" && "${perms}" != "400" ]]; then
+            log_fatal "Config file '${config_path}' has unsafe permissions '${perms}' (required: ${PERM_SECURE_CONFIG} or 400). Run: chmod ${PERM_SECURE_CONFIG} '${config_path}'"
+        fi
     fi
 
-    # Source the configuration
-    # shellcheck source=config/server.conf.example
-    source "${config_path}"
-    log_info "Configuration loaded successfully from: ${config_path}"
+    if ! command -v python3 > /dev/null 2>&1; then
+        log_fatal "python3 is required for safe non-executing config parsing (fail-closed)."
+    fi
+
+    local parsed_tmp=""
+    parsed_tmp="$(mktemp /tmp/lh-conf-parse.XXXXXX)"
+    chmod "${PERM_SECURE_CONFIG}" "${parsed_tmp}"
+    if ! python3 - "${config_path}" "${HOME:-}" > "${parsed_tmp}" << 'PYEOF'
+import re, sys
+
+conf_path = sys.argv[1]
+home_dir = sys.argv[2]
+pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+
+with open(conf_path, "r", encoding="utf-8") as f:
+    for lineno, raw in enumerate(f, start=1):
+        line = raw.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            sys.stderr.write(f"ERROR: Invalid config syntax at {conf_path}:{lineno}\n")
+            sys.exit(1)
+        key, rhs = m.group(1), m.group(2).lstrip()
+        if rhs.startswith("'"):
+            end = rhs.find("'", 1)
+            if end == -1:
+                sys.stderr.write(f"ERROR: Unterminated single quote at {conf_path}:{lineno}\n")
+                sys.exit(1)
+            val = rhs[1:end]
+        elif rhs.startswith('"'):
+            out = []
+            i = 1
+            closed = False
+            while i < len(rhs):
+                ch = rhs[i]
+                if ch == "\\" and i + 1 < len(rhs):
+                    nxt = rhs[i + 1]
+                    if nxt in ('"', "\\", "$", chr(96)):
+                        out.append(nxt)
+                    else:
+                        out.append(ch)
+                        out.append(nxt)
+                    i += 2
+                elif ch == '"':
+                    closed = True
+                    break
+                else:
+                    out.append(ch)
+                    i += 1
+            if not closed:
+                sys.stderr.write(f"ERROR: Unterminated double quote at {conf_path}:{lineno}\n")
+                sys.exit(1)
+            val = "".join(out)
+            # Expand only literal ${HOME} / $HOME safely (never arbitrary expressions)
+            if home_dir:
+                val = val.replace("${HOME}", home_dir).replace("$HOME", home_dir)
+        else:
+            # Strip trailing inline comment preceded by whitespace
+            val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
+        sys.stdout.buffer.write(key.encode("utf-8") + b"\0" + val.encode("utf-8") + b"\0")
+PYEOF
+    then
+        rm -f "${parsed_tmp}"
+        log_fatal "Failed to safely parse configuration file: ${config_path}"
+    fi
+
+    local key val
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
+        printf -v "${key}" '%s' "${val}"
+    done < "${parsed_tmp}"
+    rm -f "${parsed_tmp}"
+    log_info "Configuration loaded safely (data-only parser) from: ${config_path}"
 }
 
 #######################################

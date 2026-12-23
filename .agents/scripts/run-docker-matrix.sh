@@ -75,8 +75,8 @@ done
 get_target_image() {
     local target="$1"
     case "${target}" in
-        ubuntu-24.04) echo "ubuntu:24.04" ;;
-        ubuntu-26.04) echo "ubuntu:26.04" ;;
+        ubuntu-24.04) echo "ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09" ;;
+        ubuntu-26.04) echo "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd" ;;
         *) echo "" ;;
     esac
 }
@@ -132,7 +132,7 @@ for target in "${TARGETS_TO_RUN[@]}"; do
         continue
     fi
 
-    test_cmd="set -euo pipefail; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && if command -v python3 >/dev/null 2>&1; then tests/run_tests.sh; else for m in tests/test_backup_timestamp.sh tests/test_iam_resolution.sh tests/test_hosts_and_append.sh tests/test_port_conflict.sh tests/test_verify_checks.sh tests/test_dns_bootstrap.sh tests/test_template_rendering.sh tests/test_cli_flags.sh tests/test_deploy_repeat_run.sh tests/test_style_guide.sh; do bash \"\${m}\"; done; fi"
+    test_cmd="set -euo pipefail; apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 >/dev/null; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && out=\"\$(tests/run_tests.sh)\" && printf '%s\n' \"\${out}\" && count=\"\$(printf '%s\n' \"\${out}\" | awk '/^Total Test Modules :/ {print \$NF}')\" && [[ -n \"\${count}\" && \"\${count}\" -ge 13 ]]"
 
     if docker run --rm -v "${REPO_ROOT}:/work:ro" -w /work "${img}" bash -c "${test_cmd}"; then
         log_success "Target ${target} (${img}) PASSED docker_smoke validation!"

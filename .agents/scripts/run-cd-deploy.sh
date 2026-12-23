@@ -18,6 +18,7 @@ CD_CONF_FILE="${CD_CONFIG:-}"
 VERIFY_ONLY=false
 RESET_HOST_KEYS=false
 SKIP_GATEKEEPER=false
+BREAK_GLASS_CONFIRM=""
 DRY_RUN=false
 
 usage() {
@@ -34,7 +35,8 @@ Options:
                           (required, or set CD_CONFIG env var)
       --verify-only       Run ./deploy.sh --config <path> --verify only
       --reset-host-keys   Pass --reset-host-keys through to deploy.sh
-      --skip-gatekeeper   Skip gatekeeper-main.sh verification check
+      --skip-gatekeeper   Break-glass override (requires --break-glass-confirm I-ACCEPT-UNVERIFIED-CD)
+      --break-glass-confirm <phrase>  Explicit confirmation phrase for break-glass override
   -n, --dry-run           Validate config, check gatekeeper status, and preview
                           the deploy.sh command without modifying the target server
   -h, --help              Show this help message
@@ -70,6 +72,14 @@ parse_args() {
             --skip-gatekeeper)
                 SKIP_GATEKEEPER=true
                 shift 1
+                ;;
+            --break-glass-confirm)
+                if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                    log_error "Missing confirmation phrase for --break-glass-confirm."
+                    usage "${EXIT_CODE_INVALID_ARGS}"
+                fi
+                BREAK_GLASS_CONFIRM="$2"
+                shift 2
                 ;;
             -n | --dry-run)
                 DRY_RUN=true
@@ -115,7 +125,15 @@ validate_cd_config_file() {
 
 check_gatekeeper_status() {
     if [[ "${SKIP_GATEKEEPER}" == true ]]; then
-        log_warn "Main Branch Gatekeeper check skipped (--skip-gatekeeper)."
+        if [[ "${BREAK_GLASS_CONFIRM}" != "I-ACCEPT-UNVERIFIED-CD" ]]; then
+            log_fatal "--skip-gatekeeper is locked down (P1-3). Pass --break-glass-confirm I-ACCEPT-UNVERIFIED-CD only for documented emergency break-glass deployments."
+        fi
+        local audit_log="${REPO_ROOT}/.agents/knowledge/break-glass-audit.log"
+        local audit_ts
+        audit_ts="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+        printf '%s | run-cd-deploy.sh | --skip-gatekeeper | config=%s | user=%s\n' \
+            "${audit_ts}" "${CD_CONF_FILE}" "${USER:-unknown}" >> "${audit_log}"
+        log_warn "BREAK-GLASS: Main Branch Gatekeeper skipped (--skip-gatekeeper confirmed); recorded in ${audit_log}."
         return 0
     fi
 

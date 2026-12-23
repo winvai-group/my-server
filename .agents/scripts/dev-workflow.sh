@@ -249,8 +249,14 @@ cmd_check() {
         return 0
     fi
 
-    log_info "Step 0/6: Verifying required DevSecOps toolchain (fail-closed)..."
+    log_info "Step 0/6: Verifying required DevSecOps toolchain and Git hooksPath (fail-closed)..."
     check_required_tools
+    local hooks_path=""
+    hooks_path="$(git -C "${REPO_ROOT}" config --get core.hooksPath 2> /dev/null || true)"
+    if [[ "${hooks_path}" != ".agents/hooks/git-hooks" ]]; then
+        log_error "Git core.hooksPath is '${hooks_path:-unset}' (expected '.agents/hooks/git-hooks'). Run: make hooks"
+        exit "${EXIT_CODE_ERROR}"
+    fi
 
     if [[ "${FIX_MODE}" == true ]]; then
         log_info "Running auto-fixers (shfmt --fix & sync-docs --sync)..."
