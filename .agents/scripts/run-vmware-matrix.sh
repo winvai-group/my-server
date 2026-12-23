@@ -398,6 +398,8 @@ PYEOF
     if [[ "${VERIFY_ONLY}" == true ]]; then
         render_verify_conf "${active_ip}" || status=$?
         if [[ "${status}" -eq 0 ]]; then
+            log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-deploy --verify..."
+            sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
             "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
         fi
     else
@@ -406,6 +408,8 @@ PYEOF
             render_verify_conf "${active_ip}" || status=$?
         fi
         if [[ "${status}" -eq 0 ]]; then
+            log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-deploy --verify..."
+            sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
             "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
         fi
     fi

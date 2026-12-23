@@ -228,6 +228,15 @@ backup_config_file() {
 
     init_backup_directory
 
+    # Preserve the initial pre-run snapshot if this path was already backed up
+    # during the same run (also prevents cp failing on dangling relative symlinks
+    # such as /etc/resolv.conf replaced with bootstrap resolvers before Phase 5).
+    local backup_dest="${BACKUP_RUN_DIR}${target_file}"
+    if [[ -e "${backup_dest}" || -L "${backup_dest}" ]]; then
+        log_info "Backup already recorded at ${backup_dest}; preserving initial snapshot."
+        return 0
+    fi
+
     local file_hash file_perm file_owner timestamp
     timestamp="$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     file_hash="$(sha256sum "${target_file}" | awk '{print $1}')"
@@ -238,7 +247,7 @@ backup_config_file() {
     local backup_target_dir
     backup_target_dir="${BACKUP_RUN_DIR}$(dirname "${target_file}")"
     mkdir -p "${backup_target_dir}"
-    cp -a "${target_file}" "${BACKUP_RUN_DIR}${target_file}"
+    cp -a "${target_file}" "${backup_dest}"
 
     # Append to manifest log
     echo "${timestamp}|${file_hash}|${file_perm}|${file_owner}|${target_file}" \

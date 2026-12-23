@@ -399,6 +399,7 @@ Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`
 - Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (timestamp includes 3-digit millisecond resolution).
 - Full file hierarchy, permissions, and ownership are preserved via directory-independent atomic tree replication.
 - Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps.
+- Repeated `backup_config_file()` calls for the same path within a single run preserve the initial pre-run snapshot (avoiding overwrites and dangling-symlink `cp` errors on files like `/etc/resolv.conf`).
 
 ### Performing a Rollback:
 ```bash
