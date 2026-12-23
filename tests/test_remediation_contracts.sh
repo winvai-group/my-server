@@ -337,7 +337,8 @@ test_release_workflow_latest_ci_check() {
 
     if command -v jq > /dev/null 2>&1; then
         local jq_filter
-        jq_filter="$(python3 - "${wf}" << 'PYEOF'
+        jq_filter="$(
+            python3 - "${wf}" << 'PYEOF'
 import re, sys
 text = open(sys.argv[1], "r", encoding="utf-8").read()
 m = re.search(r"JQ_FILTER='(.*?)'", text, re.DOTALL)
@@ -345,7 +346,7 @@ if not m:
     sys.exit(1)
 print(m.group(1))
 PYEOF
-)"
+        )"
         local res
         # Empty runs -> missing
         res="$(printf '{"total_count":0,"workflow_runs":[]}' | jq -r "${jq_filter}")"
@@ -359,6 +360,10 @@ PYEOF
         res="$(printf '{"total_count":2,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"},{"id":2,"run_attempt":1,"run_started_at":null,"created_at":"2026-01-01T11:00:00Z","status":"queued","conclusion":null}]}' | jq -r "${jq_filter}")"
         assert_equals "unsuccessful:queued:none" "${res}" "release.yml JQ_FILTER rejects earlier success when latest is queued"
 
+        # Earlier success, latest queued (run_started_at empty string, newer created_at) -> unsuccessful:queued:none
+        res="$(printf '{"total_count":2,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"},{"id":2,"run_attempt":1,"run_started_at":"","created_at":"2026-01-01T11:00:00Z","status":"queued","conclusion":null}]}' | jq -r "${jq_filter}")"
+        assert_equals "unsuccessful:queued:none" "${res}" "release.yml JQ_FILTER rejects earlier success when latest has empty run_started_at"
+
         # Earlier failure, latest success (even returned out of order) -> completed:success
         res="$(printf '{"total_count":2,"workflow_runs":[{"id":2,"run_attempt":1,"run_started_at":"2026-01-01T11:00:00Z","created_at":"2026-01-01T10:59:00Z","status":"completed","conclusion":"success"},{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"failure"}]}' | jq -r "${jq_filter}")"
         assert_equals "completed:success" "${res}" "release.yml JQ_FILTER accepts latest success regardless of array order"
@@ -370,6 +375,12 @@ PYEOF
         # Truncated pagination -> truncated
         res="$(printf '{"total_count":101,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"}]}' | jq -r "${jq_filter}")"
         assert_equals "truncated" "${res}" "release.yml JQ_FILTER fails closed on truncated pagination"
+
+        # Spoofed status containing colon -> rejected
+        res="$(printf '{"total_count":1,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed:success","conclusion":""}]}' | jq -r "${jq_filter}")"
+        assert_equals "unsuccessful:completed:success:" "${res}" "release.yml JQ_FILTER rejects spoofed status containing colon"
+    else
+        echo "  [ SKIP ] jq not installed; skipping dynamic release.yml JQ_FILTER assertions"
     fi
 }
 

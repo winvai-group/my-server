@@ -55,7 +55,16 @@ jobs:
             if (.total_count // 0) > (.workflow_runs | length) then
               "truncated"
             else
-              (.workflow_runs | sort_by([(.run_started_at // .created_at), (.id // 0), (.run_attempt // 0)]) | last) as $latest
+              (
+                .workflow_runs
+                | sort_by([
+                    ((.run_started_at // .created_at) as $ts
+                      | if ($ts == null or $ts == "") then (.created_at // "") else $ts end),
+                    (.id // 0),
+                    (.run_attempt // 0)
+                  ])
+                | last
+              ) as $latest
               | if $latest == null then
                   "missing"
                 elif ($latest.status == "completed" and $latest.conclusion == "success") then
