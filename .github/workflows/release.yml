@@ -51,10 +51,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          STATUS="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
-          if [[ -z "${STATUS}" || "${STATUS}" -lt 1 ]]; then
-            echo "::error::No successful CI Quality Gate run found for commit ${GITHUB_SHA}."
+          JQ_FILTER='
+            if (.total_count // 0) > (.workflow_runs | length) then
+              "truncated"
+            else
+              (.workflow_runs | sort_by([(.run_started_at // .created_at), (.id // 0), (.run_attempt // 0)]) | last) as $latest
+              | if $latest == null then
+                  "missing"
+                elif ($latest.status == "completed" and $latest.conclusion == "success") then
+                  "completed:success"
+                else
+                  "unsuccessful:\($latest.status // "unknown"):\($latest.conclusion // "none")"
+                end
+            end
+          '
+          LATEST_RUN="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+            --jq "${JQ_FILTER}")"
+          if [[ "${LATEST_RUN}" != "completed:success" ]]; then
+            echo "::error::Latest CI Quality Gate run for commit ${GITHUB_SHA} is not completed:success (got: ${LATEST_RUN:-missing})."
             exit 1
           fi
 

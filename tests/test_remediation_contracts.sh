@@ -296,6 +296,83 @@ test_version_and_doc_contracts() {
     fi
 }
 
+test_release_workflow_latest_ci_check() {
+    echo "=== Testing release.yml Latest CI Run Verification Contract ==="
+
+    local wf="${REPO_ROOT}/.github/workflows/release.yml"
+    local step_block
+    step_block="$(awk '/- name: Verify Green CI Workflow for Tagged Commit/{flag=1} /- name: Verify Main Branch Gatekeeper/{flag=0} flag' "${wf}")"
+
+    # shellcheck disable=SC2016
+    if grep -qF 'head_sha=${GITHUB_SHA}&per_page=100' <<< "${step_block}"; then
+        log_test_pass "release.yml queries CI runs with head_sha and per_page=100"
+    else
+        log_test_fail "release.yml queries CI runs with head_sha and per_page=100" "Query string missing"
+    fi
+
+    if grep -qF '&status=completed' <<< "${step_block}"; then
+        log_test_fail "release.yml must not filter out incomplete runs via &status=completed" "Found &status=completed"
+    else
+        log_test_pass "release.yml does not filter out incomplete runs via &status=completed"
+    fi
+
+    if grep -qF '.run_started_at // .created_at' <<< "${step_block}"; then
+        log_test_pass "release.yml sorts CI runs by .run_started_at // .created_at"
+    else
+        log_test_fail "release.yml sorts CI runs by .run_started_at // .created_at" "Missing sort key"
+    fi
+
+    if grep -qF 'select(.conclusion == "success")] | length' <<< "${step_block}"; then
+        log_test_fail "release.yml removed legacy any-success length check" "Legacy check still present"
+    else
+        log_test_pass "release.yml removed legacy any-success length check"
+    fi
+
+    # shellcheck disable=SC2016
+    if grep -qF '$latest.status == "completed" and $latest.conclusion == "success"' <<< "${step_block}"; then
+        log_test_pass "release.yml requires latest run status==completed and conclusion==success"
+    else
+        log_test_fail "release.yml requires latest run status==completed and conclusion==success" "Missing strict latest check"
+    fi
+
+    if command -v jq > /dev/null 2>&1; then
+        local jq_filter
+        jq_filter="$(python3 - "${wf}" << 'PYEOF'
+import re, sys
+text = open(sys.argv[1], "r", encoding="utf-8").read()
+m = re.search(r"JQ_FILTER='(.*?)'", text, re.DOTALL)
+if not m:
+    sys.exit(1)
+print(m.group(1))
+PYEOF
+)"
+        local res
+        # Empty runs -> missing
+        res="$(printf '{"total_count":0,"workflow_runs":[]}' | jq -r "${jq_filter}")"
+        assert_equals "missing" "${res}" "release.yml JQ_FILTER fails closed on empty workflow_runs"
+
+        # Earlier success, latest failure -> unsuccessful:completed:failure
+        res="$(printf '{"total_count":2,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"},{"id":2,"run_attempt":1,"run_started_at":"2026-01-01T11:00:00Z","created_at":"2026-01-01T10:59:00Z","status":"completed","conclusion":"failure"}]}' | jq -r "${jq_filter}")"
+        assert_equals "unsuccessful:completed:failure" "${res}" "release.yml JQ_FILTER rejects earlier success when latest failed"
+
+        # Earlier success, latest queued (run_started_at null, newer created_at) -> unsuccessful:queued:none
+        res="$(printf '{"total_count":2,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"},{"id":2,"run_attempt":1,"run_started_at":null,"created_at":"2026-01-01T11:00:00Z","status":"queued","conclusion":null}]}' | jq -r "${jq_filter}")"
+        assert_equals "unsuccessful:queued:none" "${res}" "release.yml JQ_FILTER rejects earlier success when latest is queued"
+
+        # Earlier failure, latest success (even returned out of order) -> completed:success
+        res="$(printf '{"total_count":2,"workflow_runs":[{"id":2,"run_attempt":1,"run_started_at":"2026-01-01T11:00:00Z","created_at":"2026-01-01T10:59:00Z","status":"completed","conclusion":"success"},{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"failure"}]}' | jq -r "${jq_filter}")"
+        assert_equals "completed:success" "${res}" "release.yml JQ_FILTER accepts latest success regardless of array order"
+
+        # Same timestamp tie-break by id/attempt -> picks failure
+        res="$(printf '{"total_count":2,"workflow_runs":[{"id":10,"run_attempt":1,"run_started_at":"2026-01-01T11:00:00Z","created_at":"2026-01-01T11:00:00Z","status":"completed","conclusion":"success"},{"id":10,"run_attempt":2,"run_started_at":"2026-01-01T11:00:00Z","created_at":"2026-01-01T11:00:00Z","status":"in_progress","conclusion":null}]}' | jq -r "${jq_filter}")"
+        assert_equals "unsuccessful:in_progress:none" "${res}" "release.yml JQ_FILTER breaks ties using run_attempt"
+
+        # Truncated pagination -> truncated
+        res="$(printf '{"total_count":101,"workflow_runs":[{"id":1,"run_attempt":1,"run_started_at":"2026-01-01T10:00:00Z","created_at":"2026-01-01T09:59:00Z","status":"completed","conclusion":"success"}]}' | jq -r "${jq_filter}")"
+        assert_equals "truncated" "${res}" "release.yml JQ_FILTER fails closed on truncated pagination"
+    fi
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -304,6 +381,7 @@ main() {
     test_gatekeeper_commit_hash_and_ansi
     test_bypass_and_memory_guards
     test_version_and_doc_contracts
+    test_release_workflow_latest_ci_check
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
