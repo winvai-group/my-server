@@ -128,7 +128,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 cleanup_active_vm() {
     if [[ -n "${ACTIVE_TMP_CONF}" && -f "${ACTIVE_TMP_CONF}" ]]; then
         rm -f "${ACTIVE_TMP_CONF}"

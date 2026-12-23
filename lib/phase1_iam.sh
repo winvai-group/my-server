@@ -76,6 +76,7 @@ run_phase1_iam() {
     log_info "================================================================="
 
     # Ensure baseline DNS resolution is fully functional prior to package operations
+    # shellcheck disable=SC2119
     ensure_functional_dns
 
     # Ensure sufficient swap is available to prevent OOM termination during heavy package operations

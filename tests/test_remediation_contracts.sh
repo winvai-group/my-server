@@ -281,6 +281,7 @@ test_version_and_doc_contracts() {
     printf 'PATH="/tmp/evil"\n' > "${evil_conf}"
     chmod 600 "${evil_conf}"
     rc=0
+    # shellcheck disable=SC2016
     env -i PATH="${PATH}" HOME="${HOME}" bash -c 'source "$1/lib/constants.sh"; source "$1/lib/common.sh"; load_config "$2"' _ "${REPO_ROOT}" "${evil_conf}" > /dev/null 2>&1 || rc=$?
     assert_equals "7" "${rc}" "load_config rejects forbidden PATH override in *.conf"
     cleanup_test_sandbox "${env_sandbox}"

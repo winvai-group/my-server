@@ -207,6 +207,7 @@ run_phase3_perimeter() {
     ufw --force enable
     if [[ "${preserve_doh_egress}" == "true" ]]; then
         log_info "Preserving active Phase 5 DoH plaintext DNS egress block rules..."
+        # shellcheck disable=SC2119
         apply_doh_egress_ufw_rules
     fi
     log_success "UFW active with strict 3-port configuration."

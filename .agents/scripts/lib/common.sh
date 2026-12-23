@@ -86,7 +86,9 @@ resolve_gh_config_dir() {
     fi
 
     local abs_common_dir=""
-    abs_common_dir="$(cd "${git_common_dir}" 2> /dev/null && pwd || true)"
+    if ! abs_common_dir="$(cd "${git_common_dir}" 2> /dev/null && pwd)"; then
+        abs_common_dir=""
+    fi
     if [[ -z "${abs_common_dir}" ]]; then
         return 0
     fi

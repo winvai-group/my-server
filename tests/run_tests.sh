@@ -49,7 +49,7 @@ main() {
         chmod 644 "${temp_home}/.ssh/id_ed25519.pub"
         export HOME="${temp_home}"
     fi
-    # shellcheck disable=SC2329 # Invoked via EXIT trap
+    # shellcheck disable=SC2317,SC2329 # Invoked via EXIT trap
     cleanup_test_home() {
         if [[ -n "${temp_home}" && -d "${temp_home}" ]]; then
             rm -rf "${temp_home}"

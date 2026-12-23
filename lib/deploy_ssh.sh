@@ -194,11 +194,13 @@ run_remote_ssh() {
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
         # Export in subshell so secret never appears in /proc/<pid>/cmdline argv of 'env'
+        # shellcheck disable=SC2030,SC2031
         (
             export SSHPASS="${INITIAL_PASSWORD}"
             exec timeout "${timeout_val}s" sshpass -e ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
         )
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
+        # shellcheck disable=SC2030,SC2031
         (
             export DISPLAY="dummy:0"
             export SSH_ASKPASS="${ASKPASS_SCRIPT}"
@@ -243,11 +245,13 @@ run_remote_scp() {
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
         # Export in subshell so secret never appears in /proc/<pid>/cmdline argv of 'env'
+        # shellcheck disable=SC2030,SC2031
         (
             export SSHPASS="${INITIAL_PASSWORD}"
             exec timeout "${timeout_val}s" sshpass -e scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
         )
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
+        # shellcheck disable=SC2030,SC2031
         (
             export DISPLAY="dummy:0"
             export SSH_ASKPASS="${ASKPASS_SCRIPT}"
