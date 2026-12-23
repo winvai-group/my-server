@@ -113,7 +113,7 @@ linux-hardening-setup/
 | `INITIAL_PASSWORD` | *(пусто)* | Пароль первичного входа для INITIAL_USER. Рекомендация по безопасности: оставьте пустым для безопасного скрытого ввода (read -s) или передайте через переменную окружения INITIAL_PASSWORD. |
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Способ повышения привилегий до root при первичном запуске: "none" (INITIAL_USER уже root), "sudo_nopasswd" (sudo без пароля), "sudo_password" (sudo с запросом пароля), "su" (переход через 'su -'). |
 | `SUDO_PASSWORD` | *(пусто)* | Пароль sudo/root для INITIAL_USER (при INITIAL_PRIVILEGE_ESCALATION="sudo_password"). Рекомендация: оставьте пустым для интерактивного запроса или повторного использования INITIAL_PASSWORD. |
-| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
+| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=yes` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
 | `TARGET_ADMIN_USER` | `secadmin` | Выделенная непривилегированная учётная запись администратора с правами sudo. Вход под root по SSH будет полностью отключён. |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем). Защита от блокировки (ensure_sudo_anti_lockout): если создаётся новая учётная запись с пустым TARGET_ADMIN_PASSWORD_HASH (статус L/LK/NP), развёртывание намеренно прервётся при "false" до отключения root в Фазе 2. Для автоматизации задайте "true" (только вход по SSH-ключу), укажите хэш или переиспользуйте существующего INITIAL_USER с паролем. |
 | `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false" для прохождения ensure_sudo_anti_lockout(). Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
@@ -197,7 +197,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -228,7 +228,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_password"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -259,7 +259,7 @@ INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"
@@ -290,7 +290,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"          # Либо "false" + TARGET_ADMIN_PASSWORD_HASH / существующий INITIAL_USER с паролем

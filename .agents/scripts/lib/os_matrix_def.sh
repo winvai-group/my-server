@@ -212,7 +212,10 @@ update_os_test_status() {
     local state_file
     state_file="$(get_matrix_state_file)"
     local tree_hash
-    if [[ -n "${commit_sha}" && "${commit_sha}" != "working-tree" ]] && git -C "${repo_root}" cat-file -e "${commit_sha}^{commit}" > /dev/null 2>&1; then
+    if [[ -n "${commit_sha}" && "${commit_sha}" != "working-tree" ]]; then
+        if ! git -C "${repo_root}" cat-file -e "${commit_sha}^{commit}" > /dev/null 2>&1; then
+            log_fatal "Cannot resolve commit '${commit_sha}' for code_tree_hash (fail-closed)."
+        fi
         tree_hash="$(compute_code_tree_hash "${repo_root}" "${commit_sha}")"
     else
         tree_hash="$(compute_code_tree_hash "${repo_root}")"
@@ -263,7 +266,10 @@ verify_all_targets_passed() {
     local state_file
     state_file="$(get_matrix_state_file)"
     local current_tree_hash
-    if [[ -n "${expected_commit}" && "${expected_commit}" != "working-tree" ]] && git -C "${repo_root}" cat-file -e "${expected_commit}^{commit}" > /dev/null 2>&1; then
+    if [[ -n "${expected_commit}" && "${expected_commit}" != "working-tree" ]]; then
+        if ! git -C "${repo_root}" cat-file -e "${expected_commit}^{commit}" > /dev/null 2>&1; then
+            log_fatal "Cannot resolve expected commit '${expected_commit}' for gatekeeper verification (fail-closed)."
+        fi
         current_tree_hash="$(compute_code_tree_hash "${repo_root}" "${expected_commit}")"
     else
         current_tree_hash="$(compute_code_tree_hash "${repo_root}")"
@@ -282,6 +288,11 @@ required = [
     "ubuntu-24.04",
     "ubuntu-26.04",
 ]
+allowed_attestors = {
+    "docker-runner",
+    "vmware-runner",
+    "ci-runner",
+}
 
 recorded_commit = data.get("commit_sha", "")
 commit_mismatch = False
@@ -294,39 +305,42 @@ docker_bad = []
 real_ok = []
 real_bad = []
 stale_targets = []
-manual_targets = []
+unverified_targets = []
+tier_commit_mismatches = []
+
+def eval_tier(name, tier_name, info):
+    status = info.get("status", "PENDING")
+    tested = info.get("tested", False)
+    t_hash = info.get("code_tree_hash", "")
+    t_attested = info.get("attested_by", "")
+    t_commit = info.get("commit_sha", "")
+
+    if status != "PASS" or tested is not True:
+        return False, f"{name}({status})"
+    if t_attested not in allowed_attestors:
+        unverified_targets.append(f"{name}:{tier_name}({t_attested or 'missing'})")
+        return False, f"{name}(UNVERIFIED_ATTESTOR)"
+    if expected_commit and t_commit != expected_commit:
+        tier_commit_mismatches.append(f"{name}:{tier_name}({t_commit or 'missing'})")
+        return False, f"{name}(COMMIT_MISMATCH)"
+    if t_hash != current_tree_hash:
+        stale_targets.append(f"{name}:{tier_name}")
+        return False, f"{name}(STALE_HASH)"
+    return True, name
 
 for name in required:
     info = targets.get(name, {})
-    d_info = info.get("docker_smoke", {})
-    r_info = info.get("real_host_e2e", {})
-
-    d_status = d_info.get("status", "PENDING")
-    r_status = r_info.get("status", "PENDING")
-    d_hash = d_info.get("code_tree_hash", "")
-    r_hash = r_info.get("code_tree_hash", "")
-    d_attested = d_info.get("attested_by", "")
-    r_attested = r_info.get("attested_by", "")
-
-    if d_status == "PASS" and d_attested == "manual":
-        manual_targets.append(f"{name}:docker_smoke")
-        docker_bad.append(f"{name}(UNVERIFIED_MANUAL)")
-    elif d_status == "PASS" and d_hash == current_tree_hash:
-        docker_ok.append(name)
+    d_ok, d_label = eval_tier(name, "docker_smoke", info.get("docker_smoke", {}))
+    if d_ok:
+        docker_ok.append(d_label)
     else:
-        docker_bad.append(f"{name}({d_status})")
-        if d_status == "PASS" and d_hash != current_tree_hash:
-            stale_targets.append(f"{name}:docker_smoke")
+        docker_bad.append(d_label)
 
-    if r_status == "PASS" and r_attested == "manual":
-        manual_targets.append(f"{name}:real_host_e2e")
-        real_bad.append(f"{name}(UNVERIFIED_MANUAL)")
-    elif r_status == "PASS" and r_hash == current_tree_hash:
-        real_ok.append(name)
+    r_ok, r_label = eval_tier(name, "real_host_e2e", info.get("real_host_e2e", {}))
+    if r_ok:
+        real_ok.append(r_label)
     else:
-        real_bad.append(f"{name}({r_status})")
-        if r_status == "PASS" and r_hash != current_tree_hash:
-            stale_targets.append(f"{name}:real_host_e2e")
+        real_bad.append(r_label)
 
 hash_prefix_len = 16
 print(f"CURRENT_CODE_TREE_HASH : {current_tree_hash[:hash_prefix_len]}...")
@@ -337,18 +351,21 @@ print(f"DOCKER_SMOKE           : {len(docker_ok)}/{len(required)}")
 print(f"REAL_HOST_E2E          : {len(real_ok)}/{len(required)}")
 if commit_mismatch:
     print(f"COMMIT_SHA_MISMATCH    : expected '{expected_commit}', recorded '{recorded_commit or 'none'}'")
+if tier_commit_mismatches:
+    print("TIER_COMMIT_MISMATCH   : " + ", ".join(tier_commit_mismatches))
 if docker_bad:
     print("DOCKER_PENDING_OR_FAIL : " + ", ".join(docker_bad))
 if real_bad:
     print("REAL_PENDING_OR_FAIL   : " + ", ".join(real_bad))
 if stale_targets:
     print("STALE_HASH_TARGETS     : " + ", ".join(stale_targets))
-if manual_targets:
-    print("MANUAL_UNVERIFIED      : " + ", ".join(manual_targets))
+if unverified_targets:
+    print("UNVERIFIED_ATTESTATION : " + ", ".join(unverified_targets))
 
 if (
     not commit_mismatch
-    and not manual_targets
+    and not tier_commit_mismatches
+    and not unverified_targets
     and len(docker_ok) == len(required)
     and len(real_ok) == len(required)
 ):

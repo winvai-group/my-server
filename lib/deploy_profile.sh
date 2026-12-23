@@ -207,15 +207,23 @@ resolve_remote_admin_account() {
         return 0
     fi
 
-    local remote_non_root
-    remote_non_root="$(run_remote_ssh "awk -F: -v min_uid='${UID_MIN_NON_ROOT}' -v nobody_uid='${UID_NOBODY}' '(\$3 >= min_uid && \$3 != nobody_uid) {print \$1}' /etc/passwd" 2> /dev/null | head -n1)"
-    if [[ -n "${remote_non_root}" ]]; then
-        TARGET_ADMIN_USER="${remote_non_root}"
-        log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
-    else
+    local remote_users=()
+    mapfile -t remote_users < <(run_remote_ssh "awk -F: -v min_uid='${UID_MIN_NON_ROOT}' -v nobody_uid='${UID_NOBODY}' '(\$3 >= min_uid && \$3 != nobody_uid) {print \$1}' /etc/passwd" 2> /dev/null || true)
+    if [[ "${#remote_users[@]}" -eq 0 || -z "${remote_users[0]:-}" ]]; then
         TARGET_ADMIN_USER="${DEFAULT_ADMIN_USER}"
         log_info "Single root user detected. TARGET_ADMIN_USER set to: ${TARGET_ADMIN_USER}"
+        return 0
     fi
+
+    local user_list=" ${remote_users[*]} "
+    if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" && "${user_list}" == *" ${INITIAL_USER} "* ]]; then
+        TARGET_ADMIN_USER="${INITIAL_USER}"
+    elif [[ -n "${TARGET_ADMIN_USER:-}" && "${TARGET_ADMIN_USER}" != "root" && "${user_list}" == *" ${TARGET_ADMIN_USER} "* ]]; then
+        : # Retain existing TARGET_ADMIN_USER
+    else
+        TARGET_ADMIN_USER="${remote_users[0]}"
+    fi
+    log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
 }
 
 resolve_remote_privilege_escalation() {

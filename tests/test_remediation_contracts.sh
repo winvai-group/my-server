@@ -57,8 +57,8 @@ test_pre_tool_hook_bypass_guards() {
     assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies malformed JSON"
 
     # Bypass command patterns -> deny
+    # shellcheck disable=SC2016
     local bad_cmds=(
-        # shellcheck disable=SC2016
         '$(git push origin main)'
         'eval "git push origin main"'
         'bash -c "git push origin main"'
@@ -273,6 +273,27 @@ test_version_and_doc_contracts() {
     local rc=0
     "${REPO_ROOT}/.agents/scripts/sync-docs.sh" --check > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "sync-docs.sh --check verifies EN/RU defaults & localization contract"
+
+    # load_config rejects dangerous runtime env var overrides (PATH, LD_PRELOAD, etc.)
+    local env_sandbox
+    env_sandbox="$(create_test_sandbox)"
+    local evil_conf="${env_sandbox}/evil.conf"
+    printf 'PATH="/tmp/evil"\n' > "${evil_conf}"
+    chmod 600 "${evil_conf}"
+    rc=0
+    env -i PATH="${PATH}" HOME="${HOME}" bash -c 'source "$1/lib/constants.sh"; source "$1/lib/common.sh"; load_config "$2"' _ "${REPO_ROOT}" "${evil_conf}" > /dev/null 2>&1 || rc=$?
+    assert_equals "7" "${rc}" "load_config rejects forbidden PATH override in *.conf"
+    cleanup_test_sandbox "${env_sandbox}"
+
+    # gatekeeper-main.sh fails closed when given a non-existent commit SHA
+    local bad_sha_out=""
+    rc=0
+    bad_sha_out="$("${REPO_ROOT}/.agents/scripts/gatekeeper-main.sh" --branch main --commit "0000000000000000000000000000000000000000" 2>&1)" || rc=$?
+    if ((rc != 0)); then
+        log_test_pass "gatekeeper-main.sh fails closed on non-existent commit SHA"
+    else
+        log_test_fail "gatekeeper-main.sh fails closed on non-existent commit SHA" "Exited 0 with output: ${bad_sha_out}"
+    fi
 }
 
 main() {

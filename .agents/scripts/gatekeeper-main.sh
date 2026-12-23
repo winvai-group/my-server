@@ -81,7 +81,10 @@ if [[ -z "${COMMIT_SHA}" ]]; then
 fi
 
 STATE_FILE="$(get_matrix_state_file)"
-if [[ -n "${COMMIT_SHA}" && "${COMMIT_SHA}" != "working-tree" ]] && git -C "${REPO_ROOT}" cat-file -e "${COMMIT_SHA}^{commit}" > /dev/null 2>&1; then
+if [[ -n "${COMMIT_SHA}" && "${COMMIT_SHA}" != "working-tree" ]]; then
+    if ! git -C "${REPO_ROOT}" cat-file -e "${COMMIT_SHA}^{commit}" > /dev/null 2>&1; then
+        log_fatal "Cannot resolve commit '${COMMIT_SHA}' for gatekeeper check (fail-closed)."
+    fi
     CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}" "${COMMIT_SHA}")"
 else
     CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}")"

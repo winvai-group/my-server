@@ -219,7 +219,7 @@ run_single_vm_entry() {
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name}" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name}" "real" "vmware-runner"
         fi
         return 1
     fi
@@ -228,7 +228,7 @@ run_single_vm_entry() {
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real" "vmware-runner"
         fi
         return 1
     fi
@@ -244,7 +244,7 @@ run_single_vm_entry() {
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "Timed out waiting for SSH on ${clone_name} (port ${check_port})" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "Timed out waiting for SSH on ${clone_name} (port ${check_port})" "real" "vmware-runner"
         fi
         return 1
     fi
@@ -389,13 +389,13 @@ PYEOF
     if [[ "${status}" -eq 0 ]]; then
         log_success "VMware target '${os_id}' (${clone_name}) PASSED!"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E deploy + verify passed on ${clone_name}" "real"
+            update_os_test_status "${os_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E deploy + verify passed on ${clone_name}" "real" "vmware-runner"
         fi
         return 0
     else
         log_error "VMware target '${os_id}' (${clone_name}) FAILED (exit=${status})!"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status})" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status})" "real" "vmware-runner"
         fi
         return 1
     fi

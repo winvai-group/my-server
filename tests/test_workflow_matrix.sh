@@ -37,8 +37,23 @@ test_ubuntu_lts_matrix_definition() {
 test_dual_tier_gatekeeper_hash() {
     echo "=== Running Dual-Tier Gatekeeper & Tree Hash Tests ==="
 
+    local tmp_repo
+    tmp_repo="$(mktemp -d)"
+    git -C "${tmp_repo}" init -b develop > /dev/null 2>&1
+    git -C "${tmp_repo}" config user.name "Test Runner"
+    git -C "${tmp_repo}" config user.email "test@example.invalid"
+    printf 'all:\n\t@true\n' > "${tmp_repo}/Makefile"
+    git -C "${tmp_repo}" add Makefile
+    git -C "${tmp_repo}" commit -m "initial" > /dev/null 2>&1
+    local prev_sha
+    prev_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    printf 'all:\n\t@echo v2\n' > "${tmp_repo}/Makefile"
+    git -C "${tmp_repo}" add Makefile
+    git -C "${tmp_repo}" commit -m "v2" > /dev/null 2>&1
+    local head_sha
+    head_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     local tree_hash
-    tree_hash="$(compute_code_tree_hash "${REPO_ROOT}")"
+    tree_hash="$(compute_code_tree_hash "${tmp_repo}" "${head_sha}")"
     assert_match '^[0-9a-f]{64}$' "${tree_hash}" \
         "compute_code_tree_hash outputs a 64-char SHA-256 hex digest"
 
@@ -48,25 +63,33 @@ test_dual_tier_gatekeeper_hash() {
     now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
     # Build a synthetic state JSON where both docker_smoke PASS, but 1 real_host_e2e is PENDING
-    python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" << 'PYEOF'
+    python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" "${head_sha}" "${prev_sha}" << 'PYEOF'
 import json
 import sys
 
-out_path, tree_hash, now_utc = sys.argv[1:4]
+out_path, tree_hash, now_utc, head_sha, prev_sha = sys.argv[1:6]
 targets = ["ubuntu-24.04", "ubuntu-26.04"]
 data = {
     "last_updated": now_utc,
-    "commit_sha": "abc1234",
+    "commit_sha": prev_sha,
     "code_tree_hash": tree_hash,
     "targets": {}
 }
 for i, t in enumerate(targets):
     data["targets"][t] = {
         "family": "debian",
-        "docker_smoke": {"tested": True, "status": "PASS", "code_tree_hash": tree_hash},
+        "docker_smoke": {
+            "tested": True,
+            "status": "PASS",
+            "commit_sha": head_sha,
+            "attested_by": "docker-runner",
+            "code_tree_hash": tree_hash,
+        },
         "real_host_e2e": {
             "tested": i != 0,
             "status": "PENDING" if i == 0 else "PASS",
+            "commit_sha": "" if i == 0 else head_sha,
+            "attested_by": "" if i == 0 else "vmware-runner",
             "code_tree_hash": "" if i == 0 else tree_hash,
         },
     }
@@ -74,36 +97,86 @@ with open(out_path, "w", encoding="utf-8") as f:
     json.dump(data, f)
 PYEOF
 
-    # Override get_matrix_state_file locally to test isolated state
+    # Override get_repo_root & get_matrix_state_file locally to test isolated state & git repo
+    get_repo_root() {
+        echo "${tmp_repo}"
+    }
     get_matrix_state_file() {
         echo "${tmp_state}"
     }
 
     local rc=0
-    verify_all_targets_passed "abc1234" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${prev_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING target even if docker_smoke is 2/2 PASS"
 
-    # Mark remaining target PASS with matching hash
-    update_os_test_status "ubuntu-24.04" "PASS" "def5678" "Verified on clone-test-u2404ser64b" "real" > /dev/null 2>&1
+    # Mark remaining target PASS with matching hash and verified runner attestor
+    update_os_test_status "ubuntu-24.04" "PASS" "${head_sha}" "Verified on clone-test-u2404ser64b" "real" "vmware-runner" > /dev/null 2>&1
     rc=0
-    verify_all_targets_passed "def5678" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 2/2 PASS for active tree hash"
 
-    # Simulate stale hash on 1 target
+    # Simulate spoofed/missing attested_by on 1 target
     python3 - "${tmp_state}" << 'PYEOF'
 import json, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "manual"
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects unverified/spoofed attested_by value"
+
+    # Simulate empty attested_by on 1 target
+    python3 - "${tmp_state}" << 'PYEOF'
+import json, sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = ""
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects empty attested_by value"
+
+    # Restore valid attestor, then simulate per-target commit_sha mismatch
+    python3 - "${tmp_state}" "${prev_sha}" << 'PYEOF'
+import json, sys
+p, prev_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "docker-runner"
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = prev_sha
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects per-target commit_sha mismatch"
+
+    # Restore matching commit_sha, then simulate stale hash on 1 target
+    python3 - "${tmp_state}" "${head_sha}" << 'PYEOF'
+import json, sys
+p, head_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = head_sha
 d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = "0" * 64
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "def5678" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects stale code_tree_hash mismatch"
 
-    rm -f "${tmp_state}"
+    get_repo_root() {
+        echo "${REPO_ROOT}"
+    }
+    rm -rf "${tmp_repo}" "${tmp_state}"
 }
 
 test_vmware_safety_guards() {

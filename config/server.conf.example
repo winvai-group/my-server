@@ -73,7 +73,7 @@ SUDO_PASSWORD=""
 
 # Extra SSH connection options for bastion hosts, proxies, or specific ciphers.
 # Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15"
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 
 # ==============================================================================

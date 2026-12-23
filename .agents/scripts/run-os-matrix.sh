@@ -26,7 +26,7 @@ Usage: $0 [OPTIONS]
 
 Options:
   -t, --target <os_id>      Specific OS target to test or record (or 'all')
-  -r, --record <status>     Record test result manually: PASS, FAIL, or PENDING
+  -r, --record <status>     Record test status manually: FAIL or PENDING (PASS forbidden; runner-only)
       --tier <docker|real>  Verification tier to record (default: real)
   -d, --details <text>      Optional test notes or execution summary
   -n, --dry-run             Perform dry-run without updating remote hosts
@@ -135,8 +135,8 @@ fi
 
 log_info "For automated VMware sequential testing on clean clones, run:"
 echo "  .agents/scripts/run-vmware-matrix.sh --target ${TARGET_OS}"
-log_info "Or for manual remote host testing:"
+log_info "Or for manual remote host verification (note: manual '--record PASS' is forbidden per P0-1):"
 echo "  .agents/scripts/generate-test-conf.sh --output config/test-${TARGET_OS}.conf --set SERVER_IP=<IP> ..."
 echo "  ./deploy.sh --config config/test-${TARGET_OS}.conf"
 echo "  ./deploy.sh --config config/test-${TARGET_OS}.conf --verify"
-echo "  .agents/scripts/run-os-matrix.sh --target ${TARGET_OS} --tier real --record PASS --details 'Verified PASS on ${TARGET_OS}'"
+echo "  # PASS attestations must be recorded by run-vmware-matrix.sh or verified CI runner."

@@ -355,6 +355,11 @@ import re, sys
 conf_path = sys.argv[1]
 home_dir = sys.argv[2]
 pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+forbidden_keys = {
+    "PATH", "IFS", "LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV",
+    "SHELLOPTS", "BASHOPTS", "PS4", "HOME", "EUID", "UID", "PWD", "OLDPWD",
+    "TMPDIR", "CDPATH", "GLOBIGNORE",
+}
 
 with open(conf_path, "r", encoding="utf-8") as f:
     for lineno, raw in enumerate(f, start=1):
@@ -367,6 +372,9 @@ with open(conf_path, "r", encoding="utf-8") as f:
             sys.stderr.write(f"ERROR: Invalid config syntax at {conf_path}:{lineno}\n")
             sys.exit(1)
         key, rhs = m.group(1), m.group(2).lstrip()
+        if key in forbidden_keys:
+            sys.stderr.write(f"ERROR: Forbidden config key '{key}' at {conf_path}:{lineno}\n")
+            sys.exit(1)
         if rhs.startswith("'"):
             end = rhs.find("'", 1)
             if end == -1:
@@ -473,7 +481,7 @@ resolve_target_admin_user() {
     fi
 
     if [[ "${#non_root_users[@]}" -eq 0 ]]; then
-        TARGET_ADMIN_USER="secadmin"
+        TARGET_ADMIN_USER="${DEFAULT_ADMIN_USER}"
         log_info "Single root user detected. Designating administrator: ${TARGET_ADMIN_USER}"
     else
         # Non-root user(s) exist on the system
