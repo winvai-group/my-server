@@ -42,6 +42,8 @@ test_dual_tier_gatekeeper_hash() {
     git -C "${tmp_repo}" init -b develop > /dev/null 2>&1
     git -C "${tmp_repo}" config user.name "Test Runner"
     git -C "${tmp_repo}" config user.email "test@example.invalid"
+    git -C "${tmp_repo}" config commit.gpgSign false
+    git -C "${tmp_repo}" config tag.gpgSign false
     printf 'all:\n\t@true\n' > "${tmp_repo}/Makefile"
     git -C "${tmp_repo}" add Makefile
     git -C "${tmp_repo}" commit -m "initial" > /dev/null 2>&1

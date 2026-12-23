@@ -33,6 +33,7 @@ RECORD=true
 ACTIVE_CLONE_NAME=""
 ACTIVE_CLONE_VMX=""
 ACTIVE_TMP_CONF=""
+ACTIVE_KNOWN_HOSTS=""
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -132,6 +133,9 @@ done
 cleanup_active_vm() {
     if [[ -n "${ACTIVE_TMP_CONF}" && -f "${ACTIVE_TMP_CONF}" ]]; then
         rm -f "${ACTIVE_TMP_CONF}"
+    fi
+    if [[ -n "${ACTIVE_KNOWN_HOSTS}" && -f "${ACTIVE_KNOWN_HOSTS}" ]]; then
+        rm -f "${ACTIVE_KNOWN_HOSTS}"
     fi
     if [[ "${DRY_RUN}" == false && -n "${ACTIVE_CLONE_VMX}" && -n "${VMRUN_BIN:-}" && -x "${VMRUN_BIN:-}" ]]; then
         vm_stop_clean "${VMRUN_BIN}" "${ACTIVE_CLONE_NAME}" "${ACTIVE_CLONE_VMX}" "${VMWARE_STOP_TIMEOUT_SEC:-60}" || true
@@ -261,6 +265,45 @@ run_single_vm_entry() {
         verify_priv_esc="sudo_password"
     fi
 
+    local ssh_extra_opts=""
+    pin_vm_host_key() {
+        local target_ip="$1"
+        local target_port="$2"
+        if [[ -z "${ACTIVE_KNOWN_HOSTS}" ]]; then
+            ACTIVE_KNOWN_HOSTS="$(mktemp /tmp/vmware-known-hosts.XXXXXX)"
+            chmod 600 "${ACTIVE_KNOWN_HOSTS}"
+        fi
+        local scanned=""
+        local attempt
+        for attempt in 1 2 3; do
+            scanned="$(timeout 10s ssh-keyscan -T 5 -p "${target_port}" "${target_ip}" < /dev/null 2> /dev/null || true)"
+            if [[ -n "${scanned}" ]]; then
+                break
+            fi
+            log_warn "ssh-keyscan attempt ${attempt}/3 returned empty for ${target_ip}:${target_port}; retrying..."
+            sleep 2
+        done
+        if [[ -z "${scanned}" ]]; then
+            log_error "Failed to scan SSH host key for ${target_ip}:${target_port} on '${clone_name}'."
+            return 1
+        fi
+        printf '%s\n' "${scanned}" > "${ACTIVE_KNOWN_HOSTS}"
+        chmod 600 "${ACTIVE_KNOWN_HOSTS}"
+        ssh_extra_opts="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${ACTIVE_KNOWN_HOSTS}"
+    }
+
+    if ! pin_vm_host_key "${active_ip}" "${check_port}"; then
+        rm -f "${ACTIVE_KNOWN_HOSTS}"
+        ACTIVE_KNOWN_HOSTS=""
+        vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
+        ACTIVE_CLONE_NAME=""
+        ACTIVE_CLONE_VMX=""
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "ssh-keyscan failed for ${clone_name} (${active_ip}:${check_port})" "real" "vmware-runner"
+        fi
+        return 1
+    fi
+
     # Pass overrides (including secrets) strictly via --json-stdin (zero argv exposure)
     VM_CONF_SERVER_IP="${active_ip}" \
         VM_CONF_INITIAL_USER="${init_user}" \
@@ -275,6 +318,7 @@ run_single_vm_entry() {
         VM_CONF_INITIAL_PRIV_ESC="${priv_esc}" \
         VM_CONF_INITIAL_PASSWORD="${init_pass}" \
         VM_CONF_TARGET_ADMIN_USER="${VMWARE_TARGET_ADMIN_USER}" \
+        VM_CONF_SSH_EXTRA_OPTS="${ssh_extra_opts}" \
         python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
 import json, os
 d = {
@@ -290,6 +334,7 @@ d = {
     "INITIAL_PRIVILEGE_ESCALATION": os.environ["VM_CONF_INITIAL_PRIV_ESC"],
     "INITIAL_PASSWORD": os.environ["VM_CONF_INITIAL_PASSWORD"],
     "TARGET_ADMIN_USER": os.environ["VM_CONF_TARGET_ADMIN_USER"],
+    "SSH_EXTRA_OPTS": os.environ["VM_CONF_SSH_EXTRA_OPTS"],
 }
 if os.environ.get("VM_CONF_COLOCATED") == "true":
     d["ENABLE_HOST_NGINX"] = "false"
@@ -300,6 +345,7 @@ PYEOF
 
     render_verify_conf() {
         local target_ip="$1"
+        pin_vm_host_key "${target_ip}" "${VMWARE_TARGET_SSH_PORT}" || return 1
         VM_CONF_SERVER_IP="${target_ip}" \
             VM_CONF_INITIAL_USER="${init_user}" \
             VM_CONF_INITIAL_SSH_PORT="${PORT_SSH_DEFAULT}" \
@@ -315,6 +361,7 @@ PYEOF
             VM_CONF_INITIAL_SSH_KEY_PATH="${privkey_path}" \
             VM_CONF_INITIAL_PRIV_ESC="${verify_priv_esc}" \
             VM_CONF_TARGET_ADMIN_USER="${post_admin_user}" \
+            VM_CONF_SSH_EXTRA_OPTS="${ssh_extra_opts}" \
             python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
 import json, os
 d = {
@@ -332,6 +379,7 @@ d = {
     "INITIAL_SSH_KEY_PATH": os.environ["VM_CONF_INITIAL_SSH_KEY_PATH"],
     "INITIAL_PRIVILEGE_ESCALATION": os.environ["VM_CONF_INITIAL_PRIV_ESC"],
     "TARGET_ADMIN_USER": os.environ["VM_CONF_TARGET_ADMIN_USER"],
+    "SSH_EXTRA_OPTS": os.environ["VM_CONF_SSH_EXTRA_OPTS"],
 }
 if os.environ.get("VM_CONF_COLOCATED") == "true":
     d["ENABLE_HOST_NGINX"] = "false"
@@ -348,12 +396,16 @@ PYEOF
 
     local status=0
     if [[ "${VERIFY_ONLY}" == true ]]; then
-        render_verify_conf "${active_ip}"
-        "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+        render_verify_conf "${active_ip}" || status=$?
+        if [[ "${status}" -eq 0 ]]; then
+            "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+        fi
     else
         "${REPO_ROOT}/deploy.sh" "${deploy_opts[@]}" || status=$?
         if [[ "${status}" -eq 0 ]]; then
-            render_verify_conf "${active_ip}"
+            render_verify_conf "${active_ip}" || status=$?
+        fi
+        if [[ "${status}" -eq 0 ]]; then
             "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
         fi
     fi
@@ -368,8 +420,10 @@ PYEOF
             if ! reboot_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${VMWARE_TARGET_SSH_PORT}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
                 status=1
             else
-                render_verify_conf "${reboot_ip}"
-                "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+                render_verify_conf "${reboot_ip}" || status=$?
+                if [[ "${status}" -eq 0 ]]; then
+                    "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+                fi
             fi
         fi
     fi
@@ -381,6 +435,10 @@ PYEOF
 
     rm -f "${tmp_conf}"
     ACTIVE_TMP_CONF=""
+    if [[ -n "${ACTIVE_KNOWN_HOSTS}" ]]; then
+        rm -f "${ACTIVE_KNOWN_HOSTS}"
+        ACTIVE_KNOWN_HOSTS=""
+    fi
 
     vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
     ACTIVE_CLONE_NAME=""

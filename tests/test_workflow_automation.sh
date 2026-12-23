@@ -226,6 +226,8 @@ test_release_and_hook_guards() {
     git -C "${git_sandbox}" init -b develop > /dev/null 2>&1
     git -C "${git_sandbox}" config user.name "Test Bot"
     git -C "${git_sandbox}" config user.email "test@example.com"
+    git -C "${git_sandbox}" config commit.gpgSign false
+    git -C "${git_sandbox}" config tag.gpgSign false
     echo "2.0.0" > "${git_sandbox}/VERSION"
     cat << 'EOF' > "${git_sandbox}/CHANGELOG.md"
 # Changelog
@@ -306,6 +308,8 @@ test_resolve_gh_config_dir() {
     git -C "${main_repo}" init -b develop > /dev/null 2>&1
     git -C "${main_repo}" config user.name "Test Bot"
     git -C "${main_repo}" config user.email "test@example.com"
+    git -C "${main_repo}" config commit.gpgSign false
+    git -C "${main_repo}" config tag.gpgSign false
     echo "x" > "${main_repo}/README.md"
     git -C "${main_repo}" add README.md
     git -C "${main_repo}" commit -m "chore: init" > /dev/null 2>&1
