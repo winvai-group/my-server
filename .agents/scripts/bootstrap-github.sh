@@ -20,6 +20,8 @@ CONF_FILE=""
 DRY_RUN=false
 SKIP_SECRETS=false
 SKIP_PROTECTION=false
+ALLOW_FREE_PLAN=false
+STAGING_REVIEWER_ID="${STAGING_REVIEWER_ID:-}"
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -36,6 +38,8 @@ Options:
   -n, --dry-run               Preview API and CLI actions without modifying GitHub
       --skip-secrets          Skip uploading environment secrets and variables
       --skip-protection       Skip applying branch protection rules
+      --allow-free-plan       Explicitly pass --allow-free-plan to configure-branch-protection.sh (loud warn on HTTP 403)
+      --reviewer-id <id>      Numeric GitHub user ID required to review 'staging' deployments
   -h, --help                  Show this help message
 EOF
     exit "${exit_code}"
@@ -67,6 +71,18 @@ while [[ $# -gt 0 ]]; do
             SKIP_PROTECTION=true
             shift 1
             ;;
+        --allow-free-plan)
+            ALLOW_FREE_PLAN=true
+            shift 1
+            ;;
+        --reviewer-id)
+            if [[ $# -lt 2 || -z "${2:-}" || ! "${2}" =~ ^[0-9]+$ ]]; then
+                log_error "--reviewer-id requires a numeric GitHub user ID."
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            STAGING_REVIEWER_ID="$2"
+            shift 2
+            ;;
         -h | --help)
             usage "${EXIT_CODE_SUCCESS}"
             ;;
@@ -88,7 +104,7 @@ resolve_repo_slug() {
         REPO_SLUG="$(echo "${origin_url}" | sed -E 's#(.*github\.com[:/])(.*)(\.git)?$#\2#' | sed 's/\.git$//')"
     fi
     if [[ -z "${REPO_SLUG}" ]]; then
-        REPO_SLUG="owner/linux-hardening-setup"
+        log_fatal "Unable to determine GitHub repository slug from 'remote.origin.url' (fail-closed). Pass --repo <owner/repo> explicitly."
     fi
 }
 
@@ -185,12 +201,41 @@ ensure_repository_settings() {
 
 ensure_environment() {
     local endpoint="repos/${REPO_SLUG}/environments/${ENV_NAME}"
+    local payload=""
+    if [[ -n "${STAGING_REVIEWER_ID}" ]]; then
+        payload="$(
+            cat << EOF
+{
+  "wait_timer": 0,
+  "reviewers": [{"type": "User", "id": ${STAGING_REVIEWER_ID}}],
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+        )"
+    else
+        log_warn "No --reviewer-id / STAGING_REVIEWER_ID supplied for '${ENV_NAME}'; environment reviewers will not be enforced until configured."
+        payload="$(
+            cat << 'EOF'
+{
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+        )"
+    fi
+
     log_info "Ensuring GitHub Environment '${ENV_NAME}' exists on ${REPO_SLUG}..."
     if [[ "${DRY_RUN}" == true ]]; then
-        echo "[DRY-RUN] gh api -X PUT \"${endpoint}\""
+        echo "[DRY-RUN] gh api -X PUT \"${endpoint}\" --input -"
+        echo "${payload}"
         return 0
     fi
-    gh api -X PUT "${endpoint}" > /dev/null
+    echo "${payload}" | gh api -X PUT "${endpoint}" --input - > /dev/null
     log_success "Environment '${ENV_NAME}' is ready."
 }
 
@@ -295,7 +340,11 @@ apply_branch_protection() {
         return 0
     fi
 
-    local args=(--repo "${REPO_SLUG}" --branch all --allow-free-plan)
+    local args=(--repo "${REPO_SLUG}" --branch all)
+    if [[ "${ALLOW_FREE_PLAN}" == true ]]; then
+        log_warn "Operator explicitly passed --allow-free-plan; HTTP 403 branch-protection errors will warn loudly instead of failing."
+        args+=(--allow-free-plan)
+    fi
     if [[ "${DRY_RUN}" == true ]]; then
         args+=(--dry-run)
     fi

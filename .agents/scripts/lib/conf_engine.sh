@@ -19,7 +19,7 @@ source "${SCRIPT_DIR}/common.sh"
 render_conf_preserving_comments() {
     local template_file="$1"
     local output_file="$2"
-    local overrides_json="$3"
+    local overrides_json="${3:-}"
 
     if [[ ! -f "${template_file}" ]]; then
         log_fatal "Template file not found: ${template_file}"
@@ -31,30 +31,78 @@ render_conf_preserving_comments() {
         mkdir -p "${out_dir}"
     fi
 
-    python3 -c "
-import sys, json, re
+    # Pass overrides JSON via fd 3 (never argv, never world-readable temp file)
+    # to avoid /proc/<pid>/cmdline secret exposure and heredoc stdin collision.
+    if [[ -n "${overrides_json}" ]]; then
+        _run_conf_renderer "${template_file}" "${output_file}" 3<<< "${overrides_json}"
+    else
+        _run_conf_renderer "${template_file}" "${output_file}" 3<<< "{}"
+    fi
+}
+
+_run_conf_renderer() {
+    local template_file="$1"
+    local output_file="$2"
+
+    python3 - "${template_file}" "${output_file}" << 'PYEOF'
+import json
+import os
+import re
+import secrets
+import sys
 
 template_file = sys.argv[1]
 output_file = sys.argv[2]
-overrides_raw = sys.argv[3]
+with os.fdopen(3, "r", encoding="utf-8") as jf:
+    overrides_raw = jf.read()
 
 try:
-    overrides = json.loads(overrides_raw)
+    overrides = json.loads(overrides_raw) if overrides_raw.strip() else {}
 except Exception as e:
-    sys.stderr.write(f'Invalid JSON overrides: {e}\n')
+    sys.stderr.write(f"Invalid JSON overrides: {e}\n")
     sys.exit(1)
 
-with open(template_file, 'r', encoding='utf-8') as f:
+if not isinstance(overrides, dict):
+    sys.stderr.write("Invalid JSON overrides: expected an object mapping keys to values.\n")
+    sys.exit(1)
+
+with open(template_file, "r", encoding="utf-8") as f:
     lines = f.readlines()
 
 output_lines = []
-assigned_keys = set()
-
-var_pattern = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=([\"\']?)(.*?)([\"\']?)(\s*#.*)?$')
+known_keys = set()
+var_pattern = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=([\"']?)(.*?)([\"']?)(\s*#.*)?$")
 
 for line in lines:
     stripped = line.strip()
-    if not stripped or stripped.startswith('#'):
+    if stripped and not stripped.startswith("#"):
+        m = var_pattern.match(stripped)
+        if m:
+            known_keys.add(m.group(1))
+
+unknown_keys = sorted(k for k in overrides.keys() if k not in known_keys)
+if unknown_keys:
+    sys.stderr.write(f"Unknown configuration key(s) not present in template: {', '.join(unknown_keys)}\n")
+    sys.exit(1)
+
+# Validate no control chars / newlines in override values
+for k, v in overrides.items():
+    v_str = str(v)
+    if any(ch in v_str for ch in ("\n", "\r", "\0")):
+        sys.stderr.write(f"Invalid control character or newline in value for key '{k}'.\n")
+        sys.exit(1)
+
+def escape_double_quoted(val):
+    return (
+        val.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+    )
+
+for line in lines:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
         output_lines.append(line)
         continue
 
@@ -62,37 +110,46 @@ for line in lines:
     if match:
         key = match.group(1)
         open_quote = match.group(2)
-        val = match.group(3)
-        close_quote = match.group(4)
-        inline_comment = match.group(5) or ''
+        inline_comment = match.group(5) or ""
 
         if key in overrides:
-            assigned_keys.add(key)
-            new_val = overrides[key]
-            new_val_str = str(new_val)
-            dollar = chr(36)
-            squote = chr(39)
-            # Preserve literal '$' in password hashes by using single quotes when safe
-            if (key == 'TARGET_ADMIN_PASSWORD_HASH' or new_val_str.startswith((dollar + '6' + dollar, dollar + 'y' + dollar))) and new_val_str and squote not in new_val_str:
-                quote = squote
+            new_val_str = str(overrides[key])
+            # Preserve literal '$' in password hashes using single quotes when safe
+            if (
+                key == "TARGET_ADMIN_PASSWORD_HASH"
+                or new_val_str.startswith(("$6$", "$y$"))
+            ) and new_val_str and "'" not in new_val_str:
+                new_line = f"{key}='{new_val_str}'{inline_comment}\n"
             elif open_quote or not new_val_str.isdigit():
-                quote = '\"'
+                escaped = escape_double_quoted(new_val_str)
+                new_line = f'{key}="{escaped}"{inline_comment}\n'
             else:
-                quote = ''
-            new_line = f'{key}={quote}{new_val}{quote}{inline_comment}\n'
+                new_line = f"{key}={new_val_str}{inline_comment}\n"
             output_lines.append(new_line)
         else:
             output_lines.append(line)
     else:
         output_lines.append(line)
 
-with open(output_file, 'w', encoding='utf-8') as f:
-    f.writelines(output_lines)
-
-# Set secure permissions (0600) for generated conf
-import os
-os.chmod(output_file, 0o600)
-" "${template_file}" "${output_file}" "${overrides_json}"
+# Atomic write with 0600 permissions from file creation (zero 0644 TOCTOU window)
+out_dir = os.path.dirname(os.path.abspath(output_file)) or "."
+os.makedirs(out_dir, exist_ok=True)
+tmp_path = os.path.join(out_dir, f".tmp-conf-{os.getpid()}-{secrets.token_hex(8)}")
+fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.writelines(output_lines)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, output_file)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
+PYEOF
 }
 
 verify_conf_comment_fidelity() {

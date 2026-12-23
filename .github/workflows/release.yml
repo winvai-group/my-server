@@ -9,14 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  build-and-release:
-    name: Build, Attest & Publish Release
+  verify-release-eligibility:
+    name: Verify Tag Signature, Main Ancestry, CI & Gatekeeper
     runs-on: ubuntu-latest
-
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+      actions: read
 
     steps:
       - name: Checkout Code
@@ -32,22 +30,88 @@ jobs:
             echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
             exit 1
           fi
+
+      - name: Verify Tag Is Ancestor of origin/main
+        run: |
+          git fetch origin main --depth=0
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::Tagged commit ${GITHUB_SHA} is NOT an ancestor of origin/main."
+            exit 1
+          fi
+
+      - name: Verify Cryptographic Tag Signature
+        run: |
+          if ! git verify-tag "${GITHUB_REF_NAME}"; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' failed cryptographic signature verification (git verify-tag)."
+            exit 1
+          fi
+
+      - name: Verify Green CI Workflow for Tagged Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STATUS="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
+          if [[ -z "${STATUS}" || "${STATUS}" -lt 1 ]]; then
+            echo "::error::No successful CI Quality Gate run found for commit ${GITHUB_SHA}."
+            exit 1
+          fi
+
+      - name: Verify Main Branch Gatekeeper
+        run: |
+          .agents/scripts/gatekeeper-main.sh --branch main --commit "${GITHUB_SHA}"
+
+  build-and-release:
+    name: Build, Attest & Publish Release
+    needs: verify-release-eligibility
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Release Version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${TAG_VERSION}" != "${FILE_VERSION}" ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
+            exit 1
+          fi
           echo "RELEASE_VERSION=${TAG_VERSION}" >> "${GITHUB_ENV}"
 
-      - name: Build Distribution Bundle & SHA-256 Checksums
+      - name: Build Allowlisted Distribution Bundle
         run: |
+          set -euo pipefail
           VERSION="${RELEASE_VERSION}"
           ARCHIVE_VERSIONED="linux-hardening-setup-${VERSION}.tar.gz"
           ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
           SBOM_FILE="linux-hardening-setup-${VERSION}.sbom.cdx.json"
+          # Strict allowlist of runtime files only (excludes .git, .github, .agents, tests, coverage, *.conf, secrets)
           tar \
-            --exclude="./.git" \
-            --exclude="./coverage" \
-            --exclude="*.conf" \
-            --exclude="*.tar.gz" \
-            --exclude="SHA256SUMS" \
-            --exclude="*.sbom.cdx.json" \
-            -czf "/tmp/${ARCHIVE_VERSIONED}" .
+            --exclude='*.conf' \
+            --exclude='.env' \
+            --exclude='id_*' \
+            --exclude='*.pem' \
+            --exclude='*.key' \
+            -czf "/tmp/${ARCHIVE_VERSIONED}" \
+            deploy.sh \
+            setup.sh \
+            VERSION \
+            LICENSE \
+            README.md \
+            README_RU.md \
+            config/server.conf.example \
+            lib \
+            templates
           mv "/tmp/${ARCHIVE_VERSIONED}" "./${ARCHIVE_VERSIONED}"
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
           {
@@ -84,25 +148,23 @@ jobs:
           NOTES_FILE="/tmp/release_notes_${VERSION}.md"
           export VERSION NOTES_FILE
           python3 - << 'PYEOF'
-          import os, re
+          import os, re, sys
 
           ver = os.environ["VERSION"]
           notes_file = os.environ["NOTES_FILE"]
-          try:
-              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
-                  content = f.read()
-              pattern = rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)"
-              match = re.search(pattern, content, re.DOTALL)
-              notes = match.group(1).strip() if match else f"Production release {ver}"
-              with open(notes_file, "w", encoding="utf-8") as f:
-                  f.write(notes + "\n")
-          except Exception:
-              with open(notes_file, "w", encoding="utf-8") as f:
-                  f.write(f"Production release {ver}\n")
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              content = f.read()
+          pattern = rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)"
+          match = re.search(pattern, content, re.DOTALL)
+          if not match:
+              sys.stderr.write(f"ERROR: No release notes section found for {ver} in CHANGELOG.md\n")
+              sys.exit(1)
+          with open(notes_file, "w", encoding="utf-8") as f:
+              f.write(match.group(1).strip() + "\n")
           PYEOF
           echo "NOTES_FILE=${NOTES_FILE}" >> "${GITHUB_ENV}"
 
-      - name: Publish GitHub Release
+      - name: Create Draft GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5  # v3.0.6
         with:
           name: "Release ${{ github.ref_name }}"
@@ -112,5 +174,12 @@ jobs:
             ${{ env.ARCHIVE_CANONICAL }}
             ${{ env.SBOM_FILE }}
             SHA256SUMS
-          draft: false
+          draft: true
           prerelease: false
+
+      - name: Promote Verified Draft Release to Published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "${GITHUB_REF_NAME}" --draft=false

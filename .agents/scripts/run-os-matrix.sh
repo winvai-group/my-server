@@ -102,15 +102,18 @@ if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
 fi
 
 if [[ -n "${TARGET_OS}" && -n "${RECORD_STATUS}" ]]; then
+    if [[ "${RECORD_STATUS}" == "PASS" ]]; then
+        log_fatal "Manual '--record PASS' is FORBIDDEN (P0-1 fail-closed integrity invariant). PASS attestations must be produced exclusively by verified runners (run-docker-matrix.sh / run-vmware-matrix.sh / CI workflow attestation)."
+    fi
     if [[ "${TARGET_OS}" == "all" ]]; then
         for t in "${REQUIRED_OS_TARGETS[@]}"; do
             log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${t}"
-            update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"
+            update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
         done
         log_success "Updated all 2 Ubuntu OS targets [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
     else
         log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${TARGET_OS}"
-        update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"
+        update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
         log_success "Updated target ${TARGET_OS} [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
     fi
     exit "${EXIT_CODE_SUCCESS}"

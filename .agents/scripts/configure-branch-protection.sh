@@ -64,7 +64,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Detect repo slug from origin if not provided
+# Detect repo slug from origin if not provided (fail-closed)
 if [[ -z "${REPO_SLUG}" ]]; then
     origin_url="$(git -C "${REPO_ROOT}" config --get remote.origin.url 2> /dev/null || true)"
     if [[ -n "${origin_url}" ]]; then
@@ -72,7 +72,7 @@ if [[ -z "${REPO_SLUG}" ]]; then
         REPO_SLUG="$(echo "${origin_url}" | sed -E 's#(.*github\.com[:/])(.*)(\.git)?$#\2#' | sed 's/\.git$//')"
     fi
     if [[ -z "${REPO_SLUG}" ]]; then
-        REPO_SLUG="owner/linux-hardening-setup"
+        log_fatal "Unable to determine GitHub repository slug from 'remote.origin.url' (fail-closed). Pass --repo <owner/repo> explicitly."
     fi
 fi
 
@@ -119,7 +119,11 @@ configure_main_protection() {
     ]
   },
   "enforce_admins": true,
-  "required_pull_request_reviews": null,
+  "required_pull_request_reviews": {
+    "dismiss_stale_reviews": true,
+    "require_code_owner_reviews": true,
+    "required_approving_review_count": 1
+  },
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false,
@@ -150,11 +154,17 @@ configure_develop_protection() {
     "contexts": [
       "Fast Lint & Security Audits",
       "Unit Tests & Coverage",
-      "Security Scan (Trivy)"
+      "Security Scan (Trivy)",
+      "Ubuntu LTS Matrix Smoke (ubuntu-24.04)",
+      "Ubuntu LTS Matrix Smoke (ubuntu-26.04)"
     ]
   },
   "enforce_admins": true,
-  "required_pull_request_reviews": null,
+  "required_pull_request_reviews": {
+    "dismiss_stale_reviews": true,
+    "require_code_owner_reviews": true,
+    "required_approving_review_count": 1
+  },
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false,
