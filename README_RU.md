@@ -526,6 +526,7 @@ flowchart TD
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
 - **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `2/2 docker_smoke` + `2/2 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
+- **Защита веток (`.agents/scripts/configure-branch-protection.sh`)**: По умолчанию включает строгий корпоративный режим для `main` и `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, запрет force-push и удаления). Для solo-репозитория с единственным коллаборатором предусмотрен явный флаг `--solo-maintainer`: он выставляет `0` обязательных аппрувов и отключает требование CODEOWNERS, сохраняя `enforce_admins: true`, обязательные PR и все проверки CI (при появлении второго ревьюера перезапустите скрипт без этого флага).
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

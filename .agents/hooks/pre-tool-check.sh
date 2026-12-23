@@ -132,8 +132,33 @@ for pattern, msg in BLOCKED_PATTERNS:
     if re.search(pattern, cmd):
         deny(f"BLOCKED BY SECURITY GUARD: {msg}")
 
+def split_shell_segments(command_line):
+    normalized = re.sub(r"\\\r?\n", " ", command_line)
+    segments, buf = [], []
+    in_single = in_double = escaped = False
+    i = 0
+    while i < len(normalized):
+        ch = normalized[i]
+        if escaped:
+            buf.append(ch); escaped = False; i += 1; continue
+        if ch == "\\" and not in_single:
+            buf.append(ch); escaped = True; i += 1; continue
+        if ch == "'" and not in_double:
+            in_single = not in_single; buf.append(ch); i += 1; continue
+        if ch == '"' and not in_single:
+            in_double = not in_double; buf.append(ch); i += 1; continue
+        if not in_single and not in_double:
+            if normalized[i:i + 2] in ("&&", "||"):
+                segments.append("".join(buf)); buf = []; i += 2; continue
+            if ch in (";", "\n", "|"):
+                segments.append("".join(buf)); buf = []; i += 1; continue
+        buf.append(ch); i += 1
+    if buf:
+        segments.append("".join(buf))
+    return segments
+
 def inspect_git_push(command_line, repo_dir):
-    segments = re.split(r"(?:&&|\|\||[;\n|])", command_line)
+    segments = split_shell_segments(command_line)
     for seg in segments:
         seg = seg.strip()
         if not seg:

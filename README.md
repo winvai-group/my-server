@@ -527,6 +527,7 @@ flowchart TD
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
 - **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 2/2 `docker_smoke` + 2/2 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
+- **Branch Protection Governance (`.agents/scripts/configure-branch-protection.sh`)**: By default enforces strict corporate protection on `main` and `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, no force-push/deletions). When only a single collaborator exists, the explicit `--solo-maintainer` flag may be passed to set approvals to `0` and disable CODEOWNERS review while keeping `enforce_admins: true`, required PRs, and all CI checks (re-run without `--solo-maintainer` once a second reviewer joins).
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

@@ -16,6 +16,7 @@ TARGET_BRANCH="all"
 REPO_SLUG=""
 DRY_RUN=false
 ALLOW_FREE_PLAN=false
+SOLO_MAINTAINER=false
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -26,12 +27,17 @@ Options:
   -r, --repo <owner/repo>     Target GitHub repository slug (auto-detected from origin by default)
   -b, --branch <name|all>     Target branch: 'main', 'develop', or 'all' (default: all)
   -n, --dry-run               Print API requests and payload payloads without applying
+      --solo-maintainer       Solo-maintainer exception: keep enforce_admins=true, strict CI checks,
+                              no force-push/deletions, and PR requirement, but set required approvals
+                              to 0 and require_code_owner_reviews=false (avoids self-lock when only 1
+                              collaborator exists). Remove this flag once a second reviewer joins.
       --allow-free-plan       Warn and exit 0 if GitHub returns HTTP 403 due to GitHub Free plan limits
   -h, --help                  Show this help message
 
 Examples:
   $0 --dry-run
   $0 --repo my-org/linux-hardening-setup --branch main
+  $0 --repo my-org/linux-hardening-setup --solo-maintainer
 EOF
     exit "${exit_code}"
 }
@@ -48,6 +54,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -n | --dry-run)
             DRY_RUN=true
+            shift 1
+            ;;
+        --solo-maintainer)
+            SOLO_MAINTAINER=true
             shift 1
             ;;
         --allow-free-plan)
@@ -103,9 +113,16 @@ apply_protection_payload() {
 
 configure_main_protection() {
     local endpoint="repos/${REPO_SLUG}/branches/main/protection"
+    local req_approvals=1
+    local req_codeowners="true"
+    if [[ "${SOLO_MAINTAINER}" == true ]]; then
+        log_warn "Solo-maintainer exception enabled (--solo-maintainer) for 'main': setting required_approving_review_count=0 and require_code_owner_reviews=false while keeping enforce_admins=true, strict CI checks, and PR requirement. Re-run without --solo-maintainer once a second reviewer is added."
+        req_approvals=0
+        req_codeowners="false"
+    fi
     local payload
     payload="$(
-        cat << 'EOF'
+        cat << EOF
 {
   "required_status_checks": {
     "strict": true,
@@ -121,8 +138,8 @@ configure_main_protection() {
   "enforce_admins": true,
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,
-    "require_code_owner_reviews": true,
-    "required_approving_review_count": 1
+    "require_code_owner_reviews": ${req_codeowners},
+    "required_approving_review_count": ${req_approvals}
   },
   "restrictions": null,
   "allow_force_pushes": false,
@@ -145,9 +162,16 @@ EOF
 
 configure_develop_protection() {
     local endpoint="repos/${REPO_SLUG}/branches/develop/protection"
+    local req_approvals=1
+    local req_codeowners="true"
+    if [[ "${SOLO_MAINTAINER}" == true ]]; then
+        log_warn "Solo-maintainer exception enabled (--solo-maintainer) for 'develop': setting required_approving_review_count=0 and require_code_owner_reviews=false while keeping enforce_admins=true, strict CI checks, and PR requirement. Re-run without --solo-maintainer once a second reviewer is added."
+        req_approvals=0
+        req_codeowners="false"
+    fi
     local payload
     payload="$(
-        cat << 'EOF'
+        cat << EOF
 {
   "required_status_checks": {
     "strict": true,
@@ -162,8 +186,8 @@ configure_develop_protection() {
   "enforce_admins": true,
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,
-    "require_code_owner_reviews": true,
-    "required_approving_review_count": 1
+    "require_code_owner_reviews": ${req_codeowners},
+    "required_approving_review_count": ${req_approvals}
   },
   "restrictions": null,
   "allow_force_pushes": false,

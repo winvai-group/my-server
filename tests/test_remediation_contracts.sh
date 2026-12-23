@@ -385,6 +385,33 @@ PYEOF
     fi
 }
 
+test_configure_branch_protection_solo_flag() {
+    echo "=== Testing configure-branch-protection.sh Strict Default & --solo-maintainer ==="
+    local out=""
+    local rc=0
+
+    # Strict corporate default: 1 approval, CODEOWNERS required, enforce_admins=true
+    out="$("${REPO_ROOT}/.agents/scripts/configure-branch-protection.sh" --repo example/repo --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "configure-branch-protection.sh --dry-run exits 0"
+    assert_match '"required_approving_review_count": 1' "${out}" "default branch protection requires 1 approval"
+    assert_match '"require_code_owner_reviews": true' "${out}" "default branch protection requires CODEOWNERS review"
+    assert_match '"enforce_admins": true' "${out}" "default branch protection enforces admins"
+
+    # Explicit solo-maintainer exception: 0 approvals, CODEOWNERS off, enforce_admins STILL true
+    rc=0
+    out="$("${REPO_ROOT}/.agents/scripts/configure-branch-protection.sh" --repo example/repo --solo-maintainer --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "configure-branch-protection.sh --solo-maintainer --dry-run exits 0"
+    assert_match '"required_approving_review_count": 0' "${out}" "--solo-maintainer sets required approvals to 0"
+    assert_match '"require_code_owner_reviews": false' "${out}" "--solo-maintainer disables CODEOWNERS requirement"
+    assert_match '"enforce_admins": true' "${out}" "--solo-maintainer keeps enforce_admins=true"
+    assert_match "Solo-maintainer exception enabled" "${out}" "--solo-maintainer logs explicit warning"
+
+    # Quote-aware splitter in pre-tool-check.sh must allow '|' inside quotes
+    local hook_out=""
+    hook_out="$(printf '%s' '{"toolCall":{"name":"run_command","args":{"CommandLine":"git grep -n \"foo|bar\" README.md"}}}' | "${REPO_ROOT}/.agents/hooks/pre-tool-check.sh")"
+    assert_match '"decision": "allow"' "${hook_out}" "pre-tool-check.sh allows pipe character inside quotes"
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -394,6 +421,7 @@ main() {
     test_bypass_and_memory_guards
     test_version_and_doc_contracts
     test_release_workflow_latest_ci_check
+    test_configure_branch_protection_solo_flag
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
