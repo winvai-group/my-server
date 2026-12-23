@@ -24,13 +24,19 @@ verify_web_port_listener() {
     local test_name="$2"
     local host_nginx_enabled="$3"
 
-    if ss -tulpn | grep -E ":${port}\b" &> /dev/null; then
+    local ss_line=""
+    ss_line="$(ss -tulpn 2> /dev/null | grep -E ":${port}\b" || true)"
+    if [[ -n "${ss_line}" ]]; then
         local ext_owner=""
         ext_owner="$(get_external_tcp_port_owner "${port}" 2> /dev/null || true)"
         if [[ -n "${ext_owner}" ]]; then
             report_result "${test_name}" "PASS" "Port ${port} is listening (external service: ${ext_owner})."
-        else
+        elif grep -q '"nginx"' <<< "${ss_line}"; then
             report_result "${test_name}" "PASS" "Port ${port} is listening (Nginx)."
+        elif grep -q 'users:((' <<< "${ss_line}"; then
+            report_result "${test_name}" "PASS" "Port ${port} is listening (process confirmed)."
+        else
+            report_result "${test_name}" "WARN" "Port ${port} is listening (process ownership unavailable without elevated privileges)."
         fi
     elif [[ "${host_nginx_enabled}" == "false" ]]; then
         report_result "${test_name}" "WARN" "Port ${port} is not listening yet (host Nginx disabled via ENABLE_HOST_NGINX=false; awaiting external/container proxy)."

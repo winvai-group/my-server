@@ -145,6 +145,10 @@ disable_host_nginx_service() {
 #   PORT_HTTP, PORT_HTTPS, TARGET_ADMIN_USER, ADMIN_GROUP
 #   PERM_PUBLIC_CONFIG, PERM_SECURE_CONFIG
 #######################################
+escape_sed_replacement() {
+    printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
+}
+
 configure_nginx_reverse_proxy() {
     local host_nginx_enabled="${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}"
     if [[ "${host_nginx_enabled}" == "false" ]]; then
@@ -189,8 +193,18 @@ configure_nginx_reverse_proxy() {
     mkdir -p "${nginx_conf_dir}"
     backup_config_file "${nginx_hardening_conf}"
 
+    if [[ "${PRIMARY_DOMAIN}" == *"/"* || "${PRIMARY_DOMAIN}" == *$'\n'* || "${PRIMARY_DOMAIN}" == *" "* ]]; then
+        log_fatal "Invalid PRIMARY_DOMAIN '${PRIMARY_DOMAIN}': must not contain '/', spaces, or newlines."
+    fi
+
+    local esc_rate esc_primary_domain esc_admin_user esc_admin_group
+    esc_rate="$(escape_sed_replacement "${NGINX_RATE_LIMIT_GENERAL_RATE}")"
+    esc_primary_domain="$(escape_sed_replacement "${PRIMARY_DOMAIN}")"
+    esc_admin_user="$(escape_sed_replacement "${TARGET_ADMIN_USER}")"
+    esc_admin_group="$(escape_sed_replacement "${ADMIN_GROUP}")"
+
     local nginx_template="${LIB_DIR}/../templates/nginx/99-hardening.conf.template"
-    sed -e "s|{{NGINX_RATE_LIMIT_GENERAL_RATE}}|${NGINX_RATE_LIMIT_GENERAL_RATE}|g" \
+    sed -e "s|{{NGINX_RATE_LIMIT_GENERAL_RATE}}|${esc_rate}|g" \
         -e "s|{{NGINX_CLIENT_BODY_TIMEOUT}}|${NGINX_CLIENT_BODY_TIMEOUT}|g" \
         -e "s|{{NGINX_CLIENT_HEADER_TIMEOUT}}|${NGINX_CLIENT_HEADER_TIMEOUT}|g" \
         -e "s|{{NGINX_SEND_TIMEOUT}}|${NGINX_SEND_TIMEOUT}|g" \
@@ -239,7 +253,7 @@ EOF
 
     if [[ ! -f "${ssl_cert_path}" || ! -f "${ssl_key_path}" ]]; then
         log_info "Generating temporary self-signed TLS certificate for ${PRIMARY_DOMAIN}..."
-        openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+        openssl req -x509 -nodes -days "${SSL_SELFSIGNED_DAYS}" -newkey "${SSL_SELFSIGNED_KEYSPEC}" \
             -keyout "${ssl_key_path}" -out "${ssl_cert_path}" \
             -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" > /dev/null 2>&1
         chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
@@ -248,7 +262,7 @@ EOF
 
     # Ensure ACME webroot directory exists with correct permissions
     mkdir -p /var/www/html
-    chmod 755 /var/www/html
+    chmod "${PERM_WEBROOT_DIR}" /var/www/html
 
     # Detect existing non-Nginx listeners on HTTP/HTTPS ports before enabling sites
     local http_conflict_owner=""
@@ -293,14 +307,14 @@ EOF
     # Deploy stream VPN template
     mkdir -p /etc/nginx/stream.d
     local stream_vpn_example="/etc/nginx/stream.d/vpn-multiplex.conf.example"
-    sed -e "s|{{PRIMARY_DOMAIN}}|${PRIMARY_DOMAIN}|g" \
+    sed -e "s|{{PRIMARY_DOMAIN}}|${esc_primary_domain}|g" \
         -e "s|{{NGINX_STREAM_TIMEOUT}}|${NGINX_STREAM_TIMEOUT}|g" \
         "${LIB_DIR}/../templates/nginx/stream-vpn.conf.template" > "${stream_vpn_example}"
 
     # Deploy hardened systemd backend template
     local backend_service_example="/etc/systemd/system/backend-sample.service.example"
-    sed -e "s|{{TARGET_ADMIN_USER}}|${TARGET_ADMIN_USER}|g" \
-        -e "s|{{ADMIN_GROUP}}|${ADMIN_GROUP}|g" \
+    sed -e "s|{{TARGET_ADMIN_USER}}|${esc_admin_user}|g" \
+        -e "s|{{ADMIN_GROUP}}|${esc_admin_group}|g" \
         "${LIB_DIR}/../templates/nginx/backend-sample.service.template" > "${backend_service_example}"
 
     # Validate Nginx configuration syntax
@@ -317,6 +331,10 @@ EOF
         if ! systemctl restart nginx; then
             log_error "nginx.service failed to start. Recent journal diagnostics:"
             journalctl -u nginx.service -n 20 --no-pager 2> /dev/null || true
+            if [[ -n "${BACKUP_RUN_DIR:-}" && -f "${BACKUP_RUN_DIR}/manifest.log" ]]; then
+                log_warn "Triggering rollback from ${BACKUP_RUN_DIR} after nginx startup failure..."
+                restore_backup "${BACKUP_RUN_DIR}"
+            fi
             log_fatal "Aborting due to nginx.service startup failure."
         fi
 

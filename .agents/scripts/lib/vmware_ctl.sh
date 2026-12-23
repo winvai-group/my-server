@@ -162,11 +162,8 @@ vm_prepare_clean_clone() {
                 return 1
             fi
         else
-            log_warn "Snapshot '${snapshot_name}' not found on '${clone_name}'; creating baseline snapshot now."
-            if ! timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}"; then
-                log_error "Failed to create baseline snapshot '${snapshot_name}' on '${clone_name}'."
-                return 1
-            fi
+            log_error "SAFETY GUARD: Baseline snapshot '${snapshot_name}' is missing on '${clone_name}'. Refusing to snapshot current (potentially dirty) state (P1-12). Use --reclone from golden template instead."
+            return 1
         fi
         return 0
     fi

@@ -128,7 +128,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 cleanup_active_vm() {
     if [[ -n "${ACTIVE_TMP_CONF}" && -f "${ACTIVE_TMP_CONF}" ]]; then
         rm -f "${ACTIVE_TMP_CONF}"
@@ -219,7 +219,7 @@ run_single_vm_entry() {
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name}" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name}" "real" "vmware-runner"
         fi
         return 1
     fi
@@ -228,7 +228,7 @@ run_single_vm_entry() {
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real" "vmware-runner"
         fi
         return 1
     fi
@@ -243,6 +243,9 @@ run_single_vm_entry() {
         vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
+        if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "Timed out waiting for SSH on ${clone_name} (port ${check_port})" "real" "vmware-runner"
+        fi
         return 1
     fi
 
@@ -258,39 +261,85 @@ run_single_vm_entry() {
         verify_priv_esc="sudo_password"
     fi
 
-    local common_args=(
-        --output "${tmp_conf}"
-        --set "SERVER_IP=${active_ip}"
-        --set "INITIAL_USER=${init_user}"
-        --set "INITIAL_SSH_PORT=${PORT_SSH_DEFAULT}"
-        --set "SUDO_PASSWORD=${init_pass}"
-        --set "TARGET_SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
-        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${VMWARE_TARGET_ADMIN_PUBKEY_FILE}"
-        --set "TARGET_HOSTNAME=${clone_name}"
-        --set "PRIMARY_DOMAIN=${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}"
-    )
-    if [[ "${COLOCATED_MODE}" == true ]]; then
-        common_args+=(--set "ENABLE_HOST_NGINX=false" --set "SSH_ALLOW_TCP_FORWARDING=local" --set "ENABLE_IP_FORWARDING=true")
-    fi
+    # Pass overrides (including secrets) strictly via --json-stdin (zero argv exposure)
+    VM_CONF_SERVER_IP="${active_ip}" \
+        VM_CONF_INITIAL_USER="${init_user}" \
+        VM_CONF_INITIAL_SSH_PORT="${PORT_SSH_DEFAULT}" \
+        VM_CONF_SUDO_PASSWORD="${init_pass}" \
+        VM_CONF_TARGET_SSH_PORT="${VMWARE_TARGET_SSH_PORT}" \
+        VM_CONF_TARGET_ADMIN_SSH_PUBKEY_FILE="${VMWARE_TARGET_ADMIN_PUBKEY_FILE}" \
+        VM_CONF_TARGET_HOSTNAME="${clone_name}" \
+        VM_CONF_PRIMARY_DOMAIN="${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}" \
+        VM_CONF_COLOCATED="${COLOCATED_MODE}" \
+        VM_CONF_INITIAL_AUTH_METHOD="password" \
+        VM_CONF_INITIAL_PRIV_ESC="${priv_esc}" \
+        VM_CONF_INITIAL_PASSWORD="${init_pass}" \
+        VM_CONF_TARGET_ADMIN_USER="${VMWARE_TARGET_ADMIN_USER}" \
+        python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
+import json, os
+d = {
+    "SERVER_IP": os.environ["VM_CONF_SERVER_IP"],
+    "INITIAL_USER": os.environ["VM_CONF_INITIAL_USER"],
+    "INITIAL_SSH_PORT": os.environ["VM_CONF_INITIAL_SSH_PORT"],
+    "SUDO_PASSWORD": os.environ["VM_CONF_SUDO_PASSWORD"],
+    "TARGET_SSH_PORT": os.environ["VM_CONF_TARGET_SSH_PORT"],
+    "TARGET_ADMIN_SSH_PUBKEY_FILE": os.environ["VM_CONF_TARGET_ADMIN_SSH_PUBKEY_FILE"],
+    "TARGET_HOSTNAME": os.environ["VM_CONF_TARGET_HOSTNAME"],
+    "PRIMARY_DOMAIN": os.environ["VM_CONF_PRIMARY_DOMAIN"],
+    "INITIAL_AUTH_METHOD": os.environ["VM_CONF_INITIAL_AUTH_METHOD"],
+    "INITIAL_PRIVILEGE_ESCALATION": os.environ["VM_CONF_INITIAL_PRIV_ESC"],
+    "INITIAL_PASSWORD": os.environ["VM_CONF_INITIAL_PASSWORD"],
+    "TARGET_ADMIN_USER": os.environ["VM_CONF_TARGET_ADMIN_USER"],
+}
+if os.environ.get("VM_CONF_COLOCATED") == "true":
+    d["ENABLE_HOST_NGINX"] = "false"
+    d["SSH_ALLOW_TCP_FORWARDING"] = "local"
+    d["ENABLE_IP_FORWARDING"] = "true"
+print(json.dumps(d))
+PYEOF
 
-    local conf_args=(
-        "${common_args[@]}"
-        --set "INITIAL_AUTH_METHOD=password"
-        --set "INITIAL_PRIVILEGE_ESCALATION=${priv_esc}"
-        --set "INITIAL_PASSWORD=${init_pass}"
-        --set "TARGET_ADMIN_USER=${VMWARE_TARGET_ADMIN_USER}"
-    )
-    "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${conf_args[@]}"
-
-    local verify_args=(
-        "${common_args[@]}"
-        --set "SSH_PORT=${VMWARE_TARGET_SSH_PORT}"
-        --set "SSH_USER=${post_admin_user}"
-        --set "INITIAL_AUTH_METHOD=key"
-        --set "INITIAL_SSH_KEY_PATH=${privkey_path}"
-        --set "INITIAL_PRIVILEGE_ESCALATION=${verify_priv_esc}"
-        --set "TARGET_ADMIN_USER=${post_admin_user}"
-    )
+    render_verify_conf() {
+        local target_ip="$1"
+        VM_CONF_SERVER_IP="${target_ip}" \
+            VM_CONF_INITIAL_USER="${init_user}" \
+            VM_CONF_INITIAL_SSH_PORT="${PORT_SSH_DEFAULT}" \
+            VM_CONF_SUDO_PASSWORD="${init_pass}" \
+            VM_CONF_TARGET_SSH_PORT="${VMWARE_TARGET_SSH_PORT}" \
+            VM_CONF_TARGET_ADMIN_SSH_PUBKEY_FILE="${VMWARE_TARGET_ADMIN_PUBKEY_FILE}" \
+            VM_CONF_TARGET_HOSTNAME="${clone_name}" \
+            VM_CONF_PRIMARY_DOMAIN="${clone_name}.${VMWARE_PRIMARY_DOMAIN_SUFFIX}" \
+            VM_CONF_COLOCATED="${COLOCATED_MODE}" \
+            VM_CONF_SSH_PORT="${VMWARE_TARGET_SSH_PORT}" \
+            VM_CONF_SSH_USER="${post_admin_user}" \
+            VM_CONF_INITIAL_AUTH_METHOD="key" \
+            VM_CONF_INITIAL_SSH_KEY_PATH="${privkey_path}" \
+            VM_CONF_INITIAL_PRIV_ESC="${verify_priv_esc}" \
+            VM_CONF_TARGET_ADMIN_USER="${post_admin_user}" \
+            python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
+import json, os
+d = {
+    "SERVER_IP": os.environ["VM_CONF_SERVER_IP"],
+    "INITIAL_USER": os.environ["VM_CONF_INITIAL_USER"],
+    "INITIAL_SSH_PORT": os.environ["VM_CONF_INITIAL_SSH_PORT"],
+    "SUDO_PASSWORD": os.environ["VM_CONF_SUDO_PASSWORD"],
+    "TARGET_SSH_PORT": os.environ["VM_CONF_TARGET_SSH_PORT"],
+    "TARGET_ADMIN_SSH_PUBKEY_FILE": os.environ["VM_CONF_TARGET_ADMIN_SSH_PUBKEY_FILE"],
+    "TARGET_HOSTNAME": os.environ["VM_CONF_TARGET_HOSTNAME"],
+    "PRIMARY_DOMAIN": os.environ["VM_CONF_PRIMARY_DOMAIN"],
+    "SSH_PORT": os.environ["VM_CONF_SSH_PORT"],
+    "SSH_USER": os.environ["VM_CONF_SSH_USER"],
+    "INITIAL_AUTH_METHOD": os.environ["VM_CONF_INITIAL_AUTH_METHOD"],
+    "INITIAL_SSH_KEY_PATH": os.environ["VM_CONF_INITIAL_SSH_KEY_PATH"],
+    "INITIAL_PRIVILEGE_ESCALATION": os.environ["VM_CONF_INITIAL_PRIV_ESC"],
+    "TARGET_ADMIN_USER": os.environ["VM_CONF_TARGET_ADMIN_USER"],
+}
+if os.environ.get("VM_CONF_COLOCATED") == "true":
+    d["ENABLE_HOST_NGINX"] = "false"
+    d["SSH_ALLOW_TCP_FORWARDING"] = "local"
+    d["ENABLE_IP_FORWARDING"] = "true"
+print(json.dumps(d))
+PYEOF
+    }
 
     local deploy_opts=(--config "${tmp_conf}")
     if [[ "${CLEAN_MODE}" != "existing" ]]; then
@@ -299,12 +348,12 @@ run_single_vm_entry() {
 
     local status=0
     if [[ "${VERIFY_ONLY}" == true ]]; then
-        "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
+        render_verify_conf "${active_ip}"
         "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
     else
         "${REPO_ROOT}/deploy.sh" "${deploy_opts[@]}" || status=$?
         if [[ "${status}" -eq 0 ]]; then
-            "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}"
+            render_verify_conf "${active_ip}"
             "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
         fi
     fi
@@ -319,7 +368,7 @@ run_single_vm_entry() {
             if ! reboot_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${VMWARE_TARGET_SSH_PORT}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
                 status=1
             else
-                "${_RUN_VMWARE_DIR}/generate-test-conf.sh" "${verify_args[@]}" --set "SERVER_IP=${reboot_ip}"
+                render_verify_conf "${reboot_ip}"
                 "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
             fi
         fi
@@ -340,13 +389,13 @@ run_single_vm_entry() {
     if [[ "${status}" -eq 0 ]]; then
         log_success "VMware target '${os_id}' (${clone_name}) PASSED!"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E deploy + verify passed on ${clone_name}" "real"
+            update_os_test_status "${os_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E deploy + verify passed on ${clone_name}" "real" "vmware-runner"
         fi
         return 0
     else
         log_error "VMware target '${os_id}' (${clone_name}) FAILED (exit=${status})!"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status})" "real"
+            update_os_test_status "${os_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status})" "real" "vmware-runner"
         fi
         return 1
     fi

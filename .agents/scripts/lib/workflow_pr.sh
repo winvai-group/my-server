@@ -20,7 +20,7 @@ state_path = os.path.join(repo, ".agents/knowledge/os-matrix-state.json")
 if not os.path.isfile(state_path):
     sys.exit(1)
 res = subprocess.run(
-    ["bash", "-c", f"source '{repo}/.agents/scripts/lib/os_matrix_def.sh' && compute_code_tree_hash '{repo}'"],
+    ["bash", "-c", 'source "$1/.agents/scripts/lib/os_matrix_def.sh" && compute_code_tree_hash "$1"', "_", repo],
     capture_output=True, text=True
 )
 if res.returncode != 0:
@@ -86,13 +86,13 @@ extract_release_notes_from_changelog() {
     python3 - "${changelog_path}" "${version}" << 'PYEOF'
 import re, sys
 cl_path, ver = sys.argv[1:3]
-try:
-    with open(cl_path, "r", encoding="utf-8") as f:
-        content = f.read()
-    m = re.search(rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)", content, re.DOTALL)
-    print(m.group(1).strip() if m else f"Release v{ver}")
-except Exception:
-    print(f"Release v{ver}")
+with open(cl_path, "r", encoding="utf-8") as f:
+    content = f.read()
+m = re.search(rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)", content, re.DOTALL)
+if not m:
+    sys.stderr.write(f"ERROR: No release notes entry found for version {ver} in {cl_path}\n")
+    sys.exit(1)
+print(m.group(1).strip())
 PYEOF
 }
 
@@ -210,9 +210,9 @@ execute_release_pr_flow() {
         echo "[DRY-RUN] dev-workflow.sh check"
         echo "[DRY-RUN] ${script_dir}/run-docker-matrix.sh --record"
         if [[ "${reuse_valid_matrix}" == true ]]; then
-            echo "[DRY-RUN] Check if 2/2 VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode}"
+            echo "[DRY-RUN] Check if 2/2 VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
         else
-            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode}"
+            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
         fi
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
         echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json (if modified)"
@@ -248,8 +248,8 @@ execute_release_pr_flow() {
     if [[ "${reuse_valid_matrix}" == true ]] && has_valid_vmware_pass "${repo_root}"; then
         log_info "Reusing valid 2/2 VMware real_host_e2e PASS for active code_tree_hash."
     else
-        log_info "Running sequential Ubuntu 24.04 & 26.04 VMware matrix (${vmware_mode})..."
-        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}"
+        log_info "Running sequential Ubuntu 24.04 & 26.04 VMware matrix (${vmware_mode} --verify-reboot --verify-live)..."
+        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --verify-reboot --verify-live
     fi
 
     log_info "Verifying Main Branch Gatekeeper pre-bump..."

@@ -179,8 +179,10 @@ run_phase3_perimeter() {
         preserve_doh_egress=true
     fi
 
-    # Reset / default policy
-    ufw --force reset > /dev/null 2>&1 || true
+    # Reset / default policy (fail-closed if reset fails)
+    if ! ufw --force reset > /dev/null 2>&1; then
+        log_fatal "ufw --force reset failed; aborting firewall perimeter reconfiguration."
+    fi
     ufw default deny incoming
     ufw default allow outgoing
 
@@ -205,6 +207,7 @@ run_phase3_perimeter() {
     ufw --force enable
     if [[ "${preserve_doh_egress}" == "true" ]]; then
         log_info "Preserving active Phase 5 DoH plaintext DNS egress block rules..."
+        # shellcheck disable=SC2119
         apply_doh_egress_ufw_rules
     fi
     log_success "UFW active with strict 3-port configuration."

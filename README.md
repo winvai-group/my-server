@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
 ├── setup.sh                          # Main orchestrator (for local server execution)
 ├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer (2.0.0)
+├── VERSION                           # Single source of truth for active SemVer (2.1.0)
 ├── CHANGELOG.md                      # Keep a Changelog release history
 ├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
 ├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
@@ -113,7 +113,7 @@ linux-hardening-setup/
 | `INITIAL_PASSWORD` | *(empty)* | Initial login password for INITIAL_USER. SECURITY TIP: Leave this empty to trigger a secure hidden interactive prompt (read -s), or pass via environment variable INITIAL_PASSWORD=... |
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Method of privilege escalation to root during initial execution: - "none": INITIAL_USER is already root (EUID=0). - "sudo_nopasswd": INITIAL_USER has passwordless sudo access. - "sudo_password": INITIAL_USER requires sudo password to elevate. - "su": Elevate via 'su -' (requires root password). |
 | `SUDO_PASSWORD` | *(empty)* | Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password"). SECURITY TIP: Leave empty to prompt or reuse INITIAL_PASSWORD if identical. |
-| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
+| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=yes` | Extra SSH connection options for bastion hosts, proxies, or specific ciphers. Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15" |
 | `TARGET_ADMIN_USER` | `secadmin` | Dedicated non-root administrator account created and granted sudo. Root login will be completely disabled. |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER. SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password. Anti-lockout note (lib/phase1_iam.sh -> ensure_sudo_anti_lockout()): if TARGET_ADMIN_USER is a newly created account with an empty TARGET_ADMIN_PASSWORD_HASH (locked/empty status L/LK/NP) and ALLOW_PASSWORDLESS_SUDO="false", deployment intentionally aborts before Phase 2 disables root login. For automated CD / co-located stacks, either set "true" (SSH key auth only), provide TARGET_ADMIN_PASSWORD_HASH, or reuse an existing sudo-enabled INITIAL_USER with a password. |
 | `TARGET_ADMIN_PASSWORD_HASH` | *(empty)* | Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext). Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so ensure_sudo_anti_lockout() passes. Generate with: openssl passwd -6  (or: mkpasswd -m sha-512) Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'. |
@@ -197,7 +197,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -228,7 +228,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_password"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -259,7 +259,7 @@ INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"
@@ -290,7 +290,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"          # Or "false" with TARGET_ADMIN_PASSWORD_HASH / existing passworded INITIAL_USER
@@ -340,7 +340,7 @@ make verify-live-dry-run CD_CONFIG=config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
 .agents/scripts/run-cd-deploy.sh --config config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
-CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys
 ```
 
 ### Scenario B: Local Server Execution (`setup.sh`)
@@ -455,6 +455,28 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
+### Local Prerequisites & DevSecOps Tooling Installation
+
+All **9** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
+
+| # | Tool | Purpose | Ubuntu 24.04 / 26.04 LTS Installation | Verification Command |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | `shellcheck` | Static analysis of Bash scripts | `sudo apt-get install -y --no-install-recommends shellcheck` (directives kept compatible with Ubuntu 24.04 CI `shellcheck`) | `shellcheck --version` |
+| 2 | `shfmt` | Google Shell Style formatting & checks | `apt` (`3.8.0` on Ubuntu 24.04 CI) or official GitHub release binary verified via SHA-256 into `${HOME}/.local/bin` (kept compatible with both `3.8.0` and `3.15+`) | `shfmt --version` |
+| 3 | `actionlint` | GitHub Actions workflow validation | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `actionlint -version` |
+| 4 | `yamllint` | YAML linting enforcing `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
+| 5 | `gitleaks` | Secret & credential scanning (`.gitleaks.toml`) | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `gitleaks version` |
+| 6 | `kcov` | Bash line coverage reporting | `sudo apt-get install -y --no-install-recommends kcov` (or pinned `kcov/kcov` container via `.agents/scripts/run-coverage.sh`) | `kcov --version` |
+| 7 | `trivy` | Filesystem, misconfig & secret scanning | Official Aqua Security signed APT repository or SHA-256-verified release tarball into `${HOME}/.local/bin` | `trivy --version` |
+| 8 | `docker` | Tier-1 `ubuntu:24.04` / `26.04` smoke & unit matrix | Official Docker Engine signed APT repository (add operator to `docker` group) | `docker --version && docker info` |
+| 9 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+
+- **Non-Ubuntu workstations:**
+  - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop or OrbStack, and `kcov` via Homebrew or the pinned Docker fallback.
+  - **WSL2:** Follow the Ubuntu 24.04/26.04 steps inside the WSL2 distro and enable Docker Desktop WSL2 integration (or native Docker Engine inside WSL2).
+- **Rule 09 (`gh` isolation):** Non-interactive shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set). Never log into global `~/.config/gh` and never inspect/print `hosts.yml` or `gh auth token`.
+- **Preflight check:** Run `make doctor` (or `.agents/scripts/dev-workflow.sh doctor`) before opening PRs.
+
 ### Local Developer Experience & Automated Workflow (`Makefile` & `dev-workflow.sh`)
 
 | Command / Script | Purpose & Key Flags |
@@ -470,7 +492,7 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — verifies `2/2 docker_smoke` + `2/2 real_host_e2e` PASS for active `code_tree_hash`. |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` on `develop`; tags on `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |
-| `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
 - Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
@@ -505,6 +527,7 @@ flowchart TD
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
 - **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 2/2 `docker_smoke` + 2/2 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
+- **Branch Protection Governance (`.agents/scripts/configure-branch-protection.sh`)**: By default enforces strict corporate protection on `main` and `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, no force-push/deletions). When only a single collaborator exists, the explicit `--solo-maintainer` flag may be passed to set approvals to `0` and disable CODEOWNERS review while keeping `enforce_admins: true`, required PRs, and all CI checks (re-run without `--solo-maintainer` once a second reviewer joins).
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

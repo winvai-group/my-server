@@ -130,7 +130,16 @@ run_phase4_kernel() {
     # 5. Apply sysctl parameters
     # --------------------------------------------------------------------------
     log_info "Applying sysctl hardening parameters..."
-    sysctl --system > /dev/null 2>&1 || sysctl -p "${sysctl_file}"
+    local sysctl_out=""
+    if ! sysctl_out="$(sysctl --system 2>&1)"; then
+        log_warn "sysctl --system reported warning(s)/error(s):"
+        printf '%s\n' "${sysctl_out}" | tail -n 10 | while IFS= read -r line; do
+            [[ -n "${line}" ]] && log_warn "  ${line}"
+        done
+        if ! sysctl -p "${sysctl_file}"; then
+            log_warn "sysctl -p '${sysctl_file}' also reported non-zero status."
+        fi
+    fi
 
     # Verify key applied parameters
     local syncookies_active

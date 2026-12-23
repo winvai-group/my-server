@@ -69,10 +69,21 @@ build_live_ssh_opts() {
         -o "ControlPath=none"
     )
     if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
-        # shellcheck disable=SC2206
-        opts+=(${SSH_EXTRA_OPTS})
+        if ! command -v python3 > /dev/null 2>&1; then
+            echo "ERROR: python3 is required to safely parse SSH_EXTRA_OPTS." >&2
+            return 1
+        fi
+        local parsed=()
+        mapfile -d '' -t parsed < <(
+            python3 - "${SSH_EXTRA_OPTS}" << 'PYEOF'
+import shlex, sys
+for tok in shlex.split(sys.argv[1]):
+    sys.stdout.buffer.write(tok.encode("utf-8") + b"\0")
+PYEOF
+        )
+        opts+=("${parsed[@]}")
     else
-        opts+=(-o "StrictHostKeyChecking=accept-new")
+        opts+=(-o "StrictHostKeyChecking=yes")
     fi
     if [[ -n "${key_file}" && -f "${key_file}" ]]; then
         opts+=(-i "${key_file}" -o "IdentitiesOnly=yes")
@@ -80,12 +91,20 @@ build_live_ssh_opts() {
     printf '%s\n' "${opts[@]}"
 }
 
+readonly LIVE_FALLBACK_PORT_SPAN=1000
+
 allocate_free_local_port() {
     if command -v python3 > /dev/null 2>&1; then
-        python3 -c "import socket; s=socket.socket(); s.bind(('${LOOPBACK_IPV4}', 0)); print(s.getsockname()[1]); s.close()"
+        python3 - "${LOOPBACK_IPV4}" << 'PYEOF'
+import socket, sys
+s = socket.socket()
+s.bind((sys.argv[1], 0))
+print(s.getsockname()[1])
+s.close()
+PYEOF
         return 0
     fi
-    echo "$((EPHEMERAL_PORT_MIN + (RANDOM % 1000)))"
+    echo "$((EPHEMERAL_PORT_MIN + (RANDOM % LIVE_FALLBACK_PORT_SPAN)))"
 }
 
 test_local_tcp_forwarding() {

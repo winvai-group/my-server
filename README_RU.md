@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Оркестратор удалённого развёртывания (с автоопределением повторных запусков)
 ├── setup.sh                          # Основной оркестратор (для локального запуска на сервере)
 ├── Makefile                          # Единые команды DX и автоматизации рабочего процесса
-├── VERSION                           # Единый источник версии SemVer (2.0.0)
+├── VERSION                           # Единый источник версии SemVer (2.1.0)
 ├── CHANGELOG.md                      # История релизов (Keep a Changelog)
 ├── CONTRIBUTING.md                   # Руководство по участию и dual-branch разработке
 ├── SECURITY.md                       # Поддерживаемые версии и политика раскрытия уязвимостей
@@ -113,7 +113,7 @@ linux-hardening-setup/
 | `INITIAL_PASSWORD` | *(пусто)* | Пароль первичного входа для INITIAL_USER. Рекомендация по безопасности: оставьте пустым для безопасного скрытого ввода (read -s) или передайте через переменную окружения INITIAL_PASSWORD. |
 | `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Способ повышения привилегий до root при первичном запуске: "none" (INITIAL_USER уже root), "sudo_nopasswd" (sudo без пароля), "sudo_password" (sudo с запросом пароля), "su" (переход через 'su -'). |
 | `SUDO_PASSWORD` | *(пусто)* | Пароль sudo/root для INITIAL_USER (при INITIAL_PRIVILEGE_ESCALATION="sudo_password"). Рекомендация: оставьте пустым для интерактивного запроса или повторного использования INITIAL_PASSWORD. |
-| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=accept-new` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
+| `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=yes` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
 | `TARGET_ADMIN_USER` | `secadmin` | Выделенная непривилегированная учётная запись администратора с правами sudo. Вход под root по SSH будет полностью отключён. |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем). Защита от блокировки (ensure_sudo_anti_lockout): если создаётся новая учётная запись с пустым TARGET_ADMIN_PASSWORD_HASH (статус L/LK/NP), развёртывание намеренно прервётся при "false" до отключения root в Фазе 2. Для автоматизации задайте "true" (только вход по SSH-ключу), укажите хэш или переиспользуйте существующего INITIAL_USER с паролем. |
 | `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false" для прохождения ensure_sudo_anti_lockout(). Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
@@ -197,7 +197,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -228,7 +228,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_password"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -259,7 +259,7 @@ INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"
@@ -290,7 +290,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"          # Либо "false" + TARGET_ADMIN_PASSWORD_HASH / существующий INITIAL_USER с паролем
@@ -340,7 +340,7 @@ make verify-live-dry-run CD_CONFIG=config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --dry-run
 .agents/scripts/run-cd-deploy.sh --config config/server.conf
 .agents/scripts/run-cd-deploy.sh --config config/server.conf --verify-only
-CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys --skip-gatekeeper
+CD_CONFIG=config/server.conf .agents/scripts/run-cd-deploy.sh --reset-host-keys
 ```
 
 ### Сценарий B: Локальный запуск на сервере (`setup.sh`)
@@ -454,6 +454,28 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
    - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов в обоих целевых контейнерах (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: последовательный E2E-прогон на чистых клонах VMware (`.agents/scripts/run-vmware-matrix.sh`) с проверкой `.agents/scripts/gatekeeper-main.sh --branch main`.
 
+### Локальные зависимости и установка инструментов DevSecOps
+
+Все **9** инструментов ниже обязательны для выполнения `make doctor` и `make check` (политика fail-closed: отсутствие любой обязательной утилиты завершает проверку ненулевым кодом). Запрещено запускать удалённые скрипты через `curl | sh` — для всех релизных архивов и бинарников проверяйте контрольную сумму SHA-256.
+
+| # | Инструмент | Назначение | Установка на Ubuntu 24.04 / 26.04 LTS | Команда проверки |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | `shellcheck` | Статический анализ Bash-скриптов | `sudo apt-get install -y --no-install-recommends shellcheck` (директивы совместимы с `shellcheck` в CI Ubuntu 24.04) | `shellcheck --version` |
+| 2 | `shfmt` | Проверка и форматирование Google Shell Style | `apt` (`3.8.0` в CI Ubuntu 24.04) либо официальный бинарник из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` (совместимость с `3.8.0` и `3.15+`) | `shfmt --version` |
+| 3 | `actionlint` | Валидация workflow GitHub Actions | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `actionlint -version` |
+| 4 | `yamllint` | Проверка YAML по правилам `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
+| 5 | `gitleaks` | Поиск секретов и учётных данных (`.gitleaks.toml`) | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `gitleaks version` |
+| 6 | `kcov` | Построчное покрытие Bash-тестов | `sudo apt-get install -y --no-install-recommends kcov` (либо закреплённый контейнер `kcov/kcov` через `.agents/scripts/run-coverage.sh`) | `kcov --version` |
+| 7 | `trivy` | Сканирование ФС, мисконфигураций и секретов | Официальный подписанный APT-репозиторий Aqua Security либо архив с проверкой SHA-256 в `${HOME}/.local/bin` | `trivy --version` |
+| 8 | `docker` | Tier-1 smoke-матрица `ubuntu:24.04` / `26.04` | Официальный подписанный APT-репозиторий Docker Engine (с добавлением пользователя в группу `docker`) | `docker --version && docker info` |
+| 9 | `gh` | GitHub CLI (PR, bootstrap, read-only аудиты) | Официальный подписанный APT-репозиторий GitHub CLI; изолируйте профиль по Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+
+- **Рабочие станции вне Ubuntu:**
+  - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop или OrbStack, `kcov` через Homebrew или закреплённый Docker-образ.
+  - **WSL2:** Выполните инструкции для Ubuntu 24.04/26.04 внутри дистрибутива WSL2 и включите интеграцию Docker Desktop WSL2 (или нативный Docker Engine).
+- **Rule 09 (изоляция `gh`):** Неинтерактивные оболочки обязаны задавать `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (если не заданы `GH_CONFIG_DIR` или `GH_TOKEN`). Запрещено выполнять вход в глобальный `~/.config/gh`, а также читать/печатать `hosts.yml` или `gh auth token`.
+- **Предварительная проверка:** Запускайте `make doctor` (или `.agents/scripts/dev-workflow.sh doctor`) перед открытием PR.
+
 ### Локальные инструменты и автоматизация процесса разработки (`Makefile` и `dev-workflow.sh`)
 
 | Команда / Скрипт | Назначение и основные флаги |
@@ -469,7 +491,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — проверяет наличие `2/2 docker_smoke` + `2/2 real_host_e2e` PASS для активного `code_tree_hash`. |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits на `develop`; ставит теги на `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — синхронизирует и проверяет русскоязычную (`README_RU.md`) и англоязычную (`README.md`) таблицы параметров через `server-conf-descriptions-ru.json`. |
-| `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys] [--skip-gatekeeper]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор. |
+| `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
 - Автоматическая настройка GitHub Environment `staging` и автоудаления веток (`delete_branch_on_merge=true`): `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
@@ -504,6 +526,7 @@ flowchart TD
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
 - **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `2/2 docker_smoke` + `2/2 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
+- **Защита веток (`.agents/scripts/configure-branch-protection.sh`)**: По умолчанию включает строгий корпоративный режим для `main` и `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, запрет force-push и удаления). Для solo-репозитория с единственным коллаборатором предусмотрен явный флаг `--solo-maintainer`: он выставляет `0` обязательных аппрувов и отключает требование CODEOWNERS, сохраняя `enforce_admins: true`, обязательные PR и все проверки CI (при появлении второго ревьюера перезапустите скрипт без этого флага).
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

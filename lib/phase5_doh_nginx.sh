@@ -26,6 +26,47 @@ cleanup_phase5_tmp_doh_dir() {
     fi
 }
 
+verify_and_switch_doh_resolver() {
+    local resolv_conf="${1:-/etc/resolv.conf}"
+
+    # Wait for DoH resolver to initialize BEFORE overwriting /etc/resolv.conf
+    # or applying outbound port 53 egress blocks (prevents DNS lockout).
+    log_info "Verifying local DoH resolution on ${LOOPBACK_IPV4} prior to switching ${resolv_conf} and egress block..."
+    local doh_ok=false
+    for ((i = 1; i <= MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
+        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
+            doh_ok=true
+            break
+        fi
+        sleep "${SLEEP_STEP_SEC}"
+    done
+
+    if [[ "${doh_ok}" != "true" ]]; then
+        log_fatal "Local DoH resolver failed to resolve via ${LOOPBACK_IPV4}. Aborting WITHOUT modifying ${resolv_conf} or applying outbound port 53 UFW egress block to prevent DNS lockout."
+    fi
+    log_success "Local DoH resolution verified via ${LOOPBACK_IPV4}."
+
+    # Safely point /etc/resolv.conf to loopback DoH only after verification succeeded
+    backup_config_file "${resolv_conf}"
+    rm -f "${resolv_conf}"
+    cat << EOF > "${resolv_conf}"
+# linux-hardening-setup: Local DoH Loopback Resolver
+nameserver ${LOOPBACK_IPV4}
+options edns0 trust-ad
+EOF
+    chmod "${PERM_PUBLIC_CONFIG}" "${resolv_conf}"
+
+    # Detect WAN interface for strict egress block
+    local wan_iface
+    wan_iface="$(detect_wan_interface)"
+    log_info "Detected primary WAN egress interface: ${wan_iface}"
+
+    # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
+    log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
+    apply_doh_egress_ufw_rules "${wan_iface}"
+    log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
+}
+
 run_phase5_doh_nginx() {
     log_info "================================================================="
     log_info "PHASE 5: Outgoing DoH DNS, MAC, and Nginx Reverse Proxy"
@@ -58,7 +99,7 @@ run_phase5_doh_nginx() {
         log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
         _PHASE5_TMP_DOH_DIR="$(mktemp -d /tmp/dnscrypt-install.XXXXXX)"
         local tmp_doh_dir="${_PHASE5_TMP_DOH_DIR}"
-        trap cleanup_phase5_tmp_doh_dir RETURN EXIT
+        trap cleanup_phase5_tmp_doh_dir RETURN
         local arch="x86_64"
         local expected_sha256="${DNSCRYPT_SHA256_X86_64}"
         case "$(uname -m)" in
@@ -134,7 +175,7 @@ EOF
             log_fatal "Failed to download upstream dnscrypt-proxy release from ${doh_url}"
         fi
         cleanup_phase5_tmp_doh_dir
-        trap - RETURN EXIT
+        trap - RETURN
     fi
 
     local dnscrypt_conf="/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
@@ -232,43 +273,7 @@ EOF
         systemctl reload NetworkManager 2> /dev/null || true
     fi
 
-    # Safely point /etc/resolv.conf to loopback DoH
-    local resolv_conf="/etc/resolv.conf"
-    backup_config_file "${resolv_conf}"
-    rm -f "${resolv_conf}"
-    cat << EOF > "${resolv_conf}"
-# linux-hardening-setup: Local DoH Loopback Resolver
-nameserver ${LOOPBACK_IPV4}
-options edns0 trust-ad
-EOF
-    chmod "${PERM_PUBLIC_CONFIG}" "${resolv_conf}"
-
-    # Wait for DoH resolver to initialize
-    log_info "Verifying local DoH resolution on ${LOOPBACK_IPV4} prior to egress block..."
-    local doh_ok=false
-    for ((i = 1; i <= MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
-        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
-            doh_ok=true
-            break
-        fi
-        sleep "${SLEEP_STEP_SEC}"
-    done
-
-    if [[ "${doh_ok}" != "true" ]]; then
-        log_warn "Local DoH resolver did not respond immediately on ${LOOPBACK_IPV4}. Checking socket..."
-    else
-        log_success "Local DoH resolution verified via ${LOOPBACK_IPV4}."
-    fi
-
-    # Detect WAN interface for strict egress block
-    local wan_iface
-    wan_iface="$(detect_wan_interface)"
-    log_info "Detected primary WAN egress interface: ${wan_iface}"
-
-    # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
-    log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
-    apply_doh_egress_ufw_rules "${wan_iface}"
-    log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
+    verify_and_switch_doh_resolver "/etc/resolv.conf"
 
     # --------------------------------------------------------------------------
     # 5.2 Mandatory Access Control (AppArmor) & Filesystem Security

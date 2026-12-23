@@ -20,6 +20,8 @@ CONF_FILE=""
 DRY_RUN=false
 SKIP_SECRETS=false
 SKIP_PROTECTION=false
+ALLOW_FREE_PLAN=false
+STAGING_REVIEWER_ID="${STAGING_REVIEWER_ID:-}"
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -36,6 +38,8 @@ Options:
   -n, --dry-run               Preview API and CLI actions without modifying GitHub
       --skip-secrets          Skip uploading environment secrets and variables
       --skip-protection       Skip applying branch protection rules
+      --allow-free-plan       Explicitly pass --allow-free-plan to configure-branch-protection.sh (loud warn on HTTP 403)
+      --reviewer-id <id>      Numeric GitHub user ID required to review 'staging' deployments
   -h, --help                  Show this help message
 EOF
     exit "${exit_code}"
@@ -67,6 +71,18 @@ while [[ $# -gt 0 ]]; do
             SKIP_PROTECTION=true
             shift 1
             ;;
+        --allow-free-plan)
+            ALLOW_FREE_PLAN=true
+            shift 1
+            ;;
+        --reviewer-id)
+            if [[ $# -lt 2 || -z "${2:-}" || ! "${2}" =~ ^[0-9]+$ ]]; then
+                log_error "--reviewer-id requires a numeric GitHub user ID."
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            STAGING_REVIEWER_ID="$2"
+            shift 2
+            ;;
         -h | --help)
             usage "${EXIT_CODE_SUCCESS}"
             ;;
@@ -88,7 +104,7 @@ resolve_repo_slug() {
         REPO_SLUG="$(echo "${origin_url}" | sed -E 's#(.*github\.com[:/])(.*)(\.git)?$#\2#' | sed 's/\.git$//')"
     fi
     if [[ -z "${REPO_SLUG}" ]]; then
-        REPO_SLUG="owner/linux-hardening-setup"
+        log_fatal "Unable to determine GitHub repository slug from 'remote.origin.url' (fail-closed). Pass --repo <owner/repo> explicitly."
     fi
 }
 
@@ -112,13 +128,10 @@ load_conf_defaults() {
     local conf_initial_port=""
     local conf_pubkey_file=""
 
-    # Read operational keys safely without executing arbitrary shell code
+    # Read operational keys safely via Python data-only parser (no shell execution,
+    # preserves '#', quotes, spaces, and backslashes in passwords/values).
     local key val
-    while IFS='=' read -r key val || [[ -n "${key}" ]]; do
-        [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
-        key="$(echo "${key}" | xargs)"
-        val="${val%%#*}"
-        val="$(echo "${val}" | xargs | sed -e 's/^"//' -e 's/"$//')"
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
         case "${key}" in
             SERVER_IP) STAGING_SERVER_IP="${STAGING_SERVER_IP:-${val}}" ;;
             SSH_PORT) conf_ssh_port="${val}" ;;
@@ -139,7 +152,44 @@ load_conf_defaults() {
             NGINX_BACKEND_HOST) STAGING_NGINX_BACKEND_HOST="${STAGING_NGINX_BACKEND_HOST:-${val}}" ;;
             NGINX_BACKEND_PORT) STAGING_NGINX_BACKEND_PORT="${STAGING_NGINX_BACKEND_PORT:-${val}}" ;;
         esac
-    done < "${conf_path}"
+    done < <(
+        python3 - "${conf_path}" << 'PYEOF'
+import re, sys
+
+pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        key, rhs = m.group(1), m.group(2).lstrip()
+        if rhs.startswith("'"):
+            end = rhs.find("'", 1)
+            val = rhs[1:end] if end != -1 else rhs[1:]
+        elif rhs.startswith('"'):
+            out = []
+            i = 1
+            while i < len(rhs):
+                ch = rhs[i]
+                if ch == "\\" and i + 1 < len(rhs):
+                    out.append(rhs[i + 1])
+                    i += 2
+                elif ch == '"':
+                    break
+                else:
+                    out.append(ch)
+                    i += 1
+            val = "".join(out)
+        else:
+            # Unquoted: strip trailing whitespace + inline comment only if preceded by whitespace
+            val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
+        sys.stdout.buffer.write(key.encode("utf-8") + b"\0" + val.encode("utf-8") + b"\0")
+PYEOF
+    )
 
     if [[ -z "${STAGING_SSH_PORT:-}" ]]; then
         STAGING_SSH_PORT="${conf_ssh_port:-${conf_initial_port}}"
@@ -185,12 +235,41 @@ ensure_repository_settings() {
 
 ensure_environment() {
     local endpoint="repos/${REPO_SLUG}/environments/${ENV_NAME}"
+    local payload=""
+    if [[ -n "${STAGING_REVIEWER_ID}" ]]; then
+        payload="$(
+            cat << EOF
+{
+  "wait_timer": 0,
+  "reviewers": [{"type": "User", "id": ${STAGING_REVIEWER_ID}}],
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+        )"
+    else
+        log_warn "No --reviewer-id / STAGING_REVIEWER_ID supplied for '${ENV_NAME}'; environment reviewers will not be enforced until configured."
+        payload="$(
+            cat << 'EOF'
+{
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+        )"
+    fi
+
     log_info "Ensuring GitHub Environment '${ENV_NAME}' exists on ${REPO_SLUG}..."
     if [[ "${DRY_RUN}" == true ]]; then
-        echo "[DRY-RUN] gh api -X PUT \"${endpoint}\""
+        echo "[DRY-RUN] gh api -X PUT \"${endpoint}\" --input -"
+        echo "${payload}"
         return 0
     fi
-    gh api -X PUT "${endpoint}" > /dev/null
+    echo "${payload}" | gh api -X PUT "${endpoint}" --input - > /dev/null
     log_success "Environment '${ENV_NAME}' is ready."
 }
 
@@ -253,14 +332,9 @@ upload_staging_configuration() {
         fi
     fi
 
-    if [[ -z "${known_hosts}" && -n "${server_ip}" && -n "${ssh_port}" && "${DRY_RUN}" == false ]]; then
-        if command -v ssh-keyscan > /dev/null 2>&1; then
-            log_info "Scanning SSH host key for staging target..."
-            known_hosts="$(timeout 8s ssh-keyscan -p "${ssh_port}" -H "${server_ip}" 2> /dev/null || true)"
-            if [[ -z "${known_hosts}" ]]; then
-                log_warn "Could not reach staging host for ssh-keyscan from this network; staging workflow will use StrictHostKeyChecking=accept-new."
-            fi
-        fi
+    if [[ -z "${known_hosts}" && -n "${server_ip}" && "${DRY_RUN}" == false ]]; then
+        log_warn "STAGING_SSH_KNOWN_HOSTS is not set; blind TOFU (ssh-keyscan / accept-new) is disabled (P1-6)."
+        log_warn "Supply a verified pinned host-key line via STAGING_SSH_KNOWN_HOSTS before running staging-verify.yml."
     fi
 
     if [[ -z "${server_ip}" && -z "${priv_key}" && -z "${init_pass}" && -z "${ssh_user}" ]]; then
@@ -295,7 +369,11 @@ apply_branch_protection() {
         return 0
     fi
 
-    local args=(--repo "${REPO_SLUG}" --branch all --allow-free-plan)
+    local args=(--repo "${REPO_SLUG}" --branch all)
+    if [[ "${ALLOW_FREE_PLAN}" == true ]]; then
+        log_warn "Operator explicitly passed --allow-free-plan; HTTP 403 branch-protection errors will warn loudly instead of failing."
+        args+=(--allow-free-plan)
+    fi
     if [[ "${DRY_RUN}" == true ]]; then
         args+=(--dry-run)
     fi

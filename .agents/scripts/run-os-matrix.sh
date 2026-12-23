@@ -26,7 +26,7 @@ Usage: $0 [OPTIONS]
 
 Options:
   -t, --target <os_id>      Specific OS target to test or record (or 'all')
-  -r, --record <status>     Record test result manually: PASS, FAIL, or PENDING
+  -r, --record <status>     Record test status manually: FAIL or PENDING (PASS forbidden; runner-only)
       --tier <docker|real>  Verification tier to record (default: real)
   -d, --details <text>      Optional test notes or execution summary
   -n, --dry-run             Perform dry-run without updating remote hosts
@@ -102,15 +102,18 @@ if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
 fi
 
 if [[ -n "${TARGET_OS}" && -n "${RECORD_STATUS}" ]]; then
+    if [[ "${RECORD_STATUS}" == "PASS" ]]; then
+        log_fatal "Manual '--record PASS' is FORBIDDEN (P0-1 fail-closed integrity invariant). PASS attestations must be produced exclusively by verified runners (run-docker-matrix.sh / run-vmware-matrix.sh / CI workflow attestation)."
+    fi
     if [[ "${TARGET_OS}" == "all" ]]; then
         for t in "${REQUIRED_OS_TARGETS[@]}"; do
             log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${t}"
-            update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"
+            update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
         done
         log_success "Updated all 2 Ubuntu OS targets [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
     else
         log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${TARGET_OS}"
-        update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}"
+        update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
         log_success "Updated target ${TARGET_OS} [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
     fi
     exit "${EXIT_CODE_SUCCESS}"
@@ -132,8 +135,8 @@ fi
 
 log_info "For automated VMware sequential testing on clean clones, run:"
 echo "  .agents/scripts/run-vmware-matrix.sh --target ${TARGET_OS}"
-log_info "Or for manual remote host testing:"
+log_info "Or for manual remote host verification (note: manual '--record PASS' is forbidden per P0-1):"
 echo "  .agents/scripts/generate-test-conf.sh --output config/test-${TARGET_OS}.conf --set SERVER_IP=<IP> ..."
 echo "  ./deploy.sh --config config/test-${TARGET_OS}.conf"
 echo "  ./deploy.sh --config config/test-${TARGET_OS}.conf --verify"
-echo "  .agents/scripts/run-os-matrix.sh --target ${TARGET_OS} --tier real --record PASS --details 'Verified PASS on ${TARGET_OS}'"
+echo "  # PASS attestations must be recorded by run-vmware-matrix.sh or verified CI runner."
