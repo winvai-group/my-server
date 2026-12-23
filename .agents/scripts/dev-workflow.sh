@@ -25,14 +25,27 @@ VMWARE_MODE="--reclone"
 REUSE_VALID_MATRIX=false
 SUBCOMMAND=""
 
+readonly REQUIRED_DEV_TOOLS=(
+    "shellcheck"
+    "shfmt"
+    "actionlint"
+    "yamllint"
+    "gitleaks"
+    "kcov"
+    "trivy"
+    "docker"
+    "gh"
+)
+
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
     cat << EOF
 Usage: $0 <command> [OPTIONS]
 
 Commands:
+  doctor          Verify all 9 required DevSecOps CLI tools are installed (fail-closed)
   worktree-new    Fetch origin/develop, create a worktree/branch, and install Git hooks
-  check           Run unified local quality gate (lint, test, audit, audit-secrets, sync-docs)
+  check           Run unified local quality gate (doctor, lint, test, audit, audit-secrets, trivy, sync-docs)
   pr-develop      Rebase onto origin/develop, run check, push, and open/update PR -> develop
   worktree-prune  Prune merged or stale worktrees via worktree-cleanup.sh --prune
   release-pr      Run check + Docker/VMware matrix + SemVer bump and open Release PR -> main
@@ -49,6 +62,7 @@ Options:
   -h, --help                Show this help message
 
 Examples:
+  $0 doctor
   $0 worktree-new --branch feat/hardening-update
   $0 check --fix
   $0 pr-develop --auto-squash
@@ -65,7 +79,7 @@ parse_args() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            worktree-new | check | pr-develop | worktree-prune | release-pr)
+            doctor | worktree-new | check | pr-develop | worktree-prune | release-pr)
                 if [[ -n "${SUBCOMMAND}" ]]; then
                     log_error "Unexpected extra command '$1' (already selected '${SUBCOMMAND}')."
                     usage "${EXIT_CODE_INVALID_ARGS}"
@@ -141,25 +155,42 @@ parse_args() {
     fi
 }
 
-run_yaml_check() {
-    if command -v yamllint > /dev/null 2>&1; then
-        yamllint -c "${REPO_ROOT}/.yamllint.yml" \
-            "${REPO_ROOT}/.github" "${REPO_ROOT}/.yamllint.yml" "${REPO_ROOT}/.pre-commit-config.yaml"
-    else
-        python3 - "${REPO_ROOT}" << 'PYEOF'
-import glob, os, sys, yaml
-root = sys.argv[1]
-files = (
-    glob.glob(os.path.join(root, ".github/**/*.yml"), recursive=True)
-    + glob.glob(os.path.join(root, ".github/**/*.yaml"), recursive=True)
-    + [os.path.join(root, ".yamllint.yml"), os.path.join(root, ".pre-commit-config.yaml")]
-)
-for f in files:
-    with open(f, "r", encoding="utf-8") as fh:
-        yaml.safe_load(fh)
-print(f"Validated {len(files)} YAML file(s) via PyYAML")
-PYEOF
+check_required_tools() {
+    local missing=()
+    local tool
+    local tool_path
+    for tool in "${REQUIRED_DEV_TOOLS[@]}"; do
+        if command -v "${tool}" > /dev/null 2>&1; then
+            tool_path="$(command -v "${tool}")"
+            log_info "Tool present: ${tool} (${tool_path})"
+        else
+            log_error "Missing required DevSecOps tool: ${tool}"
+            missing+=("${tool}")
+        fi
+    done
+
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        log_error "Toolchain preflight FAILED. Missing ${#missing[@]} required tool(s): ${missing[*]}"
+        log_error "Install all 9 tools using the SHA-256-verified guide in README.md (Section 9) or CONTRIBUTING.md."
+        exit "${EXIT_CODE_ERROR}"
     fi
+    log_success "All ${#REQUIRED_DEV_TOOLS[@]} required DevSecOps CLI tools are present on PATH."
+}
+
+cmd_doctor() {
+    if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] Verify required tools on PATH: ${REQUIRED_DEV_TOOLS[*]}"
+        return 0
+    fi
+    check_required_tools
+}
+
+run_yaml_check() {
+    if ! command -v yamllint > /dev/null 2>&1; then
+        log_fatal "yamllint is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+    fi
+    yamllint -c "${REPO_ROOT}/.yamllint.yml" \
+        "${REPO_ROOT}/.github" "${REPO_ROOT}/.yamllint.yml" "${REPO_ROOT}/.pre-commit-config.yaml"
 }
 
 cmd_worktree_new() {
@@ -201,6 +232,7 @@ cmd_worktree_new() {
 
 cmd_check() {
     if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] Verify required tools on PATH: ${REQUIRED_DEV_TOOLS[*]}"
         if [[ "${FIX_MODE}" == true ]]; then
             echo "[DRY-RUN] ${SCRIPT_DIR}/format-code.sh --fix"
             echo "[DRY-RUN] ${SCRIPT_DIR}/sync-docs.sh --sync"
@@ -208,12 +240,17 @@ cmd_check() {
         echo "[DRY-RUN] Validate bash -n across all shell scripts and hooks"
         echo "[DRY-RUN] shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*"
         echo "[DRY-RUN] ${SCRIPT_DIR}/format-code.sh --check"
-        echo "[DRY-RUN] Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml)"
+        echo "[DRY-RUN] yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml"
+        echo "[DRY-RUN] actionlint"
         echo "[DRY-RUN] ${REPO_ROOT}/tests/run_tests.sh"
         echo "[DRY-RUN] ${SCRIPT_DIR}/audit-magic-numbers.sh && ${SCRIPT_DIR}/audit-doc-sync.sh && ${SCRIPT_DIR}/audit-github.sh && ${SCRIPT_DIR}/sync-docs.sh --check"
         echo "[DRY-RUN] ${SCRIPT_DIR}/audit-secrets.sh"
+        echo "[DRY-RUN] trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage ."
         return 0
     fi
+
+    log_info "Step 0/6: Verifying required DevSecOps toolchain (fail-closed)..."
+    check_required_tools
 
     if [[ "${FIX_MODE}" == true ]]; then
         log_info "Running auto-fixers (shfmt --fix & sync-docs --sync)..."
@@ -221,7 +258,7 @@ cmd_check() {
         "${SCRIPT_DIR}/sync-docs.sh" --sync
     fi
 
-    log_info "Step 1/5: Running syntax, ShellCheck, formatting, and YAML lint..."
+    log_info "Step 1/6: Running syntax, ShellCheck, formatting, YAML lint, and actionlint..."
     local script_files=()
     mapfile -t script_files < <(
         find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) \
@@ -232,36 +269,46 @@ cmd_check() {
         bash -n "${file}"
     done
 
-    if command -v shellcheck > /dev/null 2>&1; then
-        (
-            cd "${REPO_ROOT}"
-            shopt -s nullglob
-            printf '%s\0' \
-                deploy.sh setup.sh lib/*.sh tests/*.sh \
-                .agents/scripts/*.sh .agents/scripts/lib/*.sh \
-                .agents/hooks/*.sh .agents/hooks/git-hooks/* \
-                | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
-        )
-    else
-        log_warn "shellcheck not installed locally; skipping shellcheck step."
+    if ! command -v shellcheck > /dev/null 2>&1; then
+        log_fatal "shellcheck is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
     fi
+    (
+        cd "${REPO_ROOT}"
+        shopt -s nullglob
+        printf '%s\0' \
+            deploy.sh setup.sh lib/*.sh tests/*.sh \
+            .agents/scripts/*.sh .agents/scripts/lib/*.sh \
+            .agents/hooks/*.sh .agents/hooks/git-hooks/* \
+            | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
+    )
 
     "${SCRIPT_DIR}/format-code.sh" --check
     run_yaml_check
 
-    log_info "Step 2/5: Running unit & integration test suite..."
+    if ! command -v actionlint > /dev/null 2>&1; then
+        log_fatal "actionlint is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+    fi
+    (cd "${REPO_ROOT}" && actionlint)
+
+    log_info "Step 2/6: Running unit & integration test suite..."
     "${REPO_ROOT}/tests/run_tests.sh"
 
-    log_info "Step 3/5: Running production audits (Zero Magic Numbers, Doc Sync, GitHub Readiness)..."
+    log_info "Step 3/6: Running production audits (Zero Magic Numbers, Doc Sync, GitHub Readiness)..."
     "${SCRIPT_DIR}/audit-magic-numbers.sh"
     "${SCRIPT_DIR}/audit-doc-sync.sh"
     "${SCRIPT_DIR}/audit-github.sh"
 
-    log_info "Step 4/5: Verifying Russian/English config table sync..."
+    log_info "Step 4/6: Verifying Russian/English config table sync..."
     "${SCRIPT_DIR}/sync-docs.sh" --check
 
-    log_info "Step 5/5: Running secret leak audit..."
+    log_info "Step 5/6: Running secret leak audit (Gitleaks)..."
     "${SCRIPT_DIR}/audit-secrets.sh"
+
+    log_info "Step 6/6: Running filesystem, misconfiguration & secret scan (Trivy)..."
+    if ! command -v trivy > /dev/null 2>&1; then
+        log_fatal "trivy is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+    fi
+    (cd "${REPO_ROOT}" && trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .)
 
     log_success "Unified local quality gate (check) PASSED!"
 }
@@ -296,6 +343,7 @@ main() {
     parse_args "$@"
 
     case "${SUBCOMMAND}" in
+        doctor) cmd_doctor ;;
         worktree-new) cmd_worktree_new ;;
         check) cmd_check ;;
         pr-develop) cmd_pr_develop ;;

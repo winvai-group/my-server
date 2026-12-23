@@ -455,6 +455,28 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
+### Local Prerequisites & DevSecOps Tooling Installation
+
+All **9** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
+
+| # | Tool | Purpose | Ubuntu 24.04 / 26.04 LTS Installation | Verification Command |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | `shellcheck` | Static analysis of Bash scripts | `sudo apt-get install -y --no-install-recommends shellcheck` | `shellcheck --version` |
+| 2 | `shfmt` | Google Shell Style formatting & checks | `apt` or official GitHub release binary verified via SHA-256 into `${HOME}/.local/bin` | `shfmt --version` |
+| 3 | `actionlint` | GitHub Actions workflow validation | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `actionlint -version` |
+| 4 | `yamllint` | YAML linting enforcing `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
+| 5 | `gitleaks` | Secret & credential scanning (`.gitleaks.toml`) | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `gitleaks version` |
+| 6 | `kcov` | Bash line coverage reporting | `sudo apt-get install -y --no-install-recommends kcov` (or pinned `kcov/kcov` container via `.agents/scripts/run-coverage.sh`) | `kcov --version` |
+| 7 | `trivy` | Filesystem, misconfig & secret scanning | Official Aqua Security signed APT repository or SHA-256-verified release tarball into `${HOME}/.local/bin` | `trivy --version` |
+| 8 | `docker` | Tier-1 `ubuntu:24.04` / `26.04` smoke & unit matrix | Official Docker Engine signed APT repository (add operator to `docker` group) | `docker --version && docker info` |
+| 9 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+
+- **Non-Ubuntu workstations:**
+  - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop or OrbStack, and `kcov` via Homebrew or the pinned Docker fallback.
+  - **WSL2:** Follow the Ubuntu 24.04/26.04 steps inside the WSL2 distro and enable Docker Desktop WSL2 integration (or native Docker Engine inside WSL2).
+- **Rule 09 (`gh` isolation):** Non-interactive shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set). Never log into global `~/.config/gh` and never inspect/print `hosts.yml` or `gh auth token`.
+- **Preflight check:** Run `make doctor` (or `.agents/scripts/dev-workflow.sh doctor`) before opening PRs.
+
 ### Local Developer Experience & Automated Workflow (`Makefile` & `dev-workflow.sh`)
 
 | Command / Script | Purpose & Key Flags |

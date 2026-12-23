@@ -454,6 +454,28 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
    - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов в обоих целевых контейнерах (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: последовательный E2E-прогон на чистых клонах VMware (`.agents/scripts/run-vmware-matrix.sh`) с проверкой `.agents/scripts/gatekeeper-main.sh --branch main`.
 
+### Локальные зависимости и установка инструментов DevSecOps
+
+Все **9** инструментов ниже обязательны для выполнения `make doctor` и `make check` (политика fail-closed: отсутствие любой обязательной утилиты завершает проверку ненулевым кодом). Запрещено запускать удалённые скрипты через `curl | sh` — для всех релизных архивов и бинарников проверяйте контрольную сумму SHA-256.
+
+| # | Инструмент | Назначение | Установка на Ubuntu 24.04 / 26.04 LTS | Команда проверки |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | `shellcheck` | Статический анализ Bash-скриптов | `sudo apt-get install -y --no-install-recommends shellcheck` | `shellcheck --version` |
+| 2 | `shfmt` | Проверка и форматирование Google Shell Style | `apt` либо официальный бинарник из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `shfmt --version` |
+| 3 | `actionlint` | Валидация workflow GitHub Actions | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `actionlint -version` |
+| 4 | `yamllint` | Проверка YAML по правилам `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
+| 5 | `gitleaks` | Поиск секретов и учётных данных (`.gitleaks.toml`) | Официальный архив из GitHub Releases с проверкой SHA-256 в `${HOME}/.local/bin` | `gitleaks version` |
+| 6 | `kcov` | Построчное покрытие Bash-тестов | `sudo apt-get install -y --no-install-recommends kcov` (либо закреплённый контейнер `kcov/kcov` через `.agents/scripts/run-coverage.sh`) | `kcov --version` |
+| 7 | `trivy` | Сканирование ФС, мисконфигураций и секретов | Официальный подписанный APT-репозиторий Aqua Security либо архив с проверкой SHA-256 в `${HOME}/.local/bin` | `trivy --version` |
+| 8 | `docker` | Tier-1 smoke-матрица `ubuntu:24.04` / `26.04` | Официальный подписанный APT-репозиторий Docker Engine (с добавлением пользователя в группу `docker`) | `docker --version && docker info` |
+| 9 | `gh` | GitHub CLI (PR, bootstrap, read-only аудиты) | Официальный подписанный APT-репозиторий GitHub CLI; изолируйте профиль по Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+
+- **Рабочие станции вне Ubuntu:**
+  - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop или OrbStack, `kcov` через Homebrew или закреплённый Docker-образ.
+  - **WSL2:** Выполните инструкции для Ubuntu 24.04/26.04 внутри дистрибутива WSL2 и включите интеграцию Docker Desktop WSL2 (или нативный Docker Engine).
+- **Rule 09 (изоляция `gh`):** Неинтерактивные оболочки обязаны задавать `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (если не заданы `GH_CONFIG_DIR` или `GH_TOKEN`). Запрещено выполнять вход в глобальный `~/.config/gh`, а также читать/печатать `hosts.yml` или `gh auth token`.
+- **Предварительная проверка:** Запускайте `make doctor` (или `.agents/scripts/dev-workflow.sh doctor`) перед открытием PR.
+
 ### Локальные инструменты и автоматизация процесса разработки (`Makefile` и `dev-workflow.sh`)
 
 | Команда / Скрипт | Назначение и основные флаги |
