@@ -115,7 +115,7 @@ def get_current_branch(repo_dir):
 BACKTICK = chr(96)
 BLOCKED_PATTERNS = [
     (r"\$\([^)]*\bgit\b[^)]*\bpush\b", "Command substitution invoking 'git push' is blocked."),
-    (rf"{re.escape(BACKTICK)}[^`]*\bgit\b[^`]*\bpush\b", "Backtick substitution invoking 'git push' is blocked."),
+    (rf"{re.escape(BACKTICK)}[^{BACKTICK}]*\bgit\b[^{BACKTICK}]*\bpush\b", "Backtick substitution invoking 'git push' is blocked."),
     (r"(^|[;&|\s(])eval\s+", "Use of 'eval' is blocked by security policy."),
     (r"(^|[;&|\s(])(ba)?sh\s+(-[a-zA-Z]*c|--command)\b", "Inline 'sh -c' / 'bash -c' execution is blocked by security policy."),
     (r"\bALLOW_MAIN_COMMIT\s*=", "ALLOW_MAIN_COMMIT bypass is prohibited."),

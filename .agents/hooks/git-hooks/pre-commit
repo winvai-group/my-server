@@ -12,7 +12,7 @@ echo "=== [PRE-COMMIT HOOK] Enforcing Production Quality Gates ==="
 
 # 0. Branch Governance: Direct commits to 'main' are strictly prohibited
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2> /dev/null || echo "")"
-if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
+if [[ "${CURRENT_BRANCH}" == "main" ]]; then
     echo "=== [PRE-COMMIT HOOK ERROR] Direct commits to 'main' branch are strictly prohibited! ===" >&2
     echo "Rule violation: 'main' is canonical, immutable, and production-only." >&2
     echo "Standard workflow:" >&2

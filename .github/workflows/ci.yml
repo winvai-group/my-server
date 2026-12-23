@@ -206,7 +206,7 @@ jobs:
           docker run -i --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -s << 'DOCKEREOF'
           set -euo pipefail
           apt-get update -qq > /dev/null
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git > /dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq > /dev/null
           git -C / config --global --add safe.directory /work
           mkdir -p /root/.ssh
           echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub

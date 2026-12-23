@@ -141,7 +141,7 @@ for target in "${TARGETS_TO_RUN[@]}"; do
         fi
     fi
 
-    test_cmd="set -euo pipefail; apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git >/dev/null; git -C / config --global --add safe.directory /work; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && rc=0 && { out=\"\$(tests/run_tests.sh)\" || rc=\$?; } && printf '%s\n' \"\${out}\" && [[ \"\${rc}\" -eq 0 ]] && count=\"\$(printf '%s\n' \"\${out}\" | awk '/^Total Test Modules :/ {print \$NF}')\" && [[ -n \"\${count}\" && \"\${count}\" -ge 14 ]]"
+    test_cmd="set -euo pipefail; apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq >/dev/null; git -C / config --global --add safe.directory /work; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && rc=0 && { out=\"\$(tests/run_tests.sh)\" || rc=\$?; } && printf '%s\n' \"\${out}\" && [[ \"\${rc}\" -eq 0 ]] && count=\"\$(printf '%s\n' \"\${out}\" | awk '/^Total Test Modules :/ {print \$NF}')\" && [[ -n \"\${count}\" && \"\${count}\" -ge 14 ]]"
 
     if docker run --rm "${docker_mounts[@]}" -w /work "${img}" bash -c "${test_cmd}"; then
         log_success "Target ${target} (${img}) PASSED docker_smoke validation!"
