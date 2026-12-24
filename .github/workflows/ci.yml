@@ -239,5 +239,5 @@ jobs:
 
       - name: Verify Main Branch Gatekeeper (Ubuntu 24.04 & 26.04)
         # NOTE (P0-1): Self-hosted VMware E2E runner is NOT yet connected in GitHub Actions;
-        # gatekeeper-main.sh enforces strict fail-closed verification bound to exact commit SHA + code_tree_hash.
+        # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
         run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${{ github.sha }}"
