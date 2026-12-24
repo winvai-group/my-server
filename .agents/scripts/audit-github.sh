@@ -22,22 +22,67 @@ REQUIRED_FILES=(
     ".editorconfig"
     ".gitattributes"
     ".gitignore"
+    ".gitleaks.toml"
+    ".yamllint.yml"
+    ".pre-commit-config.yaml"
     "VERSION"
     "CHANGELOG.md"
+    ".github/CODEOWNERS"
+    ".github/dependabot.yml"
     ".github/workflows/ci.yml"
     ".github/workflows/release.yml"
+    ".github/workflows/staging-verify.yml"
     ".github/ISSUE_TEMPLATE/bug_report.yml"
     ".github/ISSUE_TEMPLATE/feature_request.yml"
     ".github/PULL_REQUEST_TEMPLATE.md"
+    "docs/adr/README.md"
 )
 
 for rel_path in "${REQUIRED_FILES[@]}"; do
     full_path="${REPO_ROOT}/${rel_path}"
-    if [[ ! -f "${full_path}" ]]; then
-        log_warn "Missing required GitHub repository standard file: ${rel_path}"
+    if [[ ! -s "${full_path}" ]]; then
+        log_warn "Missing or empty required GitHub repository standard file: ${rel_path}"
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
 done
+
+# Content checks (P2-6)
+if [[ -f "${REPO_ROOT}/SECURITY.md" ]]; then
+    if ! grep -qiE "security/advisories|Private Vulnerability Reporting|@" "${REPO_ROOT}/SECURITY.md"; then
+        log_warn "SECURITY.md lacks a concrete vulnerability disclosure channel."
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+fi
+
+if [[ -f "${REPO_ROOT}/.github/CODEOWNERS" ]]; then
+    if ! grep -qE "@[A-Za-z0-9_-]+" "${REPO_ROOT}/.github/CODEOWNERS"; then
+        log_warn ".github/CODEOWNERS does not define any owner handle."
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+fi
+
+if [[ -f "${REPO_ROOT}/.github/dependabot.yml" ]]; then
+    if ! grep -q "package-ecosystem:" "${REPO_ROOT}/.github/dependabot.yml"; then
+        log_warn ".github/dependabot.yml lacks package-ecosystem definitions."
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+fi
+
+if [[ -f "${REPO_ROOT}/.gitleaks.toml" ]]; then
+    if grep -qE '\^id_\.\*' "${REPO_ROOT}/.gitleaks.toml"; then
+        log_warn ".gitleaks.toml contains overly broad '^id_.*' allowlist that hides root private keys."
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+fi
+
+if [[ -d "${REPO_ROOT}/docs/adr" ]]; then
+    adr_count=0
+    adr_count="$(find "${REPO_ROOT}/docs/adr" -maxdepth 1 -name '[0-9][0-9][0-9][0-9]-*.md' | wc -l | tr -d '[:space:]')"
+    if [[ "${adr_count}" -lt 1 ]]; then
+        log_warn "docs/adr/ contains no numbered Architecture Decision Records."
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+fi
 
 # Check .gitignore rules
 if [[ -f "${REPO_ROOT}/.gitignore" ]]; then

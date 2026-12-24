@@ -37,8 +37,25 @@ test_ubuntu_lts_matrix_definition() {
 test_dual_tier_gatekeeper_hash() {
     echo "=== Running Dual-Tier Gatekeeper & Tree Hash Tests ==="
 
+    local tmp_repo
+    tmp_repo="$(mktemp -d)"
+    git -C "${tmp_repo}" init -b develop > /dev/null 2>&1
+    git -C "${tmp_repo}" config user.name "Test Runner"
+    git -C "${tmp_repo}" config user.email "test@example.invalid"
+    git -C "${tmp_repo}" config commit.gpgSign false
+    git -C "${tmp_repo}" config tag.gpgSign false
+    printf 'all:\n\t@true\n' > "${tmp_repo}/Makefile"
+    git -C "${tmp_repo}" add Makefile
+    git -C "${tmp_repo}" commit -m "initial" > /dev/null 2>&1
+    local prev_sha
+    prev_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    printf 'all:\n\t@echo v2\n' > "${tmp_repo}/Makefile"
+    git -C "${tmp_repo}" add Makefile
+    git -C "${tmp_repo}" commit -m "v2" > /dev/null 2>&1
+    local head_sha
+    head_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     local tree_hash
-    tree_hash="$(compute_code_tree_hash "${REPO_ROOT}")"
+    tree_hash="$(compute_code_tree_hash "${tmp_repo}" "${head_sha}")"
     assert_match '^[0-9a-f]{64}$' "${tree_hash}" \
         "compute_code_tree_hash outputs a 64-char SHA-256 hex digest"
 
@@ -48,25 +65,33 @@ test_dual_tier_gatekeeper_hash() {
     now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
     # Build a synthetic state JSON where both docker_smoke PASS, but 1 real_host_e2e is PENDING
-    python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" << 'PYEOF'
+    python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" "${head_sha}" "${prev_sha}" << 'PYEOF'
 import json
 import sys
 
-out_path, tree_hash, now_utc = sys.argv[1:4]
+out_path, tree_hash, now_utc, head_sha, prev_sha = sys.argv[1:6]
 targets = ["ubuntu-24.04", "ubuntu-26.04"]
 data = {
     "last_updated": now_utc,
-    "commit_sha": "abc1234",
+    "commit_sha": prev_sha,
     "code_tree_hash": tree_hash,
     "targets": {}
 }
 for i, t in enumerate(targets):
     data["targets"][t] = {
         "family": "debian",
-        "docker_smoke": {"tested": True, "status": "PASS", "code_tree_hash": tree_hash},
+        "docker_smoke": {
+            "tested": True,
+            "status": "PASS",
+            "commit_sha": head_sha,
+            "attested_by": "docker-runner",
+            "code_tree_hash": tree_hash,
+        },
         "real_host_e2e": {
             "tested": i != 0,
             "status": "PENDING" if i == 0 else "PASS",
+            "commit_sha": "" if i == 0 else head_sha,
+            "attested_by": "" if i == 0 else "vmware-runner",
             "code_tree_hash": "" if i == 0 else tree_hash,
         },
     }
@@ -74,36 +99,125 @@ with open(out_path, "w", encoding="utf-8") as f:
     json.dump(data, f)
 PYEOF
 
-    # Override get_matrix_state_file locally to test isolated state
+    # Override get_repo_root & get_matrix_state_file locally to test isolated state & git repo
+    get_repo_root() {
+        echo "${tmp_repo}"
+    }
     get_matrix_state_file() {
         echo "${tmp_state}"
     }
 
     local rc=0
-    verify_all_targets_passed "abc1234" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${prev_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING target even if docker_smoke is 2/2 PASS"
 
-    # Mark remaining target PASS with matching hash
-    update_os_test_status "ubuntu-24.04" "PASS" "def5678" "Verified on clone-test-u2404ser64b" "real" > /dev/null 2>&1
+    # Mark remaining target PASS with matching hash and verified runner attestor
+    update_os_test_status "ubuntu-24.04" "PASS" "${head_sha}" "Verified on clone-test-u2404ser64b" "real" "vmware-runner" > /dev/null 2>&1
     rc=0
-    verify_all_targets_passed "def5678" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 2/2 PASS for active tree hash"
 
-    # Simulate stale hash on 1 target
+    # Simulate spoofed/missing attested_by on 1 target
     python3 - "${tmp_state}" << 'PYEOF'
 import json, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "manual"
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects unverified/spoofed attested_by value"
+
+    # Simulate empty attested_by on 1 target
+    python3 - "${tmp_state}" << 'PYEOF'
+import json, sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = ""
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects empty attested_by value"
+
+    # Restore valid attestor, then simulate per-target commit_sha mismatch
+    python3 - "${tmp_state}" "${prev_sha}" << 'PYEOF'
+import json, sys
+p, prev_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "docker-runner"
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = prev_sha
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects per-target commit_sha mismatch"
+
+    # Restore matching commit_sha, then simulate stale hash on 1 target
+    python3 - "${tmp_state}" "${head_sha}" << 'PYEOF'
+import json, sys
+p, head_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = head_sha
 d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = "0" * 64
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "def5678" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects stale code_tree_hash mismatch"
 
-    rm -f "${tmp_state}"
+    # Restore valid state attested at head_sha, then add metadata-only commits (VERSION/CHANGELOG)
+    python3 - "${tmp_state}" "${tree_hash}" << 'PYEOF'
+import json, sys
+p, tree_hash = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = tree_hash
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    printf '2.2.0\n' > "${tmp_repo}/VERSION"
+    git -C "${tmp_repo}" add VERSION
+    git -C "${tmp_repo}" commit -m "chore(release): bump version to 2.2.0" > /dev/null 2>&1
+    local meta_sha
+    meta_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    rc=0
+    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "Gatekeeper accepts metadata-only commit descending from attested commit with identical code tree"
+
+    # Simulate attestation from a non-ancestor side branch with identical code tree
+    git -C "${tmp_repo}" checkout -b side "${head_sha}" > /dev/null 2>&1
+    printf 'note\n' > "${tmp_repo}/CHANGELOG.md"
+    git -C "${tmp_repo}" add CHANGELOG.md
+    git -C "${tmp_repo}" commit -m "docs: side branch metadata" > /dev/null 2>&1
+    local side_sha
+    side_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    python3 - "${tmp_state}" "${side_sha}" << 'PYEOF'
+import json, sys
+p, side_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = side_sha
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects attestation commit from non-ancestor branch even with identical code tree"
+
+    get_repo_root() {
+        echo "${REPO_ROOT}"
+    }
+    rm -rf "${tmp_repo}" "${tmp_state}"
 }
 
 test_vmware_safety_guards() {
@@ -132,6 +246,28 @@ test_vmware_safety_guards() {
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
     assert_match "clone-test-u2404ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
     assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
+
+    local dry_reboot_out=""
+    rc=0
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
+    assert_match "colocated=true" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run reflects --colocated mode"
+    assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
+    assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
+
+    # Regression: vm_resolve_reachable_ip must deduplicate identical host/NAT IPs (UFW LIMIT 6/30s)
+    local dedup_count=""
+    dedup_count="$(
+        probe_calls=0
+        # shellcheck disable=SC2329
+        tcp_port_open() {
+            probe_calls=$((probe_calls + 1))
+            return 1
+        }
+        vm_resolve_reachable_ip "/bin/true" "dummy.vmx" "192.0.2.99" "192.0.2.99" "22" "auto" > /dev/null 2>&1 || true
+        echo "${probe_calls}"
+    )"
+    assert_equals "1" "${dedup_count}" "vm_resolve_reachable_ip probes identical host/NAT IP only once"
 
     # Regression: vm_wait_ssh must emit ONLY IPv4 on stdout (logs go to stderr)
     vm_resolve_reachable_ip() {
@@ -199,17 +335,18 @@ test_generic_cd_orchestrator() {
     assert_equals "7" "${rc}" "run-cd-deploy.sh --dry-run rejects plaintext TARGET_ADMIN_PASSWORD_HASH"
     rm -f "${bad_ip_conf}" "${bad_hash_conf}"
 
-    # 2. Live mode rejects using server.conf.example directly
+    # 2. Live mode rejects using server.conf.example directly (requires explicit break-glass phrase to skip gatekeeper)
     rc=0
-    out="$("${cd_script}" --config "${example_conf}" --skip-gatekeeper 2>&1)" || rc=$?
+    out="$("${cd_script}" --config "${example_conf}" --skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "run-cd-deploy.sh rejects server.conf.example in live mode"
     assert_match "Refusing to use template" "${out}" \
         "run-cd-deploy.sh emits clear error when template is passed for live CD"
 
     # 3. Live mode rejects missing config file
     rc=0
-    out="$("${cd_script}" --config "${REPO_ROOT}/config/nonexistent-cd-test.conf" --skip-gatekeeper 2>&1)" || rc=$?
+    out="$("${cd_script}" --config "${REPO_ROOT}/config/nonexistent-cd-test.conf" --skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "run-cd-deploy.sh aborts when target *.conf file does not exist"
+    rm -f "${REPO_ROOT}/.agents/knowledge/break-glass-audit.log"
 
     # 4. CD_CONFIG environment variable works with --dry-run
     rc=0

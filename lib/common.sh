@@ -120,6 +120,39 @@ get_user_home() {
 }
 
 #######################################
+# Safely appends a line to a file, inserting a leading newline if the existing
+# non-empty file does not end with a newline character.
+# Arguments:
+#   Target file path
+#   Line content string to append
+# Returns:
+#   0 on success
+#######################################
+append_line_safely() {
+    local target_file="$1"
+    local line="$2"
+    local target_dir
+    target_dir="$(dirname "${target_file}")"
+
+    if [[ ! -d "${target_dir}" ]]; then
+        mkdir -p "${target_dir}"
+    fi
+    if [[ ! -f "${target_file}" ]]; then
+        touch "${target_file}"
+    fi
+
+    if [[ -s "${target_file}" ]]; then
+        local trailing_nl_count
+        trailing_nl_count="$(tail -c 1 "${target_file}" | wc -l | tr -d '[:space:]')"
+        if [[ "${trailing_nl_count}" == "0" ]]; then
+            printf '\n' >> "${target_file}"
+        fi
+    fi
+
+    printf '%s\n' "${line}" >> "${target_file}"
+}
+
+#######################################
 # Detects whether the current process is running inside a container (Docker/LXC).
 # Globals:
 #   None
@@ -195,6 +228,15 @@ backup_config_file() {
 
     init_backup_directory
 
+    # Preserve the initial pre-run snapshot if this path was already backed up
+    # during the same run (also prevents cp failing on dangling relative symlinks
+    # such as /etc/resolv.conf replaced with bootstrap resolvers before Phase 5).
+    local backup_dest="${BACKUP_RUN_DIR}${target_file}"
+    if [[ -e "${backup_dest}" || -L "${backup_dest}" ]]; then
+        log_info "Backup already recorded at ${backup_dest}; preserving initial snapshot."
+        return 0
+    fi
+
     local file_hash file_perm file_owner timestamp
     timestamp="$(date '+%Y-%m-%d %H:%M:%S.%3N')"
     file_hash="$(sha256sum "${target_file}" | awk '{print $1}')"
@@ -205,7 +247,7 @@ backup_config_file() {
     local backup_target_dir
     backup_target_dir="${BACKUP_RUN_DIR}$(dirname "${target_file}")"
     mkdir -p "${backup_target_dir}"
-    cp -a "${target_file}" "${BACKUP_RUN_DIR}${target_file}"
+    cp -a "${target_file}" "${backup_dest}"
 
     # Append to manifest log
     echo "${timestamp}|${file_hash}|${file_perm}|${file_owner}|${target_file}" \
@@ -233,35 +275,62 @@ restore_backup() {
 
     log_warn "Starting rollback from backup snapshot: ${backup_dir}"
 
-    # Read manifest in reverse order (LIFO)
-    tac "${manifest}" | while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
+    local restore_errors=0
+    local _ts _orig_hash orig_perm orig_owner orig_file
+    while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
+        [[ -z "${orig_file}" ]] && continue
+        # Validate absolute target path with no traversal segments
+        if [[ "${orig_file}" != /* || "${orig_file}" =~ (^|/)\.\.(/|$) ]]; then
+            log_error "Refusing unsafe rollback target path: '${orig_file}'"
+            restore_errors=$((restore_errors + 1))
+            continue
+        fi
         local backup_source="${backup_dir}${orig_file}"
 
         if [[ -f "${backup_source}" || -d "${backup_source}" ]]; then
             log_info "Restoring ${orig_file} from backup..."
             mkdir -p "$(dirname "${orig_file}")"
-            cp -a "${backup_source}" "${orig_file}"
-            chmod "${orig_perm}" "${orig_file}" 2> /dev/null || true
-            chown "${orig_owner}" "${orig_file}" 2> /dev/null || true
+            if ! cp -a "${backup_source}" "${orig_file}"; then
+                log_error "Failed to restore '${orig_file}' from '${backup_source}'."
+                restore_errors=$((restore_errors + 1))
+                continue
+            fi
+            if ! chmod "${orig_perm}" "${orig_file}"; then
+                log_warn "Failed to restore permissions '${orig_perm}' on '${orig_file}'."
+                restore_errors=$((restore_errors + 1))
+            fi
+            if ! chown "${orig_owner}" "${orig_file}"; then
+                log_warn "Failed to restore ownership '${orig_owner}' on '${orig_file}'."
+                restore_errors=$((restore_errors + 1))
+            fi
         else
             log_warn "Backup file ${backup_source} not found, skipping."
         fi
-    done
+    done < <(tac "${manifest}")
 
+    # Reload services whose configs may have been restored
+    if command -v systemctl &> /dev/null; then
+        systemctl daemon-reload 2> /dev/null || true
+        systemctl unmask ssh.socket apport.service 2> /dev/null || true
+        systemctl reload ssh 2> /dev/null || systemctl reload sshd 2> /dev/null || true
+        systemctl reload nginx 2> /dev/null || true
+    fi
+
+    if ((restore_errors > 0)); then
+        log_fatal "Rollback completed with ${restore_errors} error(s) from ${backup_dir}."
+    fi
     log_success "Rollback completed successfully from ${backup_dir}."
 }
 
 # ------------------------------------------------------------------------------
-# Configuration Loading & Validation
+# Configuration Loading & Validation (Safe Data-Only Parser)
 # ------------------------------------------------------------------------------
 #######################################
-# Loads and sources the specified configuration file, enforcing safe permissions.
-# Globals:
-#   PERM_SECURE_CONFIG (read)
+# Parses a *.conf file strictly as key=value data WITHOUT executing shell code.
+# Validates key names, expands only safe ${HOME}/$HOME references, and assigns
+# variables in the current shell scope.
 # Arguments:
 #   Path to configuration file (.conf)
-# Outputs:
-#   Log messages regarding config load status
 #######################################
 load_config() {
     local config_path="$1"
@@ -270,18 +339,101 @@ load_config() {
         log_fatal "Configuration file not found: ${config_path}"
     fi
 
-    # Check safe permissions (warn if world-writable)
-    local perms
-    perms="$(stat -c '%a' "${config_path}" 2> /dev/null || echo "")"
-    if [[ "${perms: -1}" != "0" ]]; then
-        log_warn "Config file ${config_path} has loose permissions (${perms}). Fixing to ${PERM_SECURE_CONFIG}."
-        chmod "${PERM_SECURE_CONFIG}" "${config_path}" 2> /dev/null || true
+    # Enforce strict permissions (0600 or 0400) for real *.conf files
+    # (read-only *.example templates checked out from Git are excluded).
+    local base_name
+    base_name="$(basename "${config_path}")"
+    if [[ "${base_name}" != *.example ]]; then
+        local perms
+        perms="$(stat -c '%a' "${config_path}" 2> /dev/null || echo "")"
+        if [[ "${perms}" != "${PERM_SECURE_CONFIG}" && "${perms}" != "400" ]]; then
+            log_fatal "Config file '${config_path}' has unsafe permissions '${perms}' (required: ${PERM_SECURE_CONFIG} or 400). Run: chmod ${PERM_SECURE_CONFIG} '${config_path}'"
+        fi
     fi
 
-    # Source the configuration
-    # shellcheck source=config/server.conf.example
-    source "${config_path}"
-    log_info "Configuration loaded successfully from: ${config_path}"
+    if ! command -v python3 > /dev/null 2>&1; then
+        log_fatal "python3 is required for safe non-executing config parsing (fail-closed)."
+    fi
+
+    local parsed_tmp=""
+    parsed_tmp="$(mktemp /tmp/lh-conf-parse.XXXXXX)"
+    chmod "${PERM_SECURE_CONFIG}" "${parsed_tmp}"
+    local parse_rc=0
+    python3 - "${config_path}" "${HOME:-}" > "${parsed_tmp}" << 'PYEOF' || parse_rc=$?
+import re, sys
+
+conf_path = sys.argv[1]
+home_dir = sys.argv[2]
+pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
+forbidden_keys = {
+    "PATH", "IFS", "LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV",
+    "SHELLOPTS", "BASHOPTS", "PS4", "HOME", "EUID", "UID", "PWD", "OLDPWD",
+    "TMPDIR", "CDPATH", "GLOBIGNORE",
+}
+
+with open(conf_path, "r", encoding="utf-8") as f:
+    for lineno, raw in enumerate(f, start=1):
+        line = raw.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            sys.stderr.write(f"ERROR: Invalid config syntax at {conf_path}:{lineno}\n")
+            sys.exit(1)
+        key, rhs = m.group(1), m.group(2).lstrip()
+        if key in forbidden_keys:
+            sys.stderr.write(f"ERROR: Forbidden config key '{key}' at {conf_path}:{lineno}\n")
+            sys.exit(1)
+        if rhs.startswith("'"):
+            end = rhs.find("'", 1)
+            if end == -1:
+                sys.stderr.write(f"ERROR: Unterminated single quote at {conf_path}:{lineno}\n")
+                sys.exit(1)
+            val = rhs[1:end]
+        elif rhs.startswith('"'):
+            out = []
+            i = 1
+            closed = False
+            while i < len(rhs):
+                ch = rhs[i]
+                if ch == "\\" and i + 1 < len(rhs):
+                    nxt = rhs[i + 1]
+                    if nxt in ('"', "\\", "$", chr(96)):
+                        out.append(nxt)
+                    else:
+                        out.append(ch)
+                        out.append(nxt)
+                    i += 2
+                elif ch == '"':
+                    closed = True
+                    break
+                else:
+                    out.append(ch)
+                    i += 1
+            if not closed:
+                sys.stderr.write(f"ERROR: Unterminated double quote at {conf_path}:{lineno}\n")
+                sys.exit(1)
+            val = "".join(out)
+            # Expand only literal ${HOME} / $HOME safely (never arbitrary expressions)
+            if home_dir:
+                val = val.replace("${HOME}", home_dir).replace("$HOME", home_dir)
+        else:
+            # Strip trailing inline comment preceded by whitespace
+            val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
+        sys.stdout.buffer.write(key.encode("utf-8") + b"\0" + val.encode("utf-8") + b"\0")
+PYEOF
+    if [[ "${parse_rc}" -ne 0 ]]; then
+        rm -f "${parsed_tmp}"
+        log_fatal "Failed to safely parse configuration file: ${config_path}"
+    fi
+
+    local key val
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
+        printf -v "${key}" '%s' "${val}"
+    done < "${parsed_tmp}"
+    rm -f "${parsed_tmp}"
+    log_info "Configuration loaded safely (data-only parser) from: ${config_path}"
 }
 
 #######################################
@@ -339,7 +491,7 @@ resolve_target_admin_user() {
     fi
 
     if [[ "${#non_root_users[@]}" -eq 0 ]]; then
-        TARGET_ADMIN_USER="secadmin"
+        TARGET_ADMIN_USER="${DEFAULT_ADMIN_USER}"
         log_info "Single root user detected. Designating administrator: ${TARGET_ADMIN_USER}"
     else
         # Non-root user(s) exist on the system
@@ -431,6 +583,12 @@ validate_config() {
     # Validate Nginx Backend Port
     validate_port_number "${NGINX_BACKEND_PORT:-}" "NGINX_BACKEND_PORT"
 
+    # Validate Host Nginx Reverse Proxy Toggle
+    ENABLE_HOST_NGINX="${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}"
+    if [[ "${ENABLE_HOST_NGINX}" != "true" && "${ENABLE_HOST_NGINX}" != "false" ]]; then
+        log_fatal "ENABLE_HOST_NGINX must be 'true' or 'false' (got '${ENABLE_HOST_NGINX}')."
+    fi
+
     # Default fallbacks for optional parameters
     TARGET_TIMEZONE="${TARGET_TIMEZONE:-UTC}"
     JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-${DEFAULT_JOURNALD_MAX_USE}}"
@@ -455,9 +613,30 @@ validate_config() {
     case "${SSH_ALLOW_TCP_FORWARDING}" in
         true) SSH_ALLOW_TCP_FORWARDING="yes" ;;
         false) SSH_ALLOW_TCP_FORWARDING="no" ;;
-        yes | no) ;;
+        yes | no | local) ;;
         *)
-            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'yes' or 'no' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            log_fatal "SSH_ALLOW_TCP_FORWARDING must be 'no', 'local', or 'yes' (got '${SSH_ALLOW_TCP_FORWARDING}')."
+            ;;
+    esac
+
+    PROTECT_UFW_APT_PIN="${PROTECT_UFW_APT_PIN:-${DEFAULT_PROTECT_UFW_APT_PIN}}"
+    if [[ "${PROTECT_UFW_APT_PIN}" != "true" && "${PROTECT_UFW_APT_PIN}" != "false" ]]; then
+        log_fatal "PROTECT_UFW_APT_PIN must be 'true' or 'false' (got '${PROTECT_UFW_APT_PIN}')."
+    fi
+
+    FAIL2BAN_BANACTION="${FAIL2BAN_BANACTION:-${DEFAULT_FAIL2BAN_BANACTION}}"
+    case "${FAIL2BAN_BANACTION}" in
+        ufw | nftables-multiport | iptables-multiport) ;;
+        *)
+            log_fatal "FAIL2BAN_BANACTION must be 'ufw', 'nftables-multiport', or 'iptables-multiport' (got '${FAIL2BAN_BANACTION}')."
+            ;;
+    esac
+
+    FAIL2BAN_ENABLE_NGINX_JAILS="${FAIL2BAN_ENABLE_NGINX_JAILS:-${DEFAULT_FAIL2BAN_ENABLE_NGINX_JAILS}}"
+    case "${FAIL2BAN_ENABLE_NGINX_JAILS}" in
+        auto | true | false) ;;
+        *)
+            log_fatal "FAIL2BAN_ENABLE_NGINX_JAILS must be 'auto', 'true', or 'false' (got '${FAIL2BAN_ENABLE_NGINX_JAILS}')."
             ;;
     esac
 
@@ -777,7 +956,7 @@ ensure_sufficient_swap() {
         local fstab_file="/etc/fstab"
         if [[ -f "${fstab_file}" ]] && ! grep -q "^${swap_file} " "${fstab_file}"; then
             backup_config_file "${fstab_file}"
-            echo "${swap_file} none swap sw 0 0" >> "${fstab_file}"
+            append_line_safely "${fstab_file}" "${swap_file} none swap sw 0 0"
             log_info "Appended ${swap_file} mount entry to ${fstab_file}."
         fi
 

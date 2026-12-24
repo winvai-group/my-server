@@ -24,6 +24,7 @@ main() {
     local test_modules=(
         "${TEST_DIR}/test_backup_timestamp.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
+        "${TEST_DIR}/test_hosts_and_append.sh"
         "${TEST_DIR}/test_config_generator.sh"
         "${TEST_DIR}/test_port_conflict.sh"
         "${TEST_DIR}/test_verify_checks.sh"
@@ -33,25 +34,28 @@ main() {
         "${TEST_DIR}/test_deploy_repeat_run.sh"
         "${TEST_DIR}/test_workflow_matrix.sh"
         "${TEST_DIR}/test_workflow_automation.sh"
+        "${TEST_DIR}/test_remediation_contracts.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
 
-    # Ensure test environment has an SSH public key for tests executing dry-run validation
-    local dummy_key_created=false
+    # Use an isolated temporary HOME/.ssh fixture if caller lacks ~/.ssh/id_ed25519.pub
+    # (never mutate the operator's real ~/.ssh directory).
+    local temp_home=""
     if [[ ! -f "${HOME}/.ssh/id_ed25519.pub" ]]; then
-        mkdir -p "${HOME}/.ssh"
-        chmod 700 "${HOME}/.ssh"
-        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${HOME}/.ssh/id_ed25519.pub"
-        chmod 644 "${HOME}/.ssh/id_ed25519.pub"
-        dummy_key_created=true
+        temp_home="$(mktemp -d /tmp/lhs-test-home.XXXXXX)"
+        mkdir -p "${temp_home}/.ssh"
+        chmod 700 "${temp_home}/.ssh"
+        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${temp_home}/.ssh/id_ed25519.pub"
+        chmod 644 "${temp_home}/.ssh/id_ed25519.pub"
+        export HOME="${temp_home}"
     fi
-    # shellcheck disable=SC2329 # Invoked via EXIT trap
-    cleanup_test_ssh_key() {
-        if [[ "${dummy_key_created}" == true ]]; then
-            rm -f "${HOME}/.ssh/id_ed25519.pub"
+    # shellcheck disable=SC2317,SC2329 # Invoked via EXIT trap
+    cleanup_test_home() {
+        if [[ -n "${temp_home}" && -d "${temp_home}" ]]; then
+            rm -rf "${temp_home}"
         fi
     }
-    trap cleanup_test_ssh_key EXIT
+    trap cleanup_test_home EXIT
 
     local total_modules="${#test_modules[@]}"
     local passed_modules=0

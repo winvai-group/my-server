@@ -88,6 +88,32 @@ resolve_ssh_key_file() {
     fi
 }
 
+# Safely splits SSH_EXTRA_OPTS via Python shlex.split (zero unquoted word splitting)
+# and appends each token to the named nameref array.
+append_ssh_extra_opts() {
+    local -n _target_opts="$1"
+    local raw_opts="${2:-}"
+
+    if [[ -z "${raw_opts}" ]]; then
+        _target_opts+=(-o "StrictHostKeyChecking=yes")
+        return 0
+    fi
+
+    if ! command -v python3 > /dev/null 2>&1; then
+        log_fatal "python3 is required to safely parse SSH_EXTRA_OPTS without shell word splitting."
+    fi
+
+    local parsed=()
+    mapfile -d '' -t parsed < <(
+        python3 - "${raw_opts}" << 'PYEOF'
+import shlex, sys
+for tok in shlex.split(sys.argv[1]):
+    sys.stdout.buffer.write(tok.encode("utf-8") + b"\0")
+PYEOF
+    )
+    _target_opts+=("${parsed[@]}")
+}
+
 probe_ssh_key_auth() {
     local host="$1"
     local port="$2"
@@ -102,12 +128,7 @@ probe_ssh_key_auth() {
         -o "ServerAliveCountMax=${SSH_CLIENT_KEEPALIVE_COUNT_MAX}"
     )
 
-    if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
-        # shellcheck disable=SC2206
-        probe_opts+=(${SSH_EXTRA_OPTS})
-    else
-        probe_opts+=(-o "StrictHostKeyChecking=accept-new")
-    fi
+    append_ssh_extra_opts probe_opts "${SSH_EXTRA_OPTS:-}"
 
     if [[ -n "${key_file}" && -f "${key_file}" ]]; then
         probe_opts+=(-i "${key_file}")
@@ -163,12 +184,7 @@ run_remote_ssh() {
         -o "ControlPersist=${SSH_CONTROL_PERSIST_SEC}"
     )
 
-    if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
-        # shellcheck disable=SC2206
-        ssh_opts+=(${SSH_EXTRA_OPTS})
-    else
-        ssh_opts+=(-o "StrictHostKeyChecking=accept-new")
-    fi
+    append_ssh_extra_opts ssh_opts "${SSH_EXTRA_OPTS:-}"
 
     local key_file
     key_file="$(resolve_ssh_key_file)"
@@ -177,9 +193,21 @@ run_remote_ssh() {
     fi
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
-        timeout "${timeout_val}s" env SSHPASS="${INITIAL_PASSWORD}" sshpass -e ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        # Export in subshell so secret never appears in /proc/<pid>/cmdline argv of 'env'
+        # shellcheck disable=SC2030,SC2031
+        (
+            export SSHPASS="${INITIAL_PASSWORD}"
+            exec timeout "${timeout_val}s" sshpass -e ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        )
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
-        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        # shellcheck disable=SC2030,SC2031
+        (
+            export DISPLAY="dummy:0"
+            export SSH_ASKPASS="${ASKPASS_SCRIPT}"
+            export SSH_ASKPASS_REQUIRE="force"
+            export DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}"
+            exec timeout "${timeout_val}s" ssh "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
+        )
     else
         timeout "${timeout_val}s" ssh -o "BatchMode=yes" "${ssh_opts[@]}" "${active_user}@${SERVER_IP}" "${cmd}"
     fi
@@ -207,12 +235,7 @@ run_remote_scp() {
         -o "ControlPath=${CM_SOCK}"
     )
 
-    if [[ -n "${SSH_EXTRA_OPTS:-}" ]]; then
-        # shellcheck disable=SC2206
-        scp_opts+=(${SSH_EXTRA_OPTS})
-    else
-        scp_opts+=(-o "StrictHostKeyChecking=accept-new")
-    fi
+    append_ssh_extra_opts scp_opts "${SSH_EXTRA_OPTS:-}"
 
     local key_file
     key_file="$(resolve_ssh_key_file)"
@@ -221,9 +244,21 @@ run_remote_scp() {
     fi
 
     if [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && command -v sshpass &> /dev/null; then
-        timeout "${timeout_val}s" env SSHPASS="${INITIAL_PASSWORD}" sshpass -e scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        # Export in subshell so secret never appears in /proc/<pid>/cmdline argv of 'env'
+        # shellcheck disable=SC2030,SC2031
+        (
+            export SSHPASS="${INITIAL_PASSWORD}"
+            exec timeout "${timeout_val}s" sshpass -e scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        )
     elif [[ "${INITIAL_AUTH_METHOD}" == "password" ]] && [[ -n "${ASKPASS_SCRIPT:-}" ]]; then
-        timeout "${timeout_val}s" env DISPLAY="dummy:0" SSH_ASKPASS="${ASKPASS_SCRIPT}" SSH_ASKPASS_REQUIRE="force" DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        # shellcheck disable=SC2030,SC2031
+        (
+            export DISPLAY="dummy:0"
+            export SSH_ASKPASS="${ASKPASS_SCRIPT}"
+            export SSH_ASKPASS_REQUIRE="force"
+            export DEPLOY_ASKPASS_SECRET="${INITIAL_PASSWORD}"
+            exec timeout "${timeout_val}s" scp "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
+        )
     else
         timeout "${timeout_val}s" scp -o "BatchMode=yes" "${scp_opts[@]}" "${src}" "${active_user}@${SERVER_IP}:${dst}"
     fi

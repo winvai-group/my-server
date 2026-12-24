@@ -34,7 +34,7 @@ build_vmx_win_path() {
 get_running_vm_count() {
     local vmrun_bin="$1"
     local out
-    out="$(timeout 10s "${vmrun_bin}" list 2>&1 || true)"
+    out="$(timeout 10s "${vmrun_bin}" list < /dev/null 2>&1 || true)"
     local count
     count="$(echo "${out}" | awk -F': ' '/Total running VMs:/ {print $2}' | tr -d '[:space:]\r')"
     if [[ -z "${count}" || ! "${count}" =~ ^[0-9]+$ ]]; then
@@ -57,7 +57,7 @@ vm_is_running() {
     local vmrun_bin="$1"
     local vmx_path="$2"
     local out
-    out="$(timeout 10s "${vmrun_bin}" list 2>&1 | tr -d '\r' || true)"
+    out="$(timeout 10s "${vmrun_bin}" list < /dev/null 2>&1 | tr -d '\r' || true)"
     grep -Fqi "${vmx_path}" <<< "${out}"
 }
 
@@ -75,7 +75,7 @@ vm_stop_clean() {
     log_info "Stopping VM '${vm_name}' gracefully (soft)..."
     local start_ts now_ts waited=0
     start_ts="$(date +%s)"
-    if timeout "${stop_timeout}s" "${vmrun_bin}" stop "${vmx_path}" soft > /dev/null 2>&1; then
+    if timeout "${stop_timeout}s" "${vmrun_bin}" stop "${vmx_path}" soft < /dev/null > /dev/null 2>&1; then
         while ((waited < stop_timeout)); do
             if ! vm_is_running "${vmrun_bin}" "${vmx_path}"; then
                 log_success "VM '${vm_name}' powered off cleanly."
@@ -88,7 +88,7 @@ vm_stop_clean() {
     fi
 
     log_warn "Soft stop timed out for '${vm_name}'; issuing hard stop..."
-    timeout 20s "${vmrun_bin}" stop "${vmx_path}" hard > /dev/null 2>&1 || true
+    timeout 20s "${vmrun_bin}" stop "${vmx_path}" hard < /dev/null > /dev/null 2>&1 || true
     sleep 2
 }
 
@@ -97,7 +97,7 @@ vm_has_snapshot() {
     local vmx_path="$2"
     local snap_name="$3"
     local snaps
-    snaps="$(timeout 15s "${vmrun_bin}" listSnapshots "${vmx_path}" 2> /dev/null | tr -d '\r' || true)"
+    snaps="$(timeout 15s "${vmrun_bin}" listSnapshots "${vmx_path}" < /dev/null 2> /dev/null | tr -d '\r' || true)"
     grep -Fxq "${snap_name}" <<< "${snaps}"
 }
 
@@ -126,11 +126,11 @@ vm_prepare_clean_clone() {
         fi
         if [[ -z "${clone_vmx_unix}" || -e "${clone_vmx_unix}" ]]; then
             log_info "Deleting previous clone '${clone_name}' (if present)..."
-            timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" > /dev/null 2>&1 || true
+            timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" < /dev/null > /dev/null 2>&1 || true
             sleep 2
             if [[ -n "${clone_vmx_unix}" && -e "${clone_vmx_unix}" ]]; then
                 log_warn "Retry deleting locked clone '${clone_name}'..."
-                timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" || true
+                timeout 60s "${vmrun_bin}" deleteVM "${clone_vmx}" < /dev/null || true
                 sleep 2
                 if [[ -e "${clone_vmx_unix}" ]]; then
                     log_error "Failed to delete existing clone '${clone_name}' at '${clone_vmx}'. Ensure it is closed in VMware GUI."
@@ -140,13 +140,13 @@ vm_prepare_clean_clone() {
         fi
 
         log_info "Creating fresh Full Clone '${clone_name}' from '${template_name}'..."
-        if ! timeout 600s "${vmrun_bin}" clone "${template_vmx}" "${clone_vmx}" full -cloneName="${clone_name}"; then
+        if ! timeout 600s "${vmrun_bin}" clone "${template_vmx}" "${clone_vmx}" full -cloneName="${clone_name}" < /dev/null; then
             log_error "Full Clone failed for '${clone_name}' from '${template_name}'."
             return 1
         fi
         if ! vm_has_snapshot "${vmrun_bin}" "${clone_vmx}" "${snapshot_name}"; then
             log_info "Creating baseline snapshot '${snapshot_name}' on fresh clone '${clone_name}'..."
-            timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}" > /dev/null 2>&1 || true
+            timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}" < /dev/null > /dev/null 2>&1 || true
         fi
         return 0
     fi
@@ -157,16 +157,13 @@ vm_prepare_clean_clone() {
         fi
         if vm_has_snapshot "${vmrun_bin}" "${clone_vmx}" "${snapshot_name}"; then
             log_info "Reverting '${clone_name}' to snapshot '${snapshot_name}'..."
-            if ! timeout 60s "${vmrun_bin}" revertToSnapshot "${clone_vmx}" "${snapshot_name}"; then
+            if ! timeout 60s "${vmrun_bin}" revertToSnapshot "${clone_vmx}" "${snapshot_name}" < /dev/null; then
                 log_error "Failed to revert '${clone_name}' to snapshot '${snapshot_name}'."
                 return 1
             fi
         else
-            log_warn "Snapshot '${snapshot_name}' not found on '${clone_name}'; creating baseline snapshot now."
-            if ! timeout 120s "${vmrun_bin}" snapshot "${clone_vmx}" "${snapshot_name}"; then
-                log_error "Failed to create baseline snapshot '${snapshot_name}' on '${clone_name}'."
-                return 1
-            fi
+            log_error "SAFETY GUARD: Baseline snapshot '${snapshot_name}' is missing on '${clone_name}'. Refusing to snapshot current (potentially dirty) state (P1-12). Use --reclone from golden template instead."
+            return 1
         fi
         return 0
     fi
@@ -183,7 +180,7 @@ vm_start_nogui() {
     assert_zero_running_vms "${vmrun_bin}"
 
     log_info "Starting VM '${clone_name}' (headless nogui)..."
-    if ! timeout 60s "${vmrun_bin}" start "${clone_vmx}" nogui; then
+    if ! timeout 60s "${vmrun_bin}" start "${clone_vmx}" nogui < /dev/null; then
         log_error "Failed to start VM '${clone_name}'."
         return 1
     fi
@@ -196,7 +193,7 @@ tcp_port_open() {
 import socket, sys
 host, port = sys.argv[1], int(sys.argv[2])
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.settimeout(2.0)
+s.settimeout(3.0)
 try:
     s.connect((host, port))
     banner = s.recv(16)
@@ -216,23 +213,31 @@ vm_resolve_reachable_ip() {
     local ssh_port="$5"
     local net_mode="${6:-auto}"
 
-    local candidates=()
+    local raw_candidates=()
     case "${net_mode}" in
         nat)
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
             ;;
         host_only)
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
             ;;
         *)
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
             ;;
     esac
 
+    # Deduplicate candidate IPs (prevents double-probing the same host under UFW LIMIT 6/30s)
+    local candidates=()
     local ip
+    for ip in "${raw_candidates[@]}"; do
+        if [[ " ${candidates[*]} " != *" ${ip} "* ]]; then
+            candidates+=("${ip}")
+        fi
+    done
+
     for ip in "${candidates[@]}"; do
         if tcp_port_open "${ip}" "${ssh_port}"; then
             echo "${ip}"
@@ -241,7 +246,7 @@ vm_resolve_reachable_ip() {
     done
 
     local guest_ip=""
-    guest_ip="$(timeout 4s "${vmrun_bin}" getGuestIPAddress "${clone_vmx}" 2> /dev/null | tr -d '[:space:]\r' || true)"
+    guest_ip="$(timeout 4s "${vmrun_bin}" getGuestIPAddress "${clone_vmx}" < /dev/null 2> /dev/null | tr -d '[:space:]\r' || true)"
     if [[ "${guest_ip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ " ${candidates[*]} " != *" ${guest_ip} "* ]]; then
         if tcp_port_open "${guest_ip}" "${ssh_port}"; then
             echo "${guest_ip}"
@@ -274,7 +279,8 @@ vm_wait_ssh() {
             echo "${active_ip}"
             return 0
         fi
-        sleep 3
+        # Keep poll cadence strictly below UFW LIMIT (6 hits / 30s) so slow boots never self-lock out
+        sleep 7
         now_ts="$(date +%s)"
         elapsed=$((now_ts - start_ts))
         if ((elapsed >= next_report && elapsed < timeout_sec)); then

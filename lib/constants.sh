@@ -47,6 +47,7 @@ readonly SSH_CLIENT_ALIVE_COUNT_MAX=2
 readonly PERM_SSH_DIR="700"
 readonly PERM_AUTH_KEYS="600"
 readonly PERM_CONFIG_DIR="755"
+readonly PERM_WEBROOT_DIR="755"
 readonly PERM_SECURE_CONFIG="600"
 readonly PERM_PUBLIC_CONFIG="644"
 readonly PERM_BACKUP_DIR="700"
@@ -76,7 +77,7 @@ readonly APT_LOCK_TIMEOUT_SEC=60
 readonly APT_LOCK_GRACE_TIMEOUT_SEC=60
 readonly CLOUD_INIT_TIMEOUT_SEC=120
 readonly SERVICE_TIMEOUT_SEC=15
-readonly LYNIS_TIMEOUT_SEC=60
+readonly LYNIS_TIMEOUT_SEC=180
 readonly SLEEP_STEP_SEC=1
 readonly MAX_SERVICE_WAIT_ATTEMPTS=10
 
@@ -86,12 +87,17 @@ readonly SWAP_MIN_THRESHOLD_MB=512
 readonly SWAP_AUTO_SIZE_MB=2048
 
 # Firewall & Brute-Force Rate Limits
+readonly DEFAULT_PROTECT_UFW_APT_PIN="true"
+readonly DEFAULT_FAIL2BAN_BANACTION="ufw"
+readonly DEFAULT_FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 readonly FW_SSH_RATE_LIMIT="6/minute"
+readonly SSH_RATE_LIMIT_COOLDOWN_SEC=32
 readonly FAIL2BAN_BANTIME=3600
 readonly FAIL2BAN_FINDTIME=600
 readonly FAIL2BAN_MAXRETRY=5
 
 # Nginx Hardening Defaults (Slowloris/DoS timeouts, connection draining & worker isolation)
+readonly DEFAULT_ENABLE_HOST_NGINX="true"
 readonly NGINX_WORKER_CONNECTIONS=4096
 readonly NGINX_RATE_LIMIT_ZONE_SIZE="10m"
 readonly NGINX_RATE_LIMIT_GENERAL_RATE="20r/s"
@@ -104,6 +110,8 @@ readonly NGINX_CLIENT_HEADER_TIMEOUT=10
 readonly NGINX_SEND_TIMEOUT=10
 readonly NGINX_RESOLVER_TIMEOUT=5
 readonly NGINX_STREAM_TIMEOUT=5
+readonly SSL_SELFSIGNED_DAYS=365
+readonly SSL_SELFSIGNED_KEYSPEC="rsa:2048"
 
 # Kernel sysctl Values (Integers)
 readonly SYSCTL_ENABLE=1

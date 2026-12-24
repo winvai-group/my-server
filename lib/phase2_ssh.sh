@@ -68,6 +68,8 @@ MACs ${SSH_MACS}
 X11Forwarding no
 AllowAgentForwarding no
 AllowTcpForwarding ${allow_tcp_fwd}
+GatewayPorts no
+PermitTunnel no
 
 # HostKey / Protocol Integrity
 StrictModes yes

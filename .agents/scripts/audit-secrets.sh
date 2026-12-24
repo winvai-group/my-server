@@ -69,7 +69,7 @@ elif [[ -x "${HOME}/.local/bin/gitleaks" ]]; then
         exit "${EXIT_CODE_ERROR}"
     fi
 elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
-    GITLEAKS_IMAGE="zricethezav/gitleaks:v8.30.1"
+    GITLEAKS_IMAGE="zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
     log_info "Running Gitleaks via Docker container (${GITLEAKS_IMAGE})..."
     if [[ "${MODE}" == "staged" ]]; then
         if docker run --rm -v "${REPO_ROOT}:/path" -w /path "${GITLEAKS_IMAGE}" git --staged --no-banner --redact; then
@@ -89,7 +89,7 @@ elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
         fi
     fi
 else
-    log_warn "Neither 'gitleaks' executable nor running Docker daemon was detected."
-    log_warn "Install gitleaks (https://github.com/gitleaks/gitleaks) or start Docker to enforce secret scanning."
-    exit "${EXIT_CODE_SUCCESS}"
+    log_error "Neither 'gitleaks' executable nor running Docker daemon was detected (fail-closed)."
+    log_error "Install gitleaks (see README.md Section 9 / CONTRIBUTING.md) or start Docker to enforce secret scanning."
+    exit "${EXIT_CODE_ERROR}"
 fi

@@ -12,7 +12,7 @@ This skill documents the deterministic, minimal-action procedure for reinstallin
 ## Key Principles & Guardrails
 1. **Deterministic Single-Script Execution**: Execute the entire reinstallation sequence in a single Playwright script block using direct DOM IDs. Zero trial-and-error, zero extra clicks or DOM explorations.
 2. **Zero Password Scraping**: Never attempt to inspect `#rootpassword-hidden`, click copy icons for extraction, or read masked clipboard strings. Passwords are securely masked (`[REDACTED]`) in the browser environment.
-3. **Operator Handoff**: Once the server is online and port 22 responds, immediately notify the operator to provide the newly generated root password.
+3. **Operator Handoff**: Once the server is online and the configured SSH port (`${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}`) responds, immediately notify the operator to provide the newly generated root password.
 
 ## Target OS Dropdown Mappings
 | Target OS | AdminVPS Template Label |
@@ -40,14 +40,17 @@ const rebuildPromptBtn = page.locator('button.rebuild-prompt');
 await rebuildPromptBtn.click();
 await page.waitForSelector('#confirm-rebuild.in, #confirm-rebuild[style*="block"]', { timeout: 5000 });
 
-// Step 4: Get server domain from confirmation dialog (or VPS_CONFIRM_DOMAIN env) and fill confirmation input
+// Step 4: Require operator-provided expected hostname and verify STRICT equality before rebuilding
+const expectedDomain = (process.env.VPS_CONFIRM_DOMAIN || '').trim();
+if (!expectedDomain) {
+  throw new Error('Operator must explicitly set VPS_CONFIRM_DOMAIN to the expected target hostname before rebuilding.');
+}
 const extractedDomain = (await page.locator('#confirm-rebuild strong').nth(1).textContent()).trim();
-const domain = extractedDomain || process.env.VPS_CONFIRM_DOMAIN || '';
-if (!domain) {
-  throw new Error('Could not resolve server confirmation domain from #confirm-rebuild or VPS_CONFIRM_DOMAIN.');
+if (extractedDomain !== expectedDomain) {
+  throw new Error(`ABORT: confirmation dialog hostname '${extractedDomain}' does not match expected VPS_CONFIRM_DOMAIN '${expectedDomain}'.`);
 }
 const confirmInput = page.locator('#cloudServer');
-await confirmInput.fill(domain);
+await confirmInput.fill(expectedDomain);
 await confirmInput.dispatchEvent('input');
 await page.waitForTimeout(500);
 
@@ -64,8 +67,9 @@ await confirmBtn.click();
    await page.reload({ waitUntil: 'domcontentloaded' });
    ```
 3. Check for the completion indicator: server status badge `В сети` and banner `Установка системы и ПО завершена`.
-4. Confirm port 22 is responding via local terminal:
+4. Confirm the configured initial SSH port is responding via local terminal:
    ```bash
-   timeout 6s nc -zv "${SERVER_IP}" 22
+   source lib/constants.sh
+   timeout 6s nc -zv "${SERVER_IP}" "${INITIAL_SSH_PORT:-${PORT_SSH_DEFAULT}}"
    ```
 5. Report completion to coordinator and await user password input.

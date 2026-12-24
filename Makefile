@@ -7,16 +7,21 @@ SHELL := /bin/bash
 SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
 SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*
 
-.PHONY: help lint syntax shellcheck yamllint format format-fix test coverage \
-        audit audit-secrets check worktree-new pr-develop worktree-prune release-pr \
+.PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
+        audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr \
         matrix matrix-dry-run vmware-matrix vmware-dry-run \
-        vmware-cd cd cd-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
+        vmware-cd cd cd-dry-run verify-live verify-live-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
 ##@ Code Quality & Linting
-lint: syntax shellcheck format yamllint ## Run all static checks (syntax, ShellCheck, shfmt, YAML)
+doctor: ## Verify all 9 required DevSecOps CLI tools are present on PATH (fail-closed)
+	.agents/scripts/dev-workflow.sh doctor
+
+check-tools: doctor ## Alias for doctor
+
+lint: syntax shellcheck format yamllint actionlint ## Run all static checks (syntax, ShellCheck, shfmt, YAML, actionlint)
 
 syntax: ## Validate Bash syntax (bash -n) across all scripts
 	@status=0; \
@@ -25,17 +30,19 @@ syntax: ## Validate Bash syntax (bash -n) across all scripts
 	done; \
 	exit "$${status}"
 
-shellcheck: ## Run ShellCheck static analysis across all scripts and tests
+shellcheck: ## Run ShellCheck static analysis across all scripts and tests (fail-closed)
+	@command -v shellcheck > /dev/null 2>&1 || { echo "[ERROR] shellcheck is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
 	shopt -s nullglob; \
 	printf '%s\0' $(SHELLCHECK_TARGETS) \
 		| xargs -0 -P "$$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
-yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml)
-	@if command -v yamllint > /dev/null 2>&1; then \
-		yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml; \
-	else \
-		python3 -c "import glob, yaml, sys; files = glob.glob('.github/**/*.yml', recursive=True) + glob.glob('.github/**/*.yaml', recursive=True) + ['.yamllint.yml', '.pre-commit-config.yaml']; [yaml.safe_load(open(f, encoding='utf-8')) for f in files]; print(f'Validated {len(files)} YAML file(s) via PyYAML')"; \
-	fi
+yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml) (fail-closed)
+	@command -v yamllint > /dev/null 2>&1 || { echo "[ERROR] yamllint is required (no PyYAML fallback). See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
+
+actionlint: ## Validate GitHub Actions workflows (fail-closed)
+	@command -v actionlint > /dev/null 2>&1 || { echo "[ERROR] actionlint is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	actionlint
 
 format: ## Check Google Shell Style formatting (shfmt)
 	.agents/scripts/format-code.sh --check
@@ -59,6 +66,10 @@ audit: ## Run Zero Magic Numbers, Doc Sync, and GitHub Readiness audits
 audit-secrets: ## Run Gitleaks secret leak scan across repository
 	.agents/scripts/audit-secrets.sh
 
+trivy: ## Run Trivy filesystem, misconfiguration, and secret scan (fail-closed)
+	@command -v trivy > /dev/null 2>&1 || { echo "[ERROR] trivy is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .
+
 ##@ OS Matrix & Release Governance
 matrix: ## Run containerized Ubuntu 24.04 & 26.04 matrix validation
 	.agents/scripts/run-docker-matrix.sh
@@ -81,6 +92,12 @@ cd: ## Deploy verified release to any target server (CD_CONFIG=path/to/server.co
 cd-dry-run: ## Preview server-agnostic CD deployment (CD_CONFIG=path/to/server.conf)
 	.agents/scripts/run-cd-deploy.sh --config "$(CD_CONFIG)" --dry-run
 
+verify-live: ## Run non-destructive live-server verification (CD_CONFIG=path/to/server.conf)
+	.agents/scripts/verify-live-server.sh --config "$(CD_CONFIG)"
+
+verify-live-dry-run: ## Preview non-destructive live-server verification (CD_CONFIG=path/to/server.conf)
+	.agents/scripts/verify-live-server.sh --config "$(CD_CONFIG)" --dry-run
+
 gatekeeper: ## Display Ubuntu 24.04 & 26.04 dual-tier Main Branch Gatekeeper summary
 	.agents/scripts/gatekeeper-main.sh --summary
 
@@ -94,7 +111,7 @@ worktree-prune: ## Prune merged/stale agent worktrees and local branches
 worktree-new: ## Create clean worktree from origin/develop (BRANCH=feat/<name>)
 	.agents/scripts/dev-workflow.sh worktree-new --branch "$(BRANCH)"
 
-check: ## Run unified local quality gate (lint, test, audit, audit-secrets, sync-docs)
+check: doctor ## Run unified local quality gate (doctor, lint, test, audit, audit-secrets, trivy, sync-docs)
 	.agents/scripts/dev-workflow.sh check
 
 pr-develop: ## Rebase onto origin/develop, run check, push, and open/update PR -> develop

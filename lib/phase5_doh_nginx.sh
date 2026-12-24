@@ -12,6 +12,61 @@ source "${LIB_DIR}/common.sh"
 # shellcheck source=lib/phase5_nginx.sh
 source "${LIB_DIR}/phase5_nginx.sh"
 
+_PHASE5_TMP_DOH_DIR=""
+
+#######################################
+# Cleans up temporary dnscrypt-proxy download directory created in Phase 5.
+# Globals:
+#   _PHASE5_TMP_DOH_DIR (read/write)
+#######################################
+cleanup_phase5_tmp_doh_dir() {
+    if [[ -n "${_PHASE5_TMP_DOH_DIR:-}" && -d "${_PHASE5_TMP_DOH_DIR}" ]]; then
+        rm -rf "${_PHASE5_TMP_DOH_DIR}"
+        _PHASE5_TMP_DOH_DIR=""
+    fi
+}
+
+verify_and_switch_doh_resolver() {
+    local resolv_conf="${1:-/etc/resolv.conf}"
+
+    # Wait for DoH resolver to initialize BEFORE overwriting /etc/resolv.conf
+    # or applying outbound port 53 egress blocks (prevents DNS lockout).
+    log_info "Verifying local DoH resolution on ${LOOPBACK_IPV4} prior to switching ${resolv_conf} and egress block..."
+    local doh_ok=false
+    for ((i = 1; i <= MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
+        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
+            doh_ok=true
+            break
+        fi
+        sleep "${SLEEP_STEP_SEC}"
+    done
+
+    if [[ "${doh_ok}" != "true" ]]; then
+        log_fatal "Local DoH resolver failed to resolve via ${LOOPBACK_IPV4}. Aborting WITHOUT modifying ${resolv_conf} or applying outbound port 53 UFW egress block to prevent DNS lockout."
+    fi
+    log_success "Local DoH resolution verified via ${LOOPBACK_IPV4}."
+
+    # Safely point /etc/resolv.conf to loopback DoH only after verification succeeded
+    backup_config_file "${resolv_conf}"
+    rm -f "${resolv_conf}"
+    cat << EOF > "${resolv_conf}"
+# linux-hardening-setup: Local DoH Loopback Resolver
+nameserver ${LOOPBACK_IPV4}
+options edns0 trust-ad
+EOF
+    chmod "${PERM_PUBLIC_CONFIG}" "${resolv_conf}"
+
+    # Detect WAN interface for strict egress block
+    local wan_iface
+    wan_iface="$(detect_wan_interface)"
+    log_info "Detected primary WAN egress interface: ${wan_iface}"
+
+    # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
+    log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
+    apply_doh_egress_ufw_rules "${wan_iface}"
+    log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
+}
+
 run_phase5_doh_nginx() {
     log_info "================================================================="
     log_info "PHASE 5: Outgoing DoH DNS, MAC, and Nginx Reverse Proxy"
@@ -27,8 +82,12 @@ run_phase5_doh_nginx() {
     if ! apt-cache show bind9-dnsutils &> /dev/null; then
         dns_pkg="dnsutils"
     fi
+    local phase5_pkgs=("${dns_pkg}" "openssl")
+    if [[ "${ENABLE_HOST_NGINX:-${DEFAULT_ENABLE_HOST_NGINX}}" == "true" ]]; then
+        phase5_pkgs+=("nginx" "ssl-cert")
+    fi
     DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
-        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${dns_pkg}" nginx ssl-cert openssl
+        -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT_SEC}" "${phase5_pkgs[@]}"
     if apt-cache show dnscrypt-proxy &> /dev/null; then
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
         DEBIAN_FRONTEND=noninteractive timeout "${APT_TIMEOUT_SEC}s" apt-get install -y \
@@ -38,8 +97,9 @@ run_phase5_doh_nginx() {
     # Upstream binary installation fallback if package is absent in current APT repositories
     if ! command -v dnscrypt-proxy &> /dev/null; then
         log_info "dnscrypt-proxy package not available in distro repositories. Installing upstream release (${DNSCRYPT_UPSTREAM_VERSION})..."
-        local tmp_doh_dir="/tmp/dnscrypt-install-$$"
-        mkdir -p "${tmp_doh_dir}"
+        _PHASE5_TMP_DOH_DIR="$(mktemp -d /tmp/dnscrypt-install.XXXXXX)"
+        local tmp_doh_dir="${_PHASE5_TMP_DOH_DIR}"
+        trap cleanup_phase5_tmp_doh_dir RETURN
         local arch="x86_64"
         local expected_sha256="${DNSCRYPT_SHA256_X86_64}"
         case "$(uname -m)" in
@@ -111,10 +171,11 @@ EOF
                 systemctl daemon-reload
             fi
         else
-            rm -rf "${tmp_doh_dir}"
+            cleanup_phase5_tmp_doh_dir
             log_fatal "Failed to download upstream dnscrypt-proxy release from ${doh_url}"
         fi
-        rm -rf "${tmp_doh_dir}"
+        cleanup_phase5_tmp_doh_dir
+        trap - RETURN
     fi
 
     local dnscrypt_conf="/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
@@ -178,6 +239,20 @@ EOF
         systemctl restart dnscrypt-proxy.socket 2> /dev/null || true
     fi
 
+    # Ensure dnscrypt-proxy waits for network-online.target on reboot so DoH TLS bootstrap
+    # does not stall for 10+ seconds racing DHCP initialization
+    local dnscrypt_unit_dropin_dir="/etc/systemd/system/dnscrypt-proxy.service.d"
+    local dnscrypt_unit_dropin="${dnscrypt_unit_dropin_dir}/99-network-online.conf"
+    mkdir -p "${dnscrypt_unit_dropin_dir}"
+    backup_config_file "${dnscrypt_unit_dropin}"
+    cat << 'EOF' > "${dnscrypt_unit_dropin}"
+[Unit]
+After=network-online.target
+Wants=network-online.target
+EOF
+    chmod "${PERM_PUBLIC_CONFIG}" "${dnscrypt_unit_dropin}"
+    systemctl daemon-reload 2> /dev/null || true
+
     # Disable dnscrypt-proxy-resolvconf.service if present to prevent systemctl invoke errors
     systemctl disable --now dnscrypt-proxy-resolvconf.service 2> /dev/null || true
 
@@ -198,43 +273,7 @@ EOF
         systemctl reload NetworkManager 2> /dev/null || true
     fi
 
-    # Safely point /etc/resolv.conf to loopback DoH
-    local resolv_conf="/etc/resolv.conf"
-    backup_config_file "${resolv_conf}"
-    rm -f "${resolv_conf}"
-    cat << EOF > "${resolv_conf}"
-# linux-hardening-setup: Local DoH Loopback Resolver
-nameserver ${LOOPBACK_IPV4}
-options edns0 trust-ad
-EOF
-    chmod "${PERM_PUBLIC_CONFIG}" "${resolv_conf}"
-
-    # Wait for DoH resolver to initialize
-    log_info "Verifying local DoH resolution on ${LOOPBACK_IPV4} prior to egress block..."
-    local doh_ok=false
-    for ((i = 1; i <= MAX_SERVICE_WAIT_ATTEMPTS; i++)); do
-        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
-            doh_ok=true
-            break
-        fi
-        sleep "${SLEEP_STEP_SEC}"
-    done
-
-    if [[ "${doh_ok}" != "true" ]]; then
-        log_warn "Local DoH resolver did not respond immediately on ${LOOPBACK_IPV4}. Checking socket..."
-    else
-        log_success "Local DoH resolution verified via ${LOOPBACK_IPV4}."
-    fi
-
-    # Detect WAN interface for strict egress block
-    local wan_iface
-    wan_iface="$(detect_wan_interface)"
-    log_info "Detected primary WAN egress interface: ${wan_iface}"
-
-    # Block outbound plaintext DNS (Port 53) strictly on WAN interface via UFW
-    log_info "Applying outbound port 53 plaintext block on interface ${wan_iface}..."
-    apply_doh_egress_ufw_rules "${wan_iface}"
-    log_success "Outbound plaintext DNS blocked on WAN (${wan_iface}). Loopback/containers preserved."
+    verify_and_switch_doh_resolver "/etc/resolv.conf"
 
     # --------------------------------------------------------------------------
     # 5.2 Mandatory Access Control (AppArmor) & Filesystem Security
@@ -249,7 +288,7 @@ EOF
     local fstab="/etc/fstab"
     backup_config_file "${fstab}"
     if ! grep -Eq '^[[:space:]]*tmpfs[[:space:]]+/dev/shm' "${fstab}"; then
-        echo -e "tmpfs\t/dev/shm\ttmpfs\tdefaults,nodev,nosuid,noexec\t0\t0" >> "${fstab}"
+        append_line_safely "${fstab}" $'tmpfs\t/dev/shm\ttmpfs\tdefaults,nodev,nosuid,noexec\t0\t0'
         log_info "Appended hardened /dev/shm mount options to ${fstab}."
     else
         sed -i -E 's|^[[:space:]]*tmpfs[[:space:]]+/dev/shm.*|tmpfs /dev/shm tmpfs defaults,nodev,nosuid,noexec 0 0|' "${fstab}"

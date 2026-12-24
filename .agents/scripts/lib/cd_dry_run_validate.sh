@@ -25,8 +25,7 @@ main() {
     source "${repo_root}/lib/deploy_ssh.sh"
     # shellcheck source=lib/deploy_profile.sh
     source "${repo_root}/lib/deploy_profile.sh"
-    # shellcheck source=/dev/null
-    source "${conf_file}"
+    load_config "${conf_file}"
 
     validate_config
 

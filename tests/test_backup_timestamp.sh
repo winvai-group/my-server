@@ -83,6 +83,27 @@ run_backup_tests() {
     assert_equals "640" "${restored_perms}" \
         "Rollback via restore_backup successfully preserved original file permissions (640)"
 
+    # Test 6: Repeated backup_config_file on a relative symlink preserves initial snapshot
+    # without failing with 'cp: not writing through dangling symlink' (e.g. /etc/resolv.conf)
+    local sym_dir="${sandbox}/etc"
+    local sym_target_dir="${sandbox}/run/resolve"
+    local sym_target="${sym_target_dir}/stub-resolv.conf"
+    local sym_file="${sym_dir}/resolv.conf"
+    mkdir -p "${sym_dir}" "${sym_target_dir}"
+    echo "nameserver 127.0.0.53" > "${sym_target}"
+    ln -s "../run/resolve/stub-resolv.conf" "${sym_file}"
+
+    backup_config_file "${sym_file}"
+    rm -f "${sym_file}"
+    echo "nameserver 9.9.9.9" > "${sym_file}"
+
+    local repeat_rc=0
+    backup_config_file "${sym_file}" > /dev/null 2>&1 || repeat_rc=$?
+    assert_equals "0" "${repeat_rc}" \
+        "Repeated backup_config_file on previously backed-up symlink succeeds cleanly"
+    assert_equals "1" "$(test -L "${BACKUP_RUN_DIR}${sym_file}" && echo 1 || echo 0)" \
+        "Repeated backup_config_file preserves original symlink snapshot"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }

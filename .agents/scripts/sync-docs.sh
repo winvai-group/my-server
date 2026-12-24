@@ -92,7 +92,26 @@ def parse_params(conf_path):
         m = re.match(r"^([A-Z0-9_]+)=(.*)$", stripped)
         if m:
             name = m.group(1)
-            val = m.group(2).strip('"')
+            rhs = m.group(2).lstrip()
+            if rhs.startswith("'"):
+                end = rhs.find("'", 1)
+                val = rhs[1:end] if end != -1 else rhs[1:]
+            elif rhs.startswith('"'):
+                out = []
+                i = 1
+                while i < len(rhs):
+                    ch = rhs[i]
+                    if ch == "\\" and i + 1 < len(rhs):
+                        out.append(rhs[i + 1])
+                        i += 2
+                    elif ch == '"':
+                        break
+                    else:
+                        out.append(ch)
+                        i += 1
+                val = "".join(out)
+            else:
+                val = re.split(r"\s+#", rhs, maxsplit=1)[0].rstrip()
             desc = " ".join(current_comments)
             params.append((name, val, desc))
             current_comments = []
@@ -116,8 +135,9 @@ def build_table(params, lang, ru_map):
         f"| {hp} | {hd} | {hdesc} |",
         "| :--- | :--- | :--- |",
     ]
+    bt = chr(96)
     for name, val, desc in params:
-        val_disp = f"`{val}`" if val else empty_marker
+        val_disp = f"{bt}{val}{bt}" if val else empty_marker
         if lang == "ru":
             ru_desc = ru_map.get(name, "").strip()
             if not ru_desc or not CYRILLIC_RE.search(ru_desc):
@@ -125,7 +145,7 @@ def build_table(params, lang, ru_map):
             desc_clean = ru_desc.replace("|", "\\|")
         else:
             desc_clean = desc.replace("|", "\\|")
-        rows.append(f"| `{name}` | {val_disp} | {desc_clean} |")
+        rows.append(f"| {bt}{name}{bt} | {val_disp} | {desc_clean} |")
     return "\n".join(rows)
 
 def extract_section3_block(text):
@@ -144,7 +164,7 @@ def parse_table_rows(block):
         # Split on unescaped pipes
         parts = re.split(r"(?<!\\)\|", s.strip("|"))
         if len(parts) >= 3:
-            pname = parts[0].strip().strip("`")
+            pname = parts[0].strip().strip(chr(96))
             pdefault = parts[1].strip()
             pdesc = parts[2].strip()
             rows[pname] = (pdefault, pdesc)
@@ -226,12 +246,19 @@ else:
         print("[WARN] README_RU.md Section 3 still contains untranslated '*(empty)*' marker(s); expected '*(пусто)*'")
         violations += 1
     ru_rows = parse_table_rows(ru_block)
+    bt = chr(96)
+    expected_defaults_ru = {
+        name: (f"{bt}{val}{bt}" if val else "*(пусто)*") for name, val, _desc in params
+    }
     for v in var_names:
         if v not in ru_rows:
             print(f"[WARN] README_RU.md Section 3 table is missing row for '{v}'")
             violations += 1
             continue
-        _default_col, desc_col = ru_rows[v]
+        default_col, desc_col = ru_rows[v]
+        if default_col != expected_defaults_ru[v]:
+            print(f"[WARN] README_RU.md Section 3 default for '{v}' mismatch: expected {expected_defaults_ru[v]}, got {default_col}")
+            violations += 1
         if not desc_col or not CYRILLIC_RE.search(desc_col):
             print(f"[WARN] README_RU.md Section 3 description for '{v}' is untranslated or missing Cyrillic")
             violations += 1

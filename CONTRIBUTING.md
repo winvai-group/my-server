@@ -2,6 +2,11 @@
 
 Thank you for your interest in contributing to `linux-hardening-setup`!
 
+## Table of Contents
+
+- [Code of Conduct & Production Philosophy](#code-of-conduct--production-philosophy)
+- [Development & Branching Workflow (Dual-Branch Model)](#development--branching-workflow-dual-branch-model)
+
 ## Code of Conduct & Production Philosophy
 This suite secures production Linux infrastructure. All contributions must adhere to strict production-grade engineering principles:
 1. **Zero Magic Numbers**: Never hardcode operational parameters, addresses, or ports. Immutable protocol defaults belong in `lib/constants.sh`; runtime values belong in `config/server.conf`.
@@ -23,11 +28,16 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
 2. **Automated DX Workflow & Local Verification**:
    Use the unified workflow orchestrator (`.agents/scripts/dev-workflow.sh`) or `Makefile` targets:
    ```bash
+   # 0. Verify all 9 required DevSecOps tools are installed (fail-closed)
+   make doctor
+   # See README.md Section 9 ("Local Prerequisites & DevSecOps Tooling Installation") for SHA-256-verified setup:
+   # shellcheck, shfmt, actionlint, yamllint, gitleaks, kcov, trivy, docker, gh
+
    # 1. Start a clean worktree from origin/develop (auto-installs Git hooks)
    make worktree-new BRANCH=feat/my-change
    # Or: .agents/scripts/dev-workflow.sh worktree-new --branch feat/my-change
 
-   # 2. Run unified local quality gate (lint, test, audit, audit-secrets, sync-docs --check)
+   # 2. Run unified local quality gate (doctor, lint, test, audit, audit-secrets, trivy, sync-docs --check)
    make check
    # Or auto-fix formatting & doc tables first: .agents/scripts/dev-workflow.sh check --fix
 

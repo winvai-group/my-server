@@ -15,6 +15,7 @@ concurrency:
 
 env:
   ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
 
 jobs:
   fast-lint-and-audit:
@@ -74,6 +75,7 @@ jobs:
             curl --max-time 20 --connect-timeout 5 -fsSL \
               "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
               -o /tmp/actionlint.tar.gz
+            echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tar.gz" | sha256sum -c -
             tar -xzf /tmp/actionlint.tar.gz -C "${HOME}/.local/bin" actionlint
             chmod +x "${HOME}/.local/bin/actionlint"
             rm -f /tmp/actionlint.tar.gz
@@ -191,9 +193,9 @@ jobs:
       matrix:
         include:
           - target: ubuntu-24.04
-            image: "ubuntu:24.04"
+            image: "ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
           - target: ubuntu-26.04
-            image: "ubuntu:26.04"
+            image: "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
     steps:
       - name: Checkout Repository
@@ -201,29 +203,27 @@ jobs:
 
       - name: Run Ubuntu LTS Matrix Smoke Dry-Run & Unit Tests in Container
         run: |
-          docker run --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -c '
-            set -euo pipefail
-            mkdir -p /root/.ssh
-            echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub
-            ./setup.sh --config config/server.conf.example --dry-run
-            ./deploy.sh --local --config config/server.conf.example --dry-run
-            if command -v python3 > /dev/null 2>&1; then
-              tests/run_tests.sh
-            else
-              for mod in \
-                tests/test_backup_timestamp.sh \
-                tests/test_iam_resolution.sh \
-                tests/test_port_conflict.sh \
-                tests/test_verify_checks.sh \
-                tests/test_dns_bootstrap.sh \
-                tests/test_template_rendering.sh \
-                tests/test_cli_flags.sh \
-                tests/test_deploy_repeat_run.sh \
-                tests/test_style_guide.sh; do
-                bash "${mod}"
-              done
-            fi
-          '
+          docker run -i --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -s << 'DOCKEREOF'
+          set -euo pipefail
+          apt-get update -qq > /dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq > /dev/null
+          git -C / config --global --add safe.directory /work
+          mkdir -p /root/.ssh
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub
+          ./setup.sh --config config/server.conf.example --dry-run
+          ./deploy.sh --local --config config/server.conf.example --dry-run
+          rc=0
+          out="$(tests/run_tests.sh)" || rc=$?
+          printf '%s\n' "${out}"
+          if [[ "${rc}" -ne 0 ]]; then
+            exit "${rc}"
+          fi
+          count="$(printf '%s\n' "${out}" | awk '/^Total Test Modules :/ {print $NF}')"
+          if [[ -z "${count}" || "${count}" -lt 14 ]]; then
+            echo "::error::Expected >= 14 test modules executed, got '${count:-0}'."
+            exit 1
+          fi
+          DOCKEREOF
 
   main-gatekeeper:
     name: Main Branch Gatekeeper
@@ -238,4 +238,6 @@ jobs:
           fetch-depth: 0
 
       - name: Verify Main Branch Gatekeeper (Ubuntu 24.04 & 26.04)
-        run: .agents/scripts/gatekeeper-main.sh --branch main
+        # NOTE (P0-1): Self-hosted VMware E2E runner is NOT yet connected in GitHub Actions;
+        # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
+        run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${{ github.sha }}"

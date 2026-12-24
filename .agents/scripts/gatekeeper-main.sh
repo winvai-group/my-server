@@ -81,18 +81,31 @@ if [[ -z "${COMMIT_SHA}" ]]; then
 fi
 
 STATE_FILE="$(get_matrix_state_file)"
-CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}")"
+if [[ -n "${COMMIT_SHA}" && "${COMMIT_SHA}" != "working-tree" ]]; then
+    if ! git -C "${REPO_ROOT}" cat-file -e "${COMMIT_SHA}^{commit}" > /dev/null 2>&1; then
+        log_fatal "Cannot resolve commit '${COMMIT_SHA}' for gatekeeper check (fail-closed)."
+    fi
+    CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}" "${COMMIT_SHA}")"
+else
+    CURRENT_TREE_HASH="$(compute_code_tree_hash "${REPO_ROOT}")"
+fi
+
+USE_COLOR="0"
+if [[ -t 1 && "${TERM:-}" != "dumb" ]]; then
+    USE_COLOR="1"
+fi
 
 display_summary() {
     echo ""
     echo "================================================================================"
     echo "          UBUNTU LTS (2-OS) DUAL-TIER MATRIX STATUS (DOCKER + VMWARE)           "
     echo "================================================================================"
-    python3 - "${STATE_FILE}" "${CURRENT_TREE_HASH}" << 'PYEOF'
+    python3 - "${STATE_FILE}" "${CURRENT_TREE_HASH}" "${USE_COLOR}" << 'PYEOF'
 import json
 import sys
 
-state_file, current_tree_hash = sys.argv[1:3]
+state_file, current_tree_hash, use_color_flag = sys.argv[1:4]
+use_color = use_color_flag == "1"
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
@@ -105,6 +118,8 @@ print(f"{'Target OS':<18} | {'Family':<6} | {'Docker':<8} | {'VMware E2E':<10} |
 print("-" * 80)
 
 def color_status(s):
+    if not use_color:
+        return f"{s:<8}"
     if s == "PASS":
         return f"\033[0;32m{s:<8}\033[0m"
     if s == "FAIL":

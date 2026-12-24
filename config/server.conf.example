@@ -73,7 +73,7 @@ SUDO_PASSWORD=""
 
 # Extra SSH connection options for bastion hosts, proxies, or specific ciphers.
 # Example: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15"
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 
 # ==============================================================================
@@ -87,12 +87,15 @@ TARGET_ADMIN_USER="secadmin"
 
 # Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER.
 # SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password.
-# Set to "true" only if non-interactive automated re-runs via sudo_nopasswd are required
-# (or ensure TARGET_ADMIN_USER has an interactive password configured).
+# Anti-lockout note (lib/phase1_iam.sh -> ensure_sudo_anti_lockout()): if TARGET_ADMIN_USER is a
+# newly created account with an empty TARGET_ADMIN_PASSWORD_HASH (locked/empty status L/LK/NP)
+# and ALLOW_PASSWORDLESS_SUDO="false", deployment intentionally aborts before Phase 2 disables root login.
+# For automated CD / co-located stacks, either set "true" (SSH key auth only), provide
+# TARGET_ADMIN_PASSWORD_HASH, or reuse an existing sudo-enabled INITIAL_USER with a password.
 ALLOW_PASSWORDLESS_SUDO="false"
 
 # Optional pre-hashed password for TARGET_ADMIN_USER (never enter plaintext).
-# Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so sudo works.
+# Required on fresh root-only servers when ALLOW_PASSWORDLESS_SUDO="false" so ensure_sudo_anti_lockout() passes.
 # Generate with: openssl passwd -6  (or: mkpasswd -m sha-512)
 # Wrap in single quotes so '$' is not expanded by Bash, e.g.: '$6$...' or '$y$...'.
 TARGET_ADMIN_PASSWORD_HASH=""
@@ -111,8 +114,10 @@ TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
 # Recommended values: 2222, 5022, 52222
 TARGET_SSH_PORT=2222
 
-# Allow SSH TCP port forwarding (AllowTcpForwarding: "no" or "yes").
-# Default "no" prevents SSH tunneling abuse; set "yes" only if SSH port forwarding is needed.
+# Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes").
+# - "no" (default): strictly disables all TCP forwarding (standalone hardening).
+# - "local": recommended for co-located Docker/Supabase stacks (e.g., Supabase Studio MCP under MCP_MODE="ssh-tunnel" bound to 127.0.0.1); permits client-initiated local loopback forwarding (ssh -L) while keeping GatewayPorts no and PermitTunnel no (blocking reverse/exposed ssh -R forwarding).
+# - "yes": enables full TCP port forwarding (use only if explicitly required).
 SSH_ALLOW_TCP_FORWARDING="no"
 
 # System FQDN hostname.
@@ -127,6 +132,11 @@ TARGET_TIMEZONE="UTC"
 # SECTION 3: Web / Reverse Proxy & Network Profile
 # Configures Nginx reverse proxy, domains, and firewall perimeter.
 # ==============================================================================
+
+# Enable host Nginx reverse proxy on ports 80/443:
+# - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with host-neutral port-conflict protection if an external listener already owns those ports).
+# - "false": recommended for co-located containerized edge proxies (e.g., Supabase Stack Nginx container); keeps host nginx.service stopped and disabled so ports 80/443 remain free while UFW still permits inbound 80/tcp and 443/tcp.
+ENABLE_HOST_NGINX="true"
 
 # Primary domain name served by Nginx HTTPS.
 # Example: "app.example.com"
@@ -144,8 +154,9 @@ NGINX_BACKEND_HOST="127.0.0.1"
 # Example: 8080 (Node.js, Go, Python, or Docker backend)
 NGINX_BACKEND_PORT=8080
 
-# Enable IP forwarding (net.ipv4.ip_forward) for VPN, WireGuard, or container routing.
-# Values: "false" (strict host), "true" (router / VPN host)
+# Enable IP forwarding (net.ipv4.ip_forward) in /etc/sysctl.d/99-zz-hardening.conf.
+# Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, VPN/WireGuard, and co-located Supabase containers).
+# Load-order caveat: 99-zz-hardening.conf sorts after /etc/sysctl.d/99-supabase-stack.conf (and most 99-*.conf files); if set to "false", systemd-sysctl reloads or reboots will overwrite net.ipv4.ip_forward back to 0.
 ENABLE_IP_FORWARDING="false"
 
 # Reverse Path Filtering mode:
@@ -157,6 +168,19 @@ RP_FILTER_MODE="auto"
 # Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP).
 # Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress)
 ALLOW_CLOUD_DNS_IP=""
+
+# Protect UFW from silent APT removal via /etc/apt/preferences.d/99-hardening-firewall (Pin-Priority: -1 on iptables-persistent/netfilter-persistent).
+# Keeps ufw eligible for security upgrades while failing loudly if any package tries to replace it.
+PROTECT_UFW_APT_PIN="true"
+
+# Fail2ban firewall banaction backend: "ufw" (default), "nftables-multiport", or "iptables-multiport".
+FAIL2BAN_BANACTION="ufw"
+
+# Conditional Fail2ban Nginx jails ([nginx-http-auth], [nginx-botsearch]):
+# - "auto" (default): enable only when ENABLE_HOST_NGINX="true".
+# - "false": disable Nginx jails and skip placeholder /var/log/nginx log files.
+# - "true": force-enable Nginx jails (e.g., when containerized proxy logs are mounted on host).
+FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 
 
 # ==============================================================================

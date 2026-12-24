@@ -29,9 +29,11 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
             fi
         fi
 
-        if [[ -x "${AGENTS_SCRIPTS}/gatekeeper-main.sh" ]]; then
-            "${AGENTS_SCRIPTS}/gatekeeper-main.sh" --branch main --commit "${local_sha}"
+        if [[ ! -x "${AGENTS_SCRIPTS}/gatekeeper-main.sh" ]]; then
+            echo "=== [PRE-PUSH HOOK ERROR] Missing executable gatekeeper-main.sh (fail-closed)! ===" >&2
+            exit 1
         fi
+        "${AGENTS_SCRIPTS}/gatekeeper-main.sh" --branch main --commit "${local_sha}"
     fi
 done
 

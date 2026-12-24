@@ -33,6 +33,14 @@ fi
 
 RESTIC_REPO="{{RESTIC_REPOSITORY}}"
 RETENTION_DAYS="{{BACKUP_RETENTION_DAYS}}"
+LOCK_FILE="/run/lock/restic-backup.lock"
+
+# Prevent overlapping backup runs via flock
+exec 9> "${LOCK_FILE}"
+if ! flock -n 9; then
+    echo "ERROR: Another restic-backup instance is already running (${LOCK_FILE})." >&2
+    exit 1
+fi
 
 # Initialize repository if not already initialized
 if ! restic -r "${RESTIC_REPO}" cat config > /dev/null 2>&1; then
@@ -69,5 +77,11 @@ echo "Pruning older snapshots beyond retention threshold (${RETENTION_DAYS} days
 restic -r "${RESTIC_REPO}" forget \
     --keep-daily "${RETENTION_DAYS}" \
     --prune
+
+# Periodic repository integrity check (weekly on Sunday)
+if [[ "$(date -u +%u)" -eq 7 ]]; then
+    echo "Running periodic restic repository integrity check..."
+    restic -r "${RESTIC_REPO}" check
+fi
 
 echo "Restic backup job finished successfully."

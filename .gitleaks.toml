@@ -4,8 +4,8 @@
 # ==============================================================================
 
 [allowlist]
-description = "Repository operational file allowlist"
+description = "Repository operational file allowlist (strictly scoped; never allowlist root private keys)"
 paths = [
   '''^coverage/''',
-  '''^id_.*'''
+  '''^tests/fixtures/.*\.pub$'''
 ]

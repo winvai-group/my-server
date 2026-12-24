@@ -38,19 +38,63 @@ done
 
 log_info "Auditing repository for magic numbers and hardcoded operational values..."
 
-# 1. Dynamic file discovery across git-tracked and untracked repository files
-# Exclude reference examples, JSON states, and git metadata
-mapfile -t ALL_TRACKED_FILES < <(git -C "${REPO_ROOT}" ls-files --cached --others --exclude-standard)
+# 1. Dynamic file discovery across git-tracked and untracked repository files (fail-closed)
+git_files_out=""
+if ! git_files_out="$(git -C "${REPO_ROOT}" ls-files --cached --others --exclude-standard)"; then
+    log_fatal "git ls-files failed in '${REPO_ROOT}' (fail-closed audit abort)."
+fi
+
+mapfile -t ALL_TRACKED_FILES <<< "${git_files_out}"
+if [[ "${#ALL_TRACKED_FILES[@]}" -eq 0 || -z "${ALL_TRACKED_FILES[0]:-}" ]]; then
+    log_fatal "git ls-files returned zero files in '${REPO_ROOT}' (fail-closed audit abort)."
+fi
+
+# Match a regex strictly against the code portion (ignoring full-line '#' comments
+# and trailing inline '#' comments outside quotes) while reporting 'lineno:code'.
+# Never matches against the 'lineno:' prefix itself.
+scan_code_without_comments() {
+    local file="$1"
+    local pattern="$2"
+    python3 - "${file}" "${pattern}" << 'PYEOF'
+import re
+import sys
+
+def strip_inline_comment(line):
+    in_single = False
+    in_double = False
+    escaped = False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and not in_single:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            return line[:i]
+    return line
+
+regex = re.compile(sys.argv[2])
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    for idx, raw in enumerate(f, start=1):
+        code = strip_inline_comment(raw.rstrip("\n"))
+        if code.strip() and regex.search(code):
+            print(f"{idx}:{code}")
+PYEOF
+}
 
 # Scan for un-parameterized raw ports in network commands
 check_raw_ports() {
     local file="$1"
     local rel_file="${file#"${REPO_ROOT}/"}"
 
-    # Grep for raw port numbers in network commands, excluding report strings, openssl rsa keys, constants, comments
     local matches
-    matches="$(grep -nE '(\-p\s+[0-9]{2,5}|:[0-9]{2,5}\b)' "${file}" \
-        | grep -vE '(#|PORT_|PORT=|DEFAULT_|LOOPBACK_|127\.|::1|constants\.sh|printf|report_result|rsa:|echo|log_)' || true)"
+    matches="$(scan_code_without_comments "${file}" '(-p\s+[0-9]{2,5}|:[0-9]{2,5}\b)' \
+        | grep -vE '(PORT_|PORT=|DEFAULT_|LOOPBACK_|127\.|::1|constants\.sh|printf|report_result|rsa:|echo|log_)' || true)"
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue
@@ -76,9 +120,10 @@ check_hardcoded_ips() {
     local rel_file="${file#"${REPO_ROOT}/"}"
 
     local matches
-    # Search for IPv4 patterns, ignoring loopback, wildcard, broadcast, cloud metadata, RFC 5737 test nets, DNS test IPs
-    matches="$(grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "${file}" \
-        | grep -vE '(#|127\.[0-9]+\.[0-9]+\.[0-9]+|0\.0\.0\.0|255\.255\.255|169\.254\.169\.254|TEST_EXTERNAL_DNS_IP|DEFAULT_TEST_EXTERNAL_DNS_IP|203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|8\.8\.8\.8|9\.9\.9\.9|1\.1\.1\.1)' || true)"
+    # Search for IPv4 patterns on code portions (inline comments stripped),
+    # ignoring loopback, wildcard, broadcast, cloud metadata, RFC 5737 test nets, DNS test IPs
+    matches="$(scan_code_without_comments "${file}" '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
+        | grep -vE '(127\.[0-9]+\.[0-9]+\.[0-9]+|0\.0\.0\.0|255\.255\.255|169\.254\.169\.254|TEST_EXTERNAL_DNS_IP|DEFAULT_TEST_EXTERNAL_DNS_IP|203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|8\.8\.8\.8|9\.9\.9\.9|1\.1\.1\.1)' || true)"
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue

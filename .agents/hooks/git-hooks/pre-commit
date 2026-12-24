@@ -12,7 +12,7 @@ echo "=== [PRE-COMMIT HOOK] Enforcing Production Quality Gates ==="
 
 # 0. Branch Governance: Direct commits to 'main' are strictly prohibited
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2> /dev/null || echo "")"
-if [[ "${CURRENT_BRANCH}" == "main" && -z "${ALLOW_MAIN_COMMIT:-}" ]]; then
+if [[ "${CURRENT_BRANCH}" == "main" ]]; then
     echo "=== [PRE-COMMIT HOOK ERROR] Direct commits to 'main' branch are strictly prohibited! ===" >&2
     echo "Rule violation: 'main' is canonical, immutable, and production-only." >&2
     echo "Standard workflow:" >&2
@@ -60,5 +60,22 @@ fi
 if [[ -x "${AGENTS_SCRIPTS}/audit-secrets.sh" ]]; then
     "${AGENTS_SCRIPTS}/audit-secrets.sh" --staged
 fi
+
+# 7. ShellCheck (fail-closed)
+if ! command -v shellcheck > /dev/null 2>&1; then
+    echo "=== [PRE-COMMIT HOOK ERROR] shellcheck is required (fail-closed)! ===" >&2
+    exit 1
+fi
+find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) \
+    -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" -print0 \
+    | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
+
+# 8. YAML Lint (fail-closed)
+if ! command -v yamllint > /dev/null 2>&1; then
+    echo "=== [PRE-COMMIT HOOK ERROR] yamllint is required (fail-closed)! ===" >&2
+    exit 1
+fi
+yamllint -c "${REPO_ROOT}/.yamllint.yml" \
+    "${REPO_ROOT}/.github" "${REPO_ROOT}/.yamllint.yml" "${REPO_ROOT}/.pre-commit-config.yaml"
 
 echo "=== [PRE-COMMIT HOOK] All checks passed successfully! ==="

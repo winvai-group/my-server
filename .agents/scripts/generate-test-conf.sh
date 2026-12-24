@@ -17,7 +17,7 @@ DEFAULT_TEMPLATE="${REPO_ROOT}/config/server.conf.example"
 
 TEMPLATE_FILE="${DEFAULT_TEMPLATE}"
 OUTPUT_FILE=""
-declare -A OVERRIDES_MAP
+declare -A OVERRIDES_MAP=()
 
 usage() {
     local exit_code="${1:-${EXIT_CODE_SUCCESS}}"
@@ -29,7 +29,8 @@ Options:
   -o, --output <path>     Target output .conf file (required)
   -s, --set KEY=VALUE     Override configuration variable (can be repeated)
   -j, --json <json_str>   Pass overrides as JSON string
-  -f, --file <kv_file>    Load key=value overrides from file
+      --json-stdin        Read JSON overrides from stdin (preferred for secrets; zero argv exposure)
+  -f, --file <kv_file>    Load key=value overrides from file (preserves '#', quotes, spaces)
   -h, --help              Show this help message
 
 Example:
@@ -61,15 +62,53 @@ while [[ $# -gt 0 ]]; do
             OVERRIDES_JSON="$2"
             shift 2
             ;;
+        --json-stdin)
+            OVERRIDES_JSON="$(cat)"
+            shift 1
+            ;;
         -f | --file)
             kv_file="$2"
             if [[ -f "${kv_file}" ]]; then
-                while IFS='=' read -r k v || [[ -n "$k" ]]; do
-                    [[ -z "$k" || "$k" =~ ^# ]] && continue
-                    k="$(echo "$k" | xargs)"
-                    v="$(echo "$v" | xargs | sed -e 's/^"//' -e 's/"$//')"
-                    OVERRIDES_MAP["${k}"]="${v}"
-                done < "${kv_file}"
+                OVERRIDES_JSON="$(
+                    python3 - "${kv_file}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
+import json, os, re, sys
+
+kv_path = sys.argv[1]
+with os.fdopen(3, "r", encoding="utf-8") as jf:
+    data = json.load(jf)
+
+pat = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+with open(kv_path, "r", encoding="utf-8") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        key, rhs = m.group(1), m.group(2).strip()
+        if len(rhs) >= 2 and rhs[0] == "'" and rhs[-1] == "'":
+            val = rhs[1:-1]
+        elif len(rhs) >= 2 and rhs[0] == '"' and rhs[-1] == '"':
+            inner = rhs[1:-1]
+            # Unescape double-quoted shell escapes preserving literal '#'
+            out = []
+            i = 0
+            while i < len(inner):
+                if inner[i] == "\\" and i + 1 < len(inner):
+                    out.append(inner[i + 1])
+                    i += 2
+                else:
+                    out.append(inner[i])
+                    i += 1
+            val = "".join(out)
+        else:
+            val = rhs
+        data[key] = val
+print(json.dumps(data))
+PYEOF
+                )"
             else
                 log_fatal "Overrides file not found: ${kv_file}"
             fi
@@ -90,19 +129,22 @@ if [[ -z "${OUTPUT_FILE}" ]]; then
 fi
 
 if [[ ${#OVERRIDES_MAP[@]} -gt 0 ]]; then
-    # Merge map into JSON safely preserving spaces and empty values
+    # Merge map into JSON safely preserving spaces and empty values (base JSON via fd 3)
     kv_pairs=()
     for k in "${!OVERRIDES_MAP[@]}"; do
         kv_pairs+=("${k}" "${OVERRIDES_MAP[$k]}")
     done
-    OVERRIDES_JSON="$(python3 -c '
-import json, sys
-data = json.loads(sys.argv[1])
-args = sys.argv[2:]
+    OVERRIDES_JSON="$(
+        python3 - "${kv_pairs[@]}" 3<<< "${OVERRIDES_JSON}" << 'PYEOF'
+import json, os, sys
+with os.fdopen(3, "r", encoding="utf-8") as jf:
+    data = json.load(jf)
+args = sys.argv[1:]
 for k, v in zip(args[0::2], args[1::2]):
     data[k] = v
 print(json.dumps(data))
-' "${OVERRIDES_JSON}" "${kv_pairs[@]}")"
+PYEOF
+    )"
 fi
 
 log_info "Rendering configuration from template: ${TEMPLATE_FILE}"

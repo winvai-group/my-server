@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 REPO_ROOT="${RELEASE_REPO_ROOT:-$(get_repo_root)}"
+resolve_gh_config_dir "${REPO_ROOT}"
 VERSION_FILE="${REPO_ROOT}/VERSION"
 CHANGELOG_FILE="${REPO_ROOT}/CHANGELOG.md"
 
@@ -129,8 +130,15 @@ if [[ -n "${BUMP_TYPE}" || -n "${EXPLICIT_VERSION}" ]] && [[ "${CURRENT_BRANCH}"
     log_fatal "Version bumps (--bump / --set) are forbidden directly on 'main'. Bump on 'develop' and promote via PR."
 fi
 
-if [[ "${CREATE_TAG}" == true ]] && [[ "${CURRENT_BRANCH}" != "main" ]] && [[ "${RELEASE_ALLOW_NON_MAIN_TAG:-false}" != "true" ]]; then
-    log_fatal "Release tags (--tag) may only be created on 'main' after merging the Release PR (set RELEASE_ALLOW_NON_MAIN_TAG=true only for tests)."
+if [[ "${CREATE_TAG}" == true ]] && [[ "${CURRENT_BRANCH}" != "main" ]]; then
+    if [[ "${RELEASE_ALLOW_NON_MAIN_TAG:-false}" == "true" ]]; then
+        if [[ "${RELEASE_BREAK_GLASS_REASON:-}" == "" ]]; then
+            log_fatal "RELEASE_ALLOW_NON_MAIN_TAG=true is locked down (P1-3). Set RELEASE_BREAK_GLASS_REASON='<ticket/reason>' for isolated test/emergency usage."
+        fi
+        log_warn "BREAK-GLASS: Creating tag outside 'main' (branch='${CURRENT_BRANCH}', reason='${RELEASE_BREAK_GLASS_REASON}')."
+    else
+        log_fatal "Release tags (--tag) may only be created on 'main' after merging the Release PR."
+    fi
 fi
 
 CURRENT_VER="$(get_current_version)"
