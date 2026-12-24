@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
 ├── setup.sh                          # Main orchestrator (for local server execution)
 ├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer (2.2.0)
+├── VERSION                           # Single source of truth for active SemVer (2.2.1)
 ├── CHANGELOG.md                      # Keep a Changelog release history
 ├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
 ├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
