@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-24
+
+### Features
+- feat(security): remediate M1-M4/A1-A4 hardening gaps and add live/reboot VMware verification (#23)
+- feat(nginx): add ENABLE_HOST_NGINX toggle for container-proxy hosts (#19)
+
+### Fixed
+- fix(release): remove invalid --depth=0 from git fetch origin main (#36)
+- fix(gatekeeper): verify ancestor commit and identical code_tree_hash (#30)
+- fix(vmware): avoid UFW LIMIT self-lockout during vm_wait_ssh polling (#29)
+- fix(vmware,backup): pin host keys, redirect vmrun stdin, preserve symlink backups (#28)
+- fix(remediation): corporate production-grade hardening (P0/P1/P2) (#26)
+
+### Documentation
+- docs(colocated): document Docker and Supabase Stack container hosting profile (#24)
+
+### Chore & Maintenance
+- chore(agents): document and auto-resolve isolated GH_CONFIG_DIR profiles (#20)
+
+### Other
+- test(release): isolate non-main tag lockdown check in temp repo
+- chore(deps)(deps): bump https://github.com/koalaman/shellcheck-precommit (#22)
+- chore(deps)(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.6 (#25)
+
 ## [2.2.0] - 2026-12-24
 
 ### Features
