@@ -193,7 +193,7 @@ tcp_port_open() {
 import socket, sys
 host, port = sys.argv[1], int(sys.argv[2])
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.settimeout(2.0)
+s.settimeout(3.0)
 try:
     s.connect((host, port))
     banner = s.recv(16)
@@ -213,23 +213,31 @@ vm_resolve_reachable_ip() {
     local ssh_port="$5"
     local net_mode="${6:-auto}"
 
-    local candidates=()
+    local raw_candidates=()
     case "${net_mode}" in
         nat)
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
             ;;
         host_only)
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
             ;;
         *)
-            [[ -n "${nat_ip}" ]] && candidates+=("${nat_ip}")
-            [[ -n "${host_only_ip}" ]] && candidates+=("${host_only_ip}")
+            [[ -n "${nat_ip}" ]] && raw_candidates+=("${nat_ip}")
+            [[ -n "${host_only_ip}" ]] && raw_candidates+=("${host_only_ip}")
             ;;
     esac
 
+    # Deduplicate candidate IPs (prevents double-probing the same host under UFW LIMIT 6/30s)
+    local candidates=()
     local ip
+    for ip in "${raw_candidates[@]}"; do
+        if [[ " ${candidates[*]} " != *" ${ip} "* ]]; then
+            candidates+=("${ip}")
+        fi
+    done
+
     for ip in "${candidates[@]}"; do
         if tcp_port_open "${ip}" "${ssh_port}"; then
             echo "${ip}"
@@ -271,7 +279,8 @@ vm_wait_ssh() {
             echo "${active_ip}"
             return 0
         fi
-        sleep 3
+        # Keep poll cadence strictly below UFW LIMIT (6 hits / 30s) so slow boots never self-lock out
+        sleep 7
         now_ts="$(date +%s)"
         elapsed=$((now_ts - start_ts))
         if ((elapsed >= next_report && elapsed < timeout_sec)); then

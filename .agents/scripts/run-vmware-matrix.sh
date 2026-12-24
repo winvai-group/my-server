@@ -276,7 +276,7 @@ run_single_vm_entry() {
         local scanned=""
         local attempt
         for attempt in 1 2 3; do
-            scanned="$(timeout 10s ssh-keyscan -T 5 -p "${target_port}" "${target_ip}" < /dev/null 2> /dev/null || true)"
+            scanned="$(timeout 10s ssh-keyscan -T 5 -t ed25519 -p "${target_port}" "${target_ip}" < /dev/null 2> /dev/null || true)"
             if [[ -n "${scanned}" ]]; then
                 break
             fi

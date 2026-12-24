@@ -216,6 +216,20 @@ test_vmware_safety_guards() {
     assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
     assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
 
+    # Regression: vm_resolve_reachable_ip must deduplicate identical host/NAT IPs (UFW LIMIT 6/30s)
+    local dedup_count=""
+    dedup_count="$(
+        probe_calls=0
+        # shellcheck disable=SC2329
+        tcp_port_open() {
+            probe_calls=$((probe_calls + 1))
+            return 1
+        }
+        vm_resolve_reachable_ip "/bin/true" "dummy.vmx" "192.0.2.99" "192.0.2.99" "22" "auto" > /dev/null 2>&1 || true
+        echo "${probe_calls}"
+    )"
+    assert_equals "1" "${dedup_count}" "vm_resolve_reachable_ip probes identical host/NAT IP only once"
+
     # Regression: vm_wait_ssh must emit ONLY IPv4 on stdout (logs go to stderr)
     vm_resolve_reachable_ip() {
         echo "192.0.2.55"
