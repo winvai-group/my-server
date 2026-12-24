@@ -210,8 +210,13 @@ test_bypass_and_memory_guards() {
     assert_equals "1" "${rc}" "run-cd-deploy.sh locks down --skip-gatekeeper without break-glass phrase (P1-3)"
 
     # release-version.sh RELEASE_ALLOW_NON_MAIN_TAG=true without reason must abort
+    # Run inside an isolated temp git repo on 'develop' so the assertion is hermetic on 'main' pushes too.
+    local tag_sandbox
+    tag_sandbox="$(create_test_sandbox)"
+    git -C "${tag_sandbox}" init -b develop > /dev/null 2>&1
     rc=0
-    RELEASE_ALLOW_NON_MAIN_TAG=true "${REPO_ROOT}/.agents/scripts/release-version.sh" --tag > /dev/null 2>&1 || rc=$?
+    RELEASE_REPO_ROOT="${tag_sandbox}" RELEASE_ALLOW_NON_MAIN_TAG=true "${REPO_ROOT}/.agents/scripts/release-version.sh" --tag > /dev/null 2>&1 || rc=$?
+    cleanup_test_sandbox "${tag_sandbox}"
     assert_equals "1" "${rc}" "release-version.sh locks down RELEASE_ALLOW_NON_MAIN_TAG without reason (P1-3)"
 
     # run-coverage.sh must refuse cleaning directory outside repository root
