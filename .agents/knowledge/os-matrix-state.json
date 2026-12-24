@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-24T11:51:47Z",
-  "commit_sha": "a7a9d4658b33a0994216801f961c775e420640dc",
-  "code_tree_hash": "b19b624bfb384e26cb7f7b0de06dba453b472eb01470c2e907f4ca4c5153c52a",
+  "last_updated": "2026-12-24T13:20:01Z",
+  "commit_sha": "53e8b05b9f7f44fb5ae9fff5f191449351ce2cda",
+  "code_tree_hash": "53480361f67f8be4eacf69c8cc677966a2b8143f02a875f6008dcc6f0118122d",
   "targets": {
     "ubuntu-24.04": {
       "family": "debian",
@@ -9,19 +9,19 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-24T11:10:25Z",
-        "code_tree_hash": "b19b624bfb384e26cb7f7b0de06dba453b472eb01470c2e907f4ca4c5153c52a",
+        "last_run": "2026-12-24T12:40:45Z",
+        "code_tree_hash": "53480361f67f8be4eacf69c8cc677966a2b8143f02a875f6008dcc6f0118122d",
         "details": "Docker smoke dry-run & tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
-        "commit_sha": "a7a9d4658b33a0994216801f961c775e420640dc",
+        "commit_sha": "53e8b05b9f7f44fb5ae9fff5f191449351ce2cda",
         "attested_by": "docker-runner"
       },
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-24T11:26:37Z",
-        "code_tree_hash": "b19b624bfb384e26cb7f7b0de06dba453b472eb01470c2e907f4ca4c5153c52a",
+        "last_run": "2026-12-24T12:57:48Z",
+        "code_tree_hash": "53480361f67f8be4eacf69c8cc677966a2b8143f02a875f6008dcc6f0118122d",
         "details": "VMware E2E deploy + verify passed on clone-test-u2404ser64b",
-        "commit_sha": "a7a9d4658b33a0994216801f961c775e420640dc",
+        "commit_sha": "53e8b05b9f7f44fb5ae9fff5f191449351ce2cda",
         "attested_by": "vmware-runner"
       }
     },
@@ -31,19 +31,19 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-24T11:11:55Z",
-        "code_tree_hash": "b19b624bfb384e26cb7f7b0de06dba453b472eb01470c2e907f4ca4c5153c52a",
+        "last_run": "2026-12-24T12:43:30Z",
+        "code_tree_hash": "53480361f67f8be4eacf69c8cc677966a2b8143f02a875f6008dcc6f0118122d",
         "details": "Docker smoke dry-run & tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
-        "commit_sha": "a7a9d4658b33a0994216801f961c775e420640dc",
+        "commit_sha": "53e8b05b9f7f44fb5ae9fff5f191449351ce2cda",
         "attested_by": "docker-runner"
       },
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-24T11:51:47Z",
-        "code_tree_hash": "b19b624bfb384e26cb7f7b0de06dba453b472eb01470c2e907f4ca4c5153c52a",
+        "last_run": "2026-12-24T13:20:01Z",
+        "code_tree_hash": "53480361f67f8be4eacf69c8cc677966a2b8143f02a875f6008dcc6f0118122d",
         "details": "VMware E2E deploy + verify passed on clone-test-u2604ser64b",
-        "commit_sha": "a7a9d4658b33a0994216801f961c775e420640dc",
+        "commit_sha": "53e8b05b9f7f44fb5ae9fff5f191449351ce2cda",
         "attested_by": "vmware-runner"
       }
     }
