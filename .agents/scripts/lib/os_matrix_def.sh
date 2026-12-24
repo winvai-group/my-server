@@ -275,11 +275,25 @@ verify_all_targets_passed() {
         current_tree_hash="$(compute_code_tree_hash "${repo_root}")"
     fi
 
-    python3 - "${state_file}" "${expected_commit}" "${current_tree_hash}" << 'PYEOF'
+    python3 - "${state_file}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
 import json
+import subprocess
 import sys
 
-state_file, expected_commit, current_tree_hash = sys.argv[1:4]
+state_file, expected_commit, current_tree_hash, repo_root = sys.argv[1:5]
+
+CODE_TREE_PATHS = [
+    "deploy.sh",
+    "setup.sh",
+    "config/server.conf.example",
+    "Makefile",
+    "lib",
+    "templates",
+    ".github/workflows",
+    ".agents/scripts",
+    ".agents/hooks",
+    "tests",
+]
 
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
@@ -294,10 +308,36 @@ allowed_attestors = {
     "ci-runner",
 }
 
+def commit_matches_expected(recorded_sha):
+    if not expected_commit or expected_commit == "working-tree":
+        return True, ""
+    if not recorded_sha:
+        return False, "missing"
+    if recorded_sha == expected_commit:
+        return True, ""
+    exists = subprocess.run(
+        ["git", "-C", repo_root, "cat-file", "-e", f"{recorded_sha}^{{commit}}"],
+        capture_output=True,
+    )
+    if exists.returncode != 0:
+        return False, f"unknown:{recorded_sha}"
+    anc = subprocess.run(
+        ["git", "-C", repo_root, "merge-base", "--is-ancestor", recorded_sha, expected_commit],
+        capture_output=True,
+    )
+    if anc.returncode != 0:
+        return False, f"not-ancestor:{recorded_sha}"
+    diff = subprocess.run(
+        ["git", "-C", repo_root, "diff", "--quiet", recorded_sha, expected_commit, "--", *CODE_TREE_PATHS],
+        capture_output=True,
+    )
+    if diff.returncode != 0:
+        return False, f"tree-diff:{recorded_sha}"
+    return True, ""
+
 recorded_commit = data.get("commit_sha", "")
-commit_mismatch = False
-if expected_commit and recorded_commit != expected_commit:
-    commit_mismatch = True
+rec_ok, rec_reason = commit_matches_expected(recorded_commit)
+commit_mismatch = not rec_ok
 
 targets = data.get("targets", {})
 docker_ok = []
@@ -320,8 +360,9 @@ def eval_tier(name, tier_name, info):
     if t_attested not in allowed_attestors:
         unverified_targets.append(f"{name}:{tier_name}({t_attested or 'missing'})")
         return False, f"{name}(UNVERIFIED_ATTESTOR)"
-    if expected_commit and t_commit != expected_commit:
-        tier_commit_mismatches.append(f"{name}:{tier_name}({t_commit or 'missing'})")
+    t_ok, t_reason = commit_matches_expected(t_commit)
+    if not t_ok:
+        tier_commit_mismatches.append(f"{name}:{tier_name}({t_reason})")
         return False, f"{name}(COMMIT_MISMATCH)"
     if t_hash != current_tree_hash:
         stale_targets.append(f"{name}:{tier_name}")
@@ -350,7 +391,7 @@ if expected_commit:
 print(f"DOCKER_SMOKE           : {len(docker_ok)}/{len(required)}")
 print(f"REAL_HOST_E2E          : {len(real_ok)}/{len(required)}")
 if commit_mismatch:
-    print(f"COMMIT_SHA_MISMATCH    : expected '{expected_commit}', recorded '{recorded_commit or 'none'}'")
+    print(f"COMMIT_SHA_MISMATCH    : expected '{expected_commit}', recorded '{recorded_commit or 'none'}' ({rec_reason})")
 if tier_commit_mismatches:
     print("TIER_COMMIT_MISMATCH   : " + ", ".join(tier_commit_mismatches))
 if docker_bad:

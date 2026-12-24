@@ -175,6 +175,45 @@ PYEOF
     verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects stale code_tree_hash mismatch"
 
+    # Restore valid state attested at head_sha, then add metadata-only commits (VERSION/CHANGELOG)
+    python3 - "${tmp_state}" "${tree_hash}" << 'PYEOF'
+import json, sys
+p, tree_hash = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = tree_hash
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    printf '2.2.0\n' > "${tmp_repo}/VERSION"
+    git -C "${tmp_repo}" add VERSION
+    git -C "${tmp_repo}" commit -m "chore(release): bump version to 2.2.0" > /dev/null 2>&1
+    local meta_sha
+    meta_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    rc=0
+    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "Gatekeeper accepts metadata-only commit descending from attested commit with identical code tree"
+
+    # Simulate attestation from a non-ancestor side branch with identical code tree
+    git -C "${tmp_repo}" checkout -b side "${head_sha}" > /dev/null 2>&1
+    printf 'note\n' > "${tmp_repo}/CHANGELOG.md"
+    git -C "${tmp_repo}" add CHANGELOG.md
+    git -C "${tmp_repo}" commit -m "docs: side branch metadata" > /dev/null 2>&1
+    local side_sha
+    side_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
+    python3 - "${tmp_state}" "${side_sha}" << 'PYEOF'
+import json, sys
+p, side_sha = sys.argv[1:3]
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = side_sha
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+PYEOF
+    rc=0
+    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper rejects attestation commit from non-ancestor branch even with identical code tree"
+
     get_repo_root() {
         echo "${REPO_ROOT}"
     }
