@@ -420,6 +420,12 @@ test_release_workflow_gpg_tag_verification() {
         log_test_fail "release.yml imports GPG public key strictly from origin/main" "Missing origin/main import command"
     fi
 
+    if grep -Eq 'git fetch.*--depth=0' "${wf}"; then
+        log_test_fail "release.yml omits invalid git fetch --depth=0 flag" "Found invalid git fetch --depth=0 in release.yml"
+    else
+        log_test_pass "release.yml omits invalid git fetch --depth=0 flag"
+    fi
+
     # shellcheck disable=SC2016
     if grep -qF 'if ! git verify-tag "${GITHUB_REF_NAME}"; then' <<< "${step_block}" \
         && grep -qF 'exit 1' <<< "${step_block}"; then
