@@ -427,6 +427,15 @@ test_release_workflow_gpg_tag_verification() {
     fi
 
     # shellcheck disable=SC2016
+    if grep -qF 'git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"' <<< "${step_block}" \
+        && grep -qF 'TAG_TYPE="$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")"' <<< "${step_block}" \
+        && grep -qF 'TAG_TARGET="$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")"' <<< "${step_block}"; then
+        log_test_pass "release.yml fetches annotated tag object and binds it to GITHUB_SHA"
+    else
+        log_test_fail "release.yml fetches annotated tag object and binds it to GITHUB_SHA" "Missing tag fetch or GITHUB_SHA binding check"
+    fi
+
+    # shellcheck disable=SC2016
     if grep -qF 'if ! git verify-tag "${GITHUB_REF_NAME}"; then' <<< "${step_block}" \
         && grep -qF 'exit 1' <<< "${step_block}"; then
         log_test_pass "release.yml calls git verify-tag and fails closed on error"

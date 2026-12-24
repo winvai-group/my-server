@@ -50,6 +50,19 @@ jobs:
             echo "::error::Missing or invalid .github/release-gpg-pubkey.asc on origin/main."
             exit 1
           fi
+          # actions/checkout may write the dereferenced commit SHA to refs/tags/<tag>;
+          # fetch the real annotated tag object and confirm it targets GITHUB_SHA.
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          TAG_TYPE="$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")"
+          TAG_TARGET="$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "${TAG_TYPE}" != "tag" ]]; then
+            echo "::error::Expected annotated tag object for '${GITHUB_REF_NAME}', got '${TAG_TYPE}'."
+            exit 1
+          fi
+          if [[ "${TAG_TARGET}" != "${GITHUB_SHA}" ]]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' resolves to '${TAG_TARGET}', expected '${GITHUB_SHA}'."
+            exit 1
+          fi
           if ! git verify-tag "${GITHUB_REF_NAME}"; then
             echo "::error::Tag '${GITHUB_REF_NAME}' failed GPG signature verification (git verify-tag)."
             exit 1
