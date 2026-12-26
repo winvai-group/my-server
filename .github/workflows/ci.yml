@@ -67,29 +67,30 @@ jobs:
       - name: Cache Static Analysis Tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: ~/.local/bin
+          path: ~/.local/share/actionlint-bin
           key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.ACTIONLINT_BIN_SHA256 }}
 
       - name: Install Lint Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends shellcheck shfmt yamllint python3
-          mkdir -p "${HOME}/.local/bin"
-          if [[ ! -x "${HOME}/.local/bin/actionlint" ]]; then
+          ACTIONLINT_DIR="${HOME}/.local/share/actionlint-bin"
+          mkdir -p "${ACTIONLINT_DIR}"
+          if [[ ! -x "${ACTIONLINT_DIR}/actionlint" ]]; then
             tmp_archive="$(mktemp)"
             trap 'rm -f "${tmp_archive}"' EXIT
             curl --proto '=https' --tlsv1.2 --max-time 20 --connect-timeout 5 -fsSL \
               "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
               -o "${tmp_archive}"
             echo "${ACTIONLINT_SHA256}  ${tmp_archive}" | sha256sum -c -
-            tar -xzf "${tmp_archive}" -C "${HOME}/.local/bin" actionlint
-            chmod +x "${HOME}/.local/bin/actionlint"
+            tar -xzf "${tmp_archive}" -C "${ACTIONLINT_DIR}" actionlint
+            chmod +x "${ACTIONLINT_DIR}/actionlint"
             rm -f "${tmp_archive}"
             trap - EXIT
           fi
           # Verify binary hash on every run (including cache-hit) to prevent cache poisoning
-          echo "${ACTIONLINT_BIN_SHA256}  ${HOME}/.local/bin/actionlint" | sha256sum -c -
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          echo "${ACTIONLINT_BIN_SHA256}  ${ACTIONLINT_DIR}/actionlint" | sha256sum -c -
+          echo "${ACTIONLINT_DIR}" >> "${GITHUB_PATH}"
 
       - name: Validate YAML Files (yamllint)
         run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
@@ -102,11 +103,8 @@ jobs:
 
       - name: Run ShellCheck (Scripts, Libraries, Hooks & Tests)
         run: |
-          shopt -s nullglob
-          printf '%s\0' \
-            deploy.sh setup.sh lib/*.sh tests/*.sh governance/*.sh \
-            .agents/scripts/*.sh .agents/scripts/lib/*.sh \
-            .agents/hooks/*.sh .agents/hooks/git-hooks/* \
+          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+            -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
             | xargs -0 -P "$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
       - name: Audit Secrets (Gitleaks)
@@ -166,13 +164,23 @@ jobs:
         run: tests/run_tests.sh
 
       - name: Measure Test Coverage (kcov)
+        env:
+          MIN_COVERAGE: "40"
         run: |
-          .agents/scripts/run-coverage.sh
+          .agents/scripts/run-coverage.sh --min-coverage "${MIN_COVERAGE}"
+          cov_json=""
           if [[ -f coverage/kcov-merged/coverage.json ]]; then
-            python3 - << 'PYEOF'
+            cov_json="coverage/kcov-merged/coverage.json"
+          elif [[ -f coverage/coverage.json ]]; then
+            cov_json="coverage/coverage.json"
+          else
+            cov_json="$(find coverage -name "coverage.json" 2> /dev/null | head -n 1 || true)"
+          fi
+          if [[ -n "${cov_json}" && -f "${cov_json}" ]]; then
+            COV_JSON="${cov_json}" python3 - << 'PYEOF'
           import json, os
 
-          with open("coverage/kcov-merged/coverage.json", encoding="utf-8") as f:
+          with open(os.environ["COV_JSON"], encoding="utf-8") as f:
               data = json.load(f)
 
           summary_path = os.environ["GITHUB_STEP_SUMMARY"]
@@ -181,7 +189,7 @@ jobs:
               pct = data.get("percent_covered", "0.00")
               cov = data.get("covered_lines", 0)
               tot = data.get("total_lines", 0)
-              out.write(f"- **Overall**: {pct}% ({cov}/{tot} lines)\n\n")
+              out.write(f"- **Overall**: {pct}% ({cov}/{tot} lines, gate >= {os.environ['MIN_COVERAGE']}%)\n\n")
               out.write("| Module | Covered | Total | Coverage |\n| :--- | ---: | ---: | ---: |\n")
               for item in sorted(data.get("files", []), key=lambda x: x.get("file", "")):
                   name = item.get("file", "").split("/")[-1]
@@ -230,7 +238,9 @@ jobs:
       - name: Upload Trivy SARIF to GitHub Security
         if: >-
           always() && hashFiles('trivy-results.sarif') != '' &&
-          (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+          (github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.login != 'dependabot[bot]'))
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           sarif_file: trivy-results.sarif
@@ -249,8 +259,13 @@ jobs:
           with open(sarif_path, "r", encoding="utf-8") as f:
               sarif = json.load(f)
 
+          runs = sarif.get("runs")
+          if not isinstance(runs, list) or not runs:
+              print("::error::Trivy SARIF report contains no runs (fail-closed).")
+              sys.exit(1)
+
           findings = []
-          for run in sarif.get("runs", []):
+          for run in runs:
               for res in run.get("results", []):
                   rule_id = res.get("ruleId", "unknown")
                   msg = res.get("message", {}).get("text", "").splitlines()[0]

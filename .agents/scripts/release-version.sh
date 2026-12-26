@@ -290,7 +290,7 @@ if [[ "${CREATE_TAG}" == true ]]; then
     if [[ -n "$(git -C "${REPO_ROOT}" tag -l "${TAG_NAME}")" ]]; then
         log_warn "Git tag ${TAG_NAME} already exists."
     else
-        git -C "${REPO_ROOT}" tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
-        log_success "Created annotated Git tag: ${TAG_NAME}"
+        git -C "${REPO_ROOT}" tag -s "${TAG_NAME}" -m "Release ${TAG_NAME}"
+        log_success "Created GPG-signed annotated Git tag: ${TAG_NAME}"
     fi
 fi

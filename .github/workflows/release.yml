@@ -56,9 +56,9 @@ jobs:
             exit 1
           fi
           EXPECTED_GPG_FPR="073BA262A7FF303753050B3CBEE4B93A8BCF8C57"
-          IMPORTED_FPRS="$(gpg --batch --with-colons --fingerprint | awk -F: '$1 == "fpr" {print $10}')"
-          if ! grep -Fxq "${EXPECTED_GPG_FPR}" <<< "${IMPORTED_FPRS}"; then
-            echo "::error::Imported release GPG key does not match pinned fingerprint ${EXPECTED_GPG_FPR}."
+          PRIMARY_FPRS="$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
+          if [[ "${PRIMARY_FPRS}" != "${EXPECTED_GPG_FPR}" ]]; then
+            echo "::error::Expected solely pinned primary GPG key ${EXPECTED_GPG_FPR} in .github/release-gpg-pubkey.asc."
             exit 1
           fi
           # actions/checkout may write the dereferenced commit SHA to refs/tags/<tag>;
@@ -76,6 +76,11 @@ jobs:
           fi
           if ! git verify-tag "${GITHUB_REF_NAME}"; then
             echo "::error::Tag '${GITHUB_REF_NAME}' failed GPG signature verification (git verify-tag)."
+            exit 1
+          fi
+          VALIDSIG_PRIMARY="$(git verify-tag --raw "${GITHUB_REF_NAME}" 2>&1 | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $12 }')"
+          if [[ "${VALIDSIG_PRIMARY}" != "${EXPECTED_GPG_FPR}" ]]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' VALIDSIG primary key '${VALIDSIG_PRIMARY:-missing}' does not match pinned key ${EXPECTED_GPG_FPR}."
             exit 1
           fi
 
@@ -144,6 +149,10 @@ jobs:
       - name: Resolve Release Version
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "${TAG_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) is not a valid SemVer string."
+            exit 1
+          fi
           FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
           if [[ "${TAG_VERSION}" != "${FILE_VERSION}" ]]; then
             echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
@@ -159,6 +168,8 @@ jobs:
           ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
           SBOM_FILE="linux-hardening-setup-${VERSION}.sbom.cdx.json"
           SBOM_STAGE_DIR="$(mktemp -d)"
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "${TMP_ARCHIVE}"' EXIT
           # Strict allowlist of runtime files only (excludes .git, .github, .agents, tests, coverage, *.conf, secrets)
           # Pipe through gzip -n to omit build timestamp from gzip header for reproducible SHA-256 digests.
           tar \
@@ -182,8 +193,9 @@ jobs:
             config/server.conf.example \
             lib \
             templates \
-            | gzip -n > "/tmp/${ARCHIVE_VERSIONED}"
-          mv "/tmp/${ARCHIVE_VERSIONED}" "./${ARCHIVE_VERSIONED}"
+            | gzip -n > "${TMP_ARCHIVE}"
+          mv "${TMP_ARCHIVE}" "./${ARCHIVE_VERSIONED}"
+          trap - EXIT
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
           tar -xzf "./${ARCHIVE_VERSIONED}" -C "${SBOM_STAGE_DIR}"
           {
@@ -200,10 +212,24 @@ jobs:
           format: cyclonedx-json
           output-file: ${{ env.SBOM_FILE }}
 
+      - name: Normalize & Enrich Reproducible CycloneDX SBOM
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          TARGET_COMMIT_SHA: ${{ github.sha }}
+        run: |
+          .agents/scripts/enrich-sbom.sh \
+            --sbom "${SBOM_FILE}" \
+            --version "${RELEASE_VERSION}" \
+            --archive "${ARCHIVE_VERSIONED}" \
+            --commit "${TARGET_COMMIT_SHA}" \
+            --repo "${REPO_SLUG}"
+
       - name: Cleanup SBOM Staging Directory
         if: always()
         run: |
-          rm -rf "${SBOM_STAGE_DIR:-}"
+          if [[ -n "${SBOM_STAGE_DIR:-}" && "${SBOM_STAGE_DIR}" == /tmp/* ]]; then
+            rm -rf "${SBOM_STAGE_DIR}"
+          fi
 
       - name: Compute SHA-256 Checksums
         run: |
@@ -223,7 +249,7 @@ jobs:
         id: release_notes
         run: |
           VERSION="${RELEASE_VERSION}"
-          NOTES_FILE="/tmp/release_notes_${VERSION}.md"
+          NOTES_FILE="$(mktemp)"
           export VERSION NOTES_FILE
           python3 - << 'PYEOF'
           import os, re, sys
@@ -263,3 +289,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release edit "${GITHUB_REF_NAME}" --repo "${REPO_SLUG}" --draft=false
+
+      - name: Cleanup Temporary Release Notes
+        if: always()
+        run: |
+          if [[ -n "${NOTES_FILE:-}" && "${NOTES_FILE}" == /tmp/* ]]; then
+            rm -f "${NOTES_FILE}"
+          fi

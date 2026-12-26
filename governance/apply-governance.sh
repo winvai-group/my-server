@@ -66,6 +66,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ ! "${OWNER}" =~ ^[A-Za-z0-9._-]+$ ]] || [[ ! "${REPO}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    printf 'ERROR: Invalid --owner (%s) or --repo (%s); allowed characters: [A-Za-z0-9._-].\n' "${OWNER}" "${REPO}" >&2
+    exit 2
+fi
+
 for cmd in gh jq; do
     if ! command -v "${cmd}" > /dev/null 2>&1; then
         printf 'ERROR: Required command not found: %s\n' "${cmd}" >&2
@@ -103,14 +108,14 @@ fetch_json_or_warn() {
     local err_file=""
     local rc=0
     err_file="$(mktemp)"
+    # shellcheck disable=SC2064
+    trap "rm -f '${err_file}'" RETURN
     if out="$(gh api "$@" "${endpoint}" 2> "${err_file}")"; then
-        rm -f "${err_file}"
         printf '%s' "${out}"
         return 0
     else
         rc=$?
         err="$(cat "${err_file}" 2> /dev/null || true)"
-        rm -f "${err_file}"
         if [[ "${APPLY}" -eq 1 ]]; then
             printf 'ERROR: gh api %s failed (rc=%s): %s\n' "${endpoint}" "${rc}" "${err}" >&2
             return "${rc}"
@@ -252,7 +257,11 @@ apply_ruleset() {
     name="$(jq -r '.name' "${file}")"
     local existing_id=""
     local rulesets_json=""
-    if rulesets_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets" --paginate)"; then
+    if ! rulesets_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets" --paginate)"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        rulesets_json=""
+    fi
+    if [[ -n "${rulesets_json}" ]]; then
         existing_id="$(printf '%s' "${rulesets_json}" | jq -rs --arg name "${name}" 'add[]? | select(.name == $name) | .id' | head -n 1)"
     fi
 
@@ -265,6 +274,28 @@ apply_ruleset() {
     fi
 }
 
+warn_unexpected_env_policies() {
+    local env_name="$1"
+    shift
+    local policies_json=""
+    if ! policies_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/${env_name}/deployment-branch-policies")"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        return 0
+    fi
+    local allowed_json
+    allowed_json="$(printf '%s\n' "$@" | jq -R . | jq -s .)"
+    local extras=""
+    extras="$(printf '%s' "${policies_json}" | jq -r --argjson allowed "${allowed_json}" '
+        .branch_policies[]? | "\(.type):\(.name)" as $key |
+        select(($allowed | index($key)) == null) | "\($key) (id=\(.id))"
+    ')"
+    if [[ -n "${extras}" ]]; then
+        while IFS= read -r extra; do
+            [[ -n "${extra}" ]] && printf 'WARN: Unexpected deployment policy on "%s": %s\n' "${env_name}" "${extra}" >&2
+        done <<< "${extras}"
+    fi
+}
+
 ensure_env_policy() {
     local env_name="$1"
     local policy_name="$2"
@@ -272,7 +303,11 @@ ensure_env_policy() {
     local existing_policy=""
     local policies_json=""
 
-    if policies_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/${env_name}/deployment-branch-policies")"; then
+    if ! policies_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/${env_name}/deployment-branch-policies")"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        policies_json=""
+    fi
+    if [[ -n "${policies_json}" ]]; then
         existing_policy="$(printf '%s' "${policies_json}" | jq -r \
             --arg name "${policy_name}" \
             --arg type "${policy_type}" \
@@ -303,6 +338,7 @@ apply_release_environment() {
     printf '==> Ensuring GitHub Environment "%s" (audit-only, custom tag policy)\n' "${env_name}"
     run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
     ensure_env_policy "${env_name}" "${policy_name}" "${policy_type}"
+    warn_unexpected_env_policies "${env_name}" "${policy_type}:${policy_name}"
 }
 
 apply_staging_environment() {
@@ -313,6 +349,7 @@ apply_staging_environment() {
     run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
     ensure_env_policy "${env_name}" "develop" "branch"
     ensure_env_policy "${env_name}" "main" "branch"
+    warn_unexpected_env_policies "${env_name}" "branch:develop" "branch:main"
 }
 
 printf 'Target repository: %s/%s (mode: %s)\n' "${OWNER}" "${REPO}" "$([[ "${APPLY}" -eq 1 ]] && echo "APPLY" || echo "DRY-RUN")"
