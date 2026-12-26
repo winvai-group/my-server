@@ -436,18 +436,21 @@ test_release_workflow_gpg_tag_verification() {
     fi
 
     # shellcheck disable=SC2016
-    if grep -qF 'if ! git verify-tag "${GITHUB_REF_NAME}"; then' <<< "${step_block}" \
+    if grep -qF 'PRIMARY_FPRS=' <<< "${step_block}" \
+        && grep -qF 'VALIDSIG_PRIMARY=' <<< "${step_block}" \
+        && grep -qF 'if ! git verify-tag "${GITHUB_REF_NAME}"; then' <<< "${step_block}" \
         && grep -qF 'exit 1' <<< "${step_block}"; then
-        log_test_pass "release.yml calls git verify-tag and fails closed on error"
+        log_test_pass "release.yml enforces single pinned primary GPG key and VALIDSIG binding"
     else
-        log_test_fail "release.yml calls git verify-tag and fails closed on error" "Missing fail-closed git verify-tag"
+        log_test_fail "release.yml enforces single pinned primary GPG key and VALIDSIG binding" "Missing PRIMARY_FPRS, VALIDSIG_PRIMARY, or fail-closed git verify-tag"
     fi
 
     if grep -qF '| gzip -n >' "${wf}" \
-        && grep -qF 'fail_on_unmatched_files: true' "${wf}"; then
-        log_test_pass "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files"
+        && grep -qF 'fail_on_unmatched_files: true' "${wf}" \
+        && grep -qF '.agents/scripts/enrich-sbom.sh' "${wf}"; then
+        log_test_pass "release.yml enforces deterministic gzip -n tarballs, enrich-sbom.sh, and fail_on_unmatched_files"
     else
-        log_test_fail "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files" "Missing gzip -n or fail_on_unmatched_files"
+        log_test_fail "release.yml enforces deterministic gzip -n tarballs, enrich-sbom.sh, and fail_on_unmatched_files" "Missing gzip -n, enrich-sbom.sh, or fail_on_unmatched_files"
     fi
 
     if [[ -f "${pubkey}" ]] \
@@ -509,6 +512,103 @@ test_gitleaks_default_rules_enabled() {
     fi
 }
 
+test_apply_governance_fail_closed() {
+    echo "=== Testing governance/apply-governance.sh Fail-Closed & Input Validation ==="
+    local script="${REPO_ROOT}/governance/apply-governance.sh"
+    local rc=0
+
+    # Invalid owner/repo rejected before any API call
+    "${script}" --owner "bad/owner" --repo "my-server" > /dev/null 2>&1 || rc=$?
+    assert_equals "2" "${rc}" "apply-governance.sh rejects invalid --owner containing slash"
+
+    # Simulated HTTP 502 on GET /rulesets under --apply must fail closed (zero POST calls)
+    local sandbox=""
+    sandbox="$(create_test_sandbox)"
+    local log_file="${sandbox}/gh_calls.log"
+    cat << EOF > "${sandbox}/gh"
+#!/bin/bash
+printf '%s\n' "\$*" >> "${log_file}"
+if [[ "\$*" == *"/rulesets"* && "\$*" != *"-X "* ]]; then
+    echo "gh: HTTP 502 Bad Gateway" >&2
+    exit 1
+fi
+exit 0
+EOF
+    chmod +x "${sandbox}/gh"
+    rc=0
+    PATH="${sandbox}:${PATH}" "${script}" --apply --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "apply-governance.sh --apply fails closed when GET /rulesets returns 502"
+    if grep -qE -- '-X POST .*rulesets' "${log_file}" 2> /dev/null; then
+        log_test_fail "apply-governance.sh performs zero POST /rulesets calls on GET error" "Unexpected POST logged"
+    else
+        log_test_pass "apply-governance.sh performs zero POST /rulesets calls on GET error"
+    fi
+    cleanup_test_sandbox "${sandbox}"
+}
+
+test_enrich_sbom_reproducible_and_clean() {
+    echo "=== Testing enrich-sbom.sh Reproducibility, Path Hygiene & Real Components ==="
+    local script="${REPO_ROOT}/.agents/scripts/enrich-sbom.sh"
+    local sandbox=""
+    sandbox="$(create_test_sandbox)"
+    local archive="${sandbox}/test.tar.gz"
+    local sbom1="${sandbox}/sbom1.cdx.json"
+    local sbom2="${sandbox}/sbom2.cdx.json"
+    printf 'dummy-release-content' > "${archive}"
+    python3 -c '
+import datetime, json, sys
+p = sys.argv[1]
+ts = datetime.datetime(2026, 12, 26, tzinfo=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+with open(p, "w", encoding="utf-8") as f:
+    json.dump({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.7",
+        "serialNumber": "urn:uuid:00000000-0000-0000-0000-000000000001",
+        "version": 1,
+        "metadata": {
+            "timestamp": ts,
+            "component": {"bom-ref": "abc", "type": "file", "name": "/tmp/tmp.FAKEPATH123"},
+        },
+    }, f)
+' "${sbom1}"
+    cp "${sbom1}" "${sbom2}"
+    # Different input UUID & timestamp must still produce bit-for-bit identical output
+    python3 -c '
+import datetime, json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["serialNumber"] = "urn:uuid:99999999-9999-9999-9999-999999999999"
+d["metadata"]["timestamp"] = datetime.datetime(2099, 1, 1, tzinfo=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump(d, open(p, "w", encoding="utf-8"))
+' "${sbom2}"
+
+    local head_sha=""
+    head_sha="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+    "${script}" --sbom "${sbom1}" --version "2.2.3" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
+    "${script}" --sbom "${sbom2}" --version "2.2.3" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
+
+    if cmp -s "${sbom1}" "${sbom2}"; then
+        log_test_pass "enrich-sbom.sh output is bit-for-bit reproducible across runs"
+    else
+        log_test_fail "enrich-sbom.sh output is bit-for-bit reproducible across runs" "Outputs differed"
+    fi
+
+    if grep -q '/tmp/' "${sbom1}"; then
+        log_test_fail "enrich-sbom.sh removes all ephemeral /tmp/ paths" "Found /tmp/ in SBOM"
+    else
+        log_test_pass "enrich-sbom.sh removes all ephemeral /tmp/ paths"
+    fi
+
+    local comp_summary=""
+    comp_summary="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(d["metadata"]["component"]["name"] + "|" + str(len(d["components"])))
+' "${sbom1}")"
+    assert_equals "linux-hardening-setup|4" "${comp_summary}" "enrich-sbom.sh sets root component name and includes 4 dnscrypt-proxy arch entries"
+    cleanup_test_sandbox "${sandbox}"
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -521,6 +621,8 @@ main() {
     test_release_workflow_gpg_tag_verification
     test_configure_branch_protection_solo_flag
     test_gitleaks_default_rules_enabled
+    test_apply_governance_fail_closed
+    test_enrich_sbom_reproducible_and_clean
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

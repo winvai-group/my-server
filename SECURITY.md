@@ -14,4 +14,5 @@ Security is paramount to this project. If you discover a vulnerability or securi
 2. Report privately via **GitHub Private Vulnerability Reporting** (`Security` tab -> `Advisories` -> `Report a vulnerability` on this repository: `https://github.com/winvai-group/my-server/security/advisories/new`).
    - If a fork or private copy does not have Private Vulnerability Reporting enabled, contact the repository maintainer (`@winvai-group`) privately rather than filing a public issue.
 3. Include a detailed description, affected version/commit, reproduction steps, and suggested remediation.
-4. Maintainers will acknowledge receipt within 48 hours and coordinate a verified patch and release advisory.
+4. Maintainers will acknowledge receipt within **48 hours**, provide an initial triage assessment within **5 business days**, and coordinate a verified patch and release advisory (target remediation: **14 days** for Critical/High, **30 days** for Medium).
+5. Coordinated public disclosure follows patch release (default grace window: **30 days** after fix publication, or earlier by mutual agreement).

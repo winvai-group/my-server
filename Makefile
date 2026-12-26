@@ -5,7 +5,6 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
-SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh governance/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*
 
 .PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
         audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr \
@@ -32,8 +31,8 @@ syntax: ## Validate Bash syntax (bash -n) across all scripts
 
 shellcheck: ## Run ShellCheck static analysis across all scripts and tests (fail-closed)
 	@command -v shellcheck > /dev/null 2>&1 || { echo "[ERROR] shellcheck is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
-	shopt -s nullglob; \
-	printf '%s\0' $(SHELLCHECK_TARGETS) \
+	find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+		-not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
 		| xargs -0 -P "$$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
 yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml) (fail-closed)

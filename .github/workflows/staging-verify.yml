@@ -94,25 +94,32 @@ jobs:
 
           KEY_PATH=""
           if [[ -n "${STAGING_SSH_PRIVATE_KEY:-}" ]]; then
+            STAGING_SSH_PRIVATE_KEY="$(printf '%s' "${STAGING_SSH_PRIVATE_KEY}" | tr -d '\r')"
             KEY_PATH="${HOME}/.ssh/staging_deploy_key"
             printf '%s\n' "${STAGING_SSH_PRIVATE_KEY}" > "${KEY_PATH}"
             chmod 600 "${KEY_PATH}"
           fi
 
+          STAGING_SSH_KNOWN_HOSTS="$(printf '%s' "${STAGING_SSH_KNOWN_HOSTS}" | tr -d '\r')"
           printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts"
           chmod 600 "${HOME}/.ssh/staging_known_hosts"
-          # lib/deploy_ssh.sh supplies ConnectTimeout/ServerAlive* ahead of SSH_EXTRA_OPTS (OpenSSH first-match-wins).
-          EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts"
+          # lib/deploy_ssh.sh parses SSH_EXTRA_OPTS via shlex.split and supplies ConnectTimeout/ServerAlive* first.
+          QUOTED_KNOWN_HOSTS="$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "${HOME}/.ssh/staging_known_hosts")"
+          EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${QUOTED_KNOWN_HOSTS}"
 
           ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"
-          if [[ -z "${ADMIN_KEY}" && -n "${KEY_PATH}" ]]; then
+          if [[ -n "${ADMIN_KEY}" ]]; then
+            ADMIN_KEY="$(printf '%s' "${ADMIN_KEY}" | tr -d '\r')"
+          elif [[ -n "${KEY_PATH}" ]]; then
             ADMIN_KEY="$(ssh-keygen -y -f "${KEY_PATH}")"
             if [[ -n "${ADMIN_KEY}" ]]; then
               echo "::add-mask::${ADMIN_KEY}"
             fi
           fi
 
-          # Explicitly mask individual lines of multi-line secrets before config rendering
+          # Strip CR before masking individual lines of multi-line secrets and config rendering
+          STAGING_INITIAL_PASSWORD="$(printf '%s' "${STAGING_INITIAL_PASSWORD:-}" | tr -d '\r')"
+          STAGING_SUDO_PASSWORD="$(printf '%s' "${STAGING_SUDO_PASSWORD:-}" | tr -d '\r')"
           for secret_var in STAGING_SSH_PRIVATE_KEY STAGING_SSH_KNOWN_HOSTS STAGING_INITIAL_PASSWORD STAGING_SUDO_PASSWORD; do
             val="${!secret_var:-}"
             if [[ -n "${val}" ]]; then
