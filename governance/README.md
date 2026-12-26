@@ -11,5 +11,4 @@ These declarative payloads implement the **A(1) + B(1)** Enterprise governance p
 - `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--remove-classic-protection` to retire duplicated classic branch protection after confirming rulesets are active).
 
 ## Deferred Follow-Up
-- Add `{"context": "Dependency Review", "integration_id": 15368}` to `ruleset-main.json` and `ruleset-develop.json` **after** the updated `.github/workflows/ci.yml` executes at least once on a PR (so the check context exists in GitHub).
 - When a second maintainer joins, raise `required_approving_review_count` to `>= 1` and enable `require_code_owner_review: true` and `require_last_push_approval: true`.
