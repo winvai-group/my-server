@@ -132,7 +132,10 @@ jobs:
   unit-tests-and-coverage:
     name: Unit Tests & Coverage
     needs: fast-lint-and-audit
-    runs-on: ubuntu-24.04
+    # ubuntu-24.04 (noble) lacks kcov in apt, and the kcov/kcov:v42 container is Debian 11
+    # (missing python3/git/jq and rejected by lib/detect_os.sh Ubuntu 24.04/26.04 guard).
+    # ubuntu-26.04 (resolute) is a supported LTS target and ships kcov natively in apt.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -143,13 +146,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Ensure Coverage Prerequisites (python3 & Docker)
+      - name: Install Coverage Dependencies (kcov)
         run: |
-          if ! command -v python3 > /dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends python3
-          fi
-          docker info > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends kcov python3
 
       - name: Setup Hermetic Test SSH Key
         run: |
