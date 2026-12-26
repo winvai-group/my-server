@@ -1,0 +1,5 @@
+# Temporary runner-label recognition until actionlint bundles ubuntu-26.04.
+# ubuntu-26.04 is a standard GitHub-hosted runner (not self-hosted).
+self-hosted-runner:
+  labels:
+    - "ubuntu-26.04"

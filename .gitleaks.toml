@@ -3,6 +3,9 @@
 # Gitleaks configuration and path allowlists for linux-hardening-setup
 # ==============================================================================
 
+[extend]
+useDefault = true
+
 [allowlist]
 description = "Repository operational file allowlist (strictly scoped; never allowlist root private keys)"
 paths = [

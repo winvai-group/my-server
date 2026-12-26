@@ -307,13 +307,13 @@ test_release_workflow_latest_ci_check() {
 
     local wf="${REPO_ROOT}/.github/workflows/release.yml"
     local step_block
-    step_block="$(awk '/- name: Verify Green CI Workflow for Tagged Commit/{flag=1} /- name: Verify Main Branch Gatekeeper/{flag=0} flag' "${wf}")"
+    step_block="$(awk '/- name: Verify Green CI & CodeQL Runs for Tagged Commit/{flag=1} /- name: Verify Main Branch Gatekeeper/{flag=0} flag' "${wf}")"
 
     # shellcheck disable=SC2016
-    if grep -qF 'head_sha=${GITHUB_SHA}&per_page=100' <<< "${step_block}"; then
-        log_test_pass "release.yml queries CI runs with head_sha and per_page=100"
+    if grep -qF 'head_sha=${GITHUB_SHA}&per_page=100&event=push&branch=main' <<< "${step_block}"; then
+        log_test_pass "release.yml queries CI & CodeQL push runs on main with head_sha and per_page=100"
     else
-        log_test_fail "release.yml queries CI runs with head_sha and per_page=100" "Query string missing"
+        log_test_fail "release.yml queries CI & CodeQL push runs on main with head_sha and per_page=100" "Query string missing"
     fi
 
     if grep -qF '&status=completed' <<< "${step_block}"; then
@@ -396,7 +396,7 @@ test_release_workflow_gpg_tag_verification() {
     local wf="${REPO_ROOT}/.github/workflows/release.yml"
     local pubkey="${REPO_ROOT}/.github/release-gpg-pubkey.asc"
     local step_block
-    step_block="$(awk '/- name: Verify Cryptographic Tag Signature/{flag=1} /- name: Verify Green CI Workflow for Tagged Commit/{flag=0} flag' "${wf}")"
+    step_block="$(awk '/- name: Verify Cryptographic Tag Signature/{flag=1} /- name: Verify Green CI & CodeQL Runs for Tagged Commit/{flag=0} flag' "${wf}")"
 
     if grep -qF 'set -euo pipefail' <<< "${step_block}"; then
         log_test_pass "release.yml GPG verification step enables set -euo pipefail"
@@ -443,6 +443,13 @@ test_release_workflow_gpg_tag_verification() {
         log_test_fail "release.yml calls git verify-tag and fails closed on error" "Missing fail-closed git verify-tag"
     fi
 
+    if grep -qF '| gzip -n >' "${wf}" \
+        && grep -qF 'fail_on_unmatched_files: true' "${wf}"; then
+        log_test_pass "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files"
+    else
+        log_test_fail "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files" "Missing gzip -n or fail_on_unmatched_files"
+    fi
+
     if [[ -f "${pubkey}" ]] \
         && [[ "$(head -n 1 "${pubkey}")" == "-----BEGIN PGP PUBLIC KEY BLOCK-----" ]] \
         && ! grep -qi 'PRIVATE KEY' "${pubkey}"; then
@@ -479,6 +486,29 @@ test_configure_branch_protection_solo_flag() {
     assert_match '"decision": "allow"' "${hook_out}" "pre-tool-check.sh allows pipe character inside quotes"
 }
 
+test_gitleaks_default_rules_enabled() {
+    echo "=== Testing .gitleaks.toml Extends Default Rules & Detects Synthetic Secret ==="
+    local cfg="${REPO_ROOT}/.gitleaks.toml"
+    assert_file_exists "${cfg}" ".gitleaks.toml exists"
+    assert_match 'useDefault[[:space:]]*=[[:space:]]*true' "$(< "${cfg}")" \
+        ".gitleaks.toml enables [extend] useDefault = true"
+
+    if command -v gitleaks > /dev/null 2>&1; then
+        local sandbox=""
+        sandbox="$(create_test_sandbox)"
+        # Assemble synthetic token at runtime so repository itself never stores a literal token pattern
+        local prefix="ghp_"
+        local suffix="a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
+        printf 'token = "%s%s"\n' "${prefix}" "${suffix}" > "${sandbox}/sample.env"
+        local rc=0
+        gitleaks dir --no-banner --config "${cfg}" "${sandbox}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" ".gitleaks.toml detects synthetic GitHub PAT (fails closed)"
+        cleanup_test_sandbox "${sandbox}"
+    else
+        echo "  [ SKIP ] gitleaks not installed; skipping dynamic detection assertion"
+    fi
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -490,6 +520,7 @@ main() {
     test_release_workflow_latest_ci_check
     test_release_workflow_gpg_tag_verification
     test_configure_branch_protection_solo_flag
+    test_gitleaks_default_rules_enabled
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

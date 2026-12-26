@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
 ├── setup.sh                          # Main orchestrator (for local server execution)
 ├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer (2.2.2)
+├── VERSION                           # Single source of truth for active SemVer (2.2.3)
 ├── CHANGELOG.md                      # Keep a Changelog release history
 ├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
 ├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
@@ -496,7 +496,7 @@ All **9** tools below are mandatory for running `make doctor` and `make check` (
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
-- Bootstrap GitHub `staging` environment and auto-delete merged branches (`delete_branch_on_merge=true`) via `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub). Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
@@ -528,7 +528,7 @@ flowchart TD
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
 - **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 2/2 `docker_smoke` + 2/2 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
-- **Branch Protection Governance (`.agents/scripts/configure-branch-protection.sh`)**: By default enforces strict corporate protection on `main` and `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, no force-push/deletions). When only a single collaborator exists, the explicit `--solo-maintainer` flag may be passed to set approvals to `0` and disable CODEOWNERS review while keeping `enforce_admins: true`, required PRs, and all CI checks (re-run without `--solo-maintainer` once a second reviewer joins).
+- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, and `release`/`staging` Environments. Legacy `.agents/scripts/configure-branch-protection.sh` (classic branch protection) is deprecated and only invoked via `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Note: pinned container digests (`ubuntu:24.04`, `ubuntu:26.04`, `gitleaks`, `kcov`, `shfmt`) are not tracked by Dependabot `github-actions`/`pre-commit` ecosystems and should be refreshed periodically (e.g., quarterly or on security advisories).
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
