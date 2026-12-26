@@ -1,10 +1,9 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/bootstrap-github.sh
-# Purpose: Idempotently bootstrap GitHub CI/CD governance via GitHub CLI (gh):
-#          create the 'staging' Environment, upload environment secrets/vars
-#          from a local git-ignored config or env vars, and apply branch
-#          protection rules for 'main' and 'develop'.
+# Purpose: Idempotently bootstrap GitHub 'staging' Environment secrets/vars
+#          from a local git-ignored config or env vars. Repository Rulesets,
+#          Environments, and security settings are managed by governance/apply-governance.sh.
 # ==============================================================================
 set -euo pipefail
 
@@ -19,7 +18,8 @@ ENV_NAME="staging"
 CONF_FILE=""
 DRY_RUN=false
 SKIP_SECRETS=false
-SKIP_PROTECTION=false
+SKIP_PROTECTION=true
+LEGACY_CLASSIC_PROTECTION=false
 ALLOW_FREE_PLAN=false
 STAGING_REVIEWER_ID="${STAGING_REVIEWER_ID:-}"
 
@@ -37,7 +37,8 @@ Options:
   -c, --config <path>         Local git-ignored server.conf to read staging values
   -n, --dry-run               Preview API and CLI actions without modifying GitHub
       --skip-secrets          Skip uploading environment secrets and variables
-      --skip-protection       Skip applying branch protection rules
+      --skip-protection       Skip applying legacy classic branch protection (default)
+      --legacy-classic-protection  Deprecated: invoke legacy configure-branch-protection.sh instead of governance/apply-governance.sh
       --allow-free-plan       Explicitly pass --allow-free-plan to configure-branch-protection.sh (loud warn on HTTP 403)
       --reviewer-id <id>      Numeric GitHub user ID required to review 'staging' deployments
   -h, --help                  Show this help message
@@ -69,6 +70,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip-protection)
             SKIP_PROTECTION=true
+            shift 1
+            ;;
+        --legacy-classic-protection)
+            LEGACY_CLASSIC_PROTECTION=true
+            SKIP_PROTECTION=false
             shift 1
             ;;
         --allow-free-plan)
@@ -364,10 +370,11 @@ upload_staging_configuration() {
 }
 
 apply_branch_protection() {
-    if [[ "${SKIP_PROTECTION}" == true ]]; then
-        log_info "Skipping branch protection setup (--skip-protection)."
+    if [[ "${SKIP_PROTECTION}" == true || "${LEGACY_CLASSIC_PROTECTION}" == false ]]; then
+        log_info "Skipping legacy classic branch protection (managed declaratively by governance/apply-governance.sh Rulesets)."
         return 0
     fi
+    log_warn "DEPRECATED: --legacy-classic-protection invokes classic branch protection, which conflicts with active GitHub Rulesets."
 
     local args=(--repo "${REPO_SLUG}" --branch all)
     if [[ "${ALLOW_FREE_PLAN}" == true ]]; then

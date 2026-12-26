@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/configure-branch-protection.sh
-# Purpose: Configure branch protection rules on GitHub for main and develop
-#          branches via GitHub CLI (gh api).
+# Purpose: [DEPRECATED] Legacy classic branch protection API helper.
+#          Use governance/apply-governance.sh (GitHub Repository Rulesets) instead.
 # ==============================================================================
 set -euo pipefail
 
@@ -209,6 +209,7 @@ EOF
 }
 
 if [[ "${TARGET_BRANCH}" == "main" || "${TARGET_BRANCH}" == "all" ]]; then
+    log_warn "DEPRECATED: configure-branch-protection.sh targets classic branch protection. Prefer governance/apply-governance.sh (Rulesets)."
     configure_main_protection
 fi
 

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
-SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*
+SHELLCHECK_TARGETS := deploy.sh setup.sh lib/*.sh tests/*.sh governance/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*
 
 .PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
         audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr \
@@ -124,8 +124,8 @@ release-pr: ## Verify Docker+VMware matrix, bump SemVer, and open Release PR -> 
 hooks: ## Install repository pre-commit and pre-push Git hooks
 	.agents/hooks/install-git-hooks.sh
 
-github-bootstrap: ## Configure GitHub staging environment and branch protection via gh CLI
-	.agents/scripts/bootstrap-github.sh
+github-bootstrap: ## Preview declarative GitHub Rulesets & Environments governance (use --apply to mutate)
+	governance/apply-governance.sh
 
 clean: ## Remove generated coverage artifacts and temporary test files
 	rm -rf coverage

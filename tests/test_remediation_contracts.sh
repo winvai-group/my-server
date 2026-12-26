@@ -479,6 +479,29 @@ test_configure_branch_protection_solo_flag() {
     assert_match '"decision": "allow"' "${hook_out}" "pre-tool-check.sh allows pipe character inside quotes"
 }
 
+test_gitleaks_default_rules_enabled() {
+    echo "=== Testing .gitleaks.toml Extends Default Rules & Detects Synthetic Secret ==="
+    local cfg="${REPO_ROOT}/.gitleaks.toml"
+    assert_file_exists "${cfg}" ".gitleaks.toml exists"
+    assert_match 'useDefault[[:space:]]*=[[:space:]]*true' "$(< "${cfg}")" \
+        ".gitleaks.toml enables [extend] useDefault = true"
+
+    if command -v gitleaks > /dev/null 2>&1; then
+        local sandbox=""
+        sandbox="$(create_test_sandbox)"
+        # Assemble synthetic token at runtime so repository itself never stores a literal token pattern
+        local prefix="ghp_"
+        local suffix="a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"
+        printf 'token = "%s%s"\n' "${prefix}" "${suffix}" > "${sandbox}/sample.env"
+        local rc=0
+        gitleaks dir --no-banner --config "${cfg}" "${sandbox}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" ".gitleaks.toml detects synthetic GitHub PAT (fails closed)"
+        cleanup_test_sandbox "${sandbox}"
+    else
+        echo "  [ SKIP ] gitleaks not installed; skipping dynamic detection assertion"
+    fi
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -490,6 +513,7 @@ main() {
     test_release_workflow_latest_ci_check
     test_release_workflow_gpg_tag_verification
     test_configure_branch_protection_solo_flag
+    test_gitleaks_default_rules_enabled
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

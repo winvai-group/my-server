@@ -107,7 +107,22 @@ jobs:
           ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"
           if [[ -z "${ADMIN_KEY}" && -n "${KEY_PATH}" ]]; then
             ADMIN_KEY="$(ssh-keygen -y -f "${KEY_PATH}")"
+            if [[ -n "${ADMIN_KEY}" ]]; then
+              echo "::add-mask::${ADMIN_KEY}"
+            fi
           fi
+
+          # Explicitly mask individual lines of multi-line secrets before config rendering
+          for secret_var in STAGING_SSH_PRIVATE_KEY STAGING_SSH_KNOWN_HOSTS STAGING_INITIAL_PASSWORD STAGING_SUDO_PASSWORD; do
+            val="${!secret_var:-}"
+            if [[ -n "${val}" ]]; then
+              while IFS= read -r line; do
+                if [[ ${#line} -ge 6 ]]; then
+                  echo "::add-mask::${line}"
+                fi
+              done <<< "${val}"
+            fi
+          done
 
           PRIV_ESC="${STAGING_PRIVILEGE_ESCALATION:-sudo_nopasswd}"
           TARGET_USER="${STAGING_TARGET_ADMIN_USER:-${STAGING_SSH_USER}}"
