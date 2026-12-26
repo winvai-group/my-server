@@ -132,8 +132,7 @@ jobs:
   unit-tests-and-coverage:
     name: Unit Tests & Coverage
     needs: fast-lint-and-audit
-    # kcov is unavailable in Ubuntu 24.04 (noble) apt; Ubuntu 22.04 (jammy) ships it natively
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -144,10 +143,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Coverage Dependencies (kcov)
+      - name: Ensure Coverage Prerequisites (python3 & Docker)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends kcov python3
+          if ! command -v python3 > /dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3
+          fi
+          docker info > /dev/null
 
       - name: Setup Hermetic Test SSH Key
         run: |
