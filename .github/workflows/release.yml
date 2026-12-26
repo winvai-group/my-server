@@ -5,22 +5,27 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify-release-eligibility:
     name: Verify Tag Signature, Main Ancestry, CI & Gatekeeper
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify Tag Matches VERSION File
         run: |
@@ -71,6 +76,7 @@ jobs:
       - name: Verify Green CI Workflow for Tagged Commit
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC2016
@@ -97,7 +103,7 @@ jobs:
                 end
             end
           '
-          LATEST_RUN="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+          LATEST_RUN="$(gh api "repos/${REPO_SLUG}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
             --jq "${JQ_FILTER}")"
           if [[ "${LATEST_RUN}" != "completed:success" ]]; then
             echo "::error::Latest CI Quality Gate run for commit ${GITHUB_SHA} is not completed:success (got: ${LATEST_RUN:-missing})."
@@ -111,7 +117,9 @@ jobs:
   build-and-release:
     name: Build, Attest & Publish Release
     needs: verify-release-eligibility
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
 
     permissions:
       contents: write
@@ -120,9 +128,10 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve Release Version
         run: |
@@ -141,6 +150,7 @@ jobs:
           ARCHIVE_VERSIONED="linux-hardening-setup-${VERSION}.tar.gz"
           ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
           SBOM_FILE="linux-hardening-setup-${VERSION}.sbom.cdx.json"
+          SBOM_STAGE_DIR="/tmp/sbom-stage-${VERSION}"
           # Strict allowlist of runtime files only (excludes .git, .github, .agents, tests, coverage, *.conf, secrets)
           tar \
             --exclude='*.conf' \
@@ -160,18 +170,27 @@ jobs:
             templates
           mv "/tmp/${ARCHIVE_VERSIONED}" "./${ARCHIVE_VERSIONED}"
           cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
+          rm -rf "${SBOM_STAGE_DIR}"
+          mkdir -p "${SBOM_STAGE_DIR}"
+          tar -xzf "./${ARCHIVE_VERSIONED}" -C "${SBOM_STAGE_DIR}"
           {
             echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}"
             echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}"
             echo "SBOM_FILE=${SBOM_FILE}"
+            echo "SBOM_STAGE_DIR=${SBOM_STAGE_DIR}"
           } >> "${GITHUB_ENV}"
 
-      - name: Generate CycloneDX SBOM
+      - name: Generate CycloneDX SBOM (Allowlisted Bundle Only)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
-          path: .
+          path: ${{ env.SBOM_STAGE_DIR }}
           format: cyclonedx-json
           output-file: ${{ env.SBOM_FILE }}
+
+      - name: Cleanup SBOM Staging Directory
+        if: always()
+        run: |
+          rm -rf "${SBOM_STAGE_DIR:-}"
 
       - name: Compute SHA-256 Checksums
         run: |
@@ -179,7 +198,7 @@ jobs:
 
       - name: Attest Build Provenance (Public Repositories)
         if: github.event.repository.visibility == 'public'
-        uses: actions/attest-build-provenance@f9eaf234fc1c2e333c1eca18177db0f44fa6ba52  # v2.2.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: |
             ${{ env.ARCHIVE_VERSIONED }}
