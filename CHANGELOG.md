@@ -6,36 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.2.4] - 2026-12-26
 
-### Features
-- feat(security): remediate M1-M4/A1-A4 hardening gaps and add live/reboot VMware verification (#23)
-- feat(nginx): add ENABLE_HOST_NGINX toggle for container-proxy hosts (#19)
-
-### Fixed
-- fix(cicd): harden tag signatures, release determinism, SARIF guards, staging, and governance (#45)
-- fix(cicd): harden gitleaks, rulesets, immutable releases, and action pins (#44)
-- fix(ci): run unit-tests-and-coverage on ubuntu-26.04 with native kcov
-- fix(ci): run unit-tests-and-coverage on ubuntu-24.04 with Docker kcov fallback
-- fix(ci): resolve PR #42 CodeQL, Trivy allowlist, and kcov runner failures
-- fix(release): fetch annotated tag object before git verify-tag (#39)
-- fix(release): remove invalid --depth=0 from git fetch origin main (#36)
-- fix(gatekeeper): verify ancestor commit and identical code_tree_hash (#30)
-- fix(vmware): avoid UFW LIMIT self-lockout during vm_wait_ssh polling (#29)
-- fix(vmware,backup): pin host keys, redirect vmrun stdin, preserve symlink backups (#28)
-- fix(remediation): corporate production-grade hardening (P0/P1/P2) (#26)
-
-### Documentation
-- docs(colocated): document Docker and Supabase Stack container hosting profile (#24)
-
-### Chore & Maintenance
+### Security
 - chore(security): harden enterprise CI/CD, governance, GPG checks, and reproducible SBOM (#48)
-- chore(governance): add Dependency Review to branch ruleset templates (#43)
-- chore(ci): harden GitHub Actions workflows and add governance rulesets
-- chore(agents): document and auto-resolve isolated GH_CONFIG_DIR profiles (#20)
-
-### Other
-- test(release): isolate non-main tag lockdown check in temp repo
-- chore(deps)(deps): bump https://github.com/koalaman/shellcheck-precommit (#22)
-- chore(deps)(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.6 (#25)
 
 ## [2.2.3] - 2026-12-26
 
