@@ -6,8 +6,7 @@ on:
   pull_request:
     branches: [develop, main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -16,20 +15,23 @@ concurrency:
 env:
   ACTIONLINT_VERSION: "1.7.12"
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  ACTIONLINT_BIN_SHA256: "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4"
 
 jobs:
   fast-lint-and-audit:
     name: Fast Lint & Security Audits
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Validate Bash Syntax (bash -n)
         run: |
@@ -56,6 +58,7 @@ jobs:
 
       - name: Test Config Generator Fidelity
         run: |
+          # RFC 5737 TEST-NET-3 documentation address (non-routable test fixture)
           .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set SERVER_IP=203.0.113.10
           rm -f /tmp/ci-test.conf
 
@@ -64,7 +67,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.local/bin
-          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}
+          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}
 
       - name: Install Lint Dependencies
         run: |
@@ -80,6 +83,8 @@ jobs:
             chmod +x "${HOME}/.local/bin/actionlint"
             rm -f /tmp/actionlint.tar.gz
           fi
+          # Verify binary hash on every run (including cache-hit) to prevent cache poisoning
+          echo "${ACTIONLINT_BIN_SHA256}  ${HOME}/.local/bin/actionlint" | sha256sum -c -
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Validate YAML Files (yamllint)
@@ -105,14 +110,41 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  unit-tests-and-coverage:
-    name: Unit Tests & Coverage
-    needs: fast-lint-and-audit
-    runs-on: ubuntu-latest
+  dependency-review:
+    name: Dependency Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Dependency Review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          fail-on-severity: high
+
+  unit-tests-and-coverage:
+    name: Unit Tests & Coverage
+    needs: fast-lint-and-audit
+    # ubuntu-24.04 (noble) lacks kcov in apt, and the kcov/kcov:v42 container is Debian 11
+    # (missing python3/git/jq and rejected by lib/detect_os.sh Ubuntu 24.04/26.04 guard).
+    # ubuntu-26.04 (resolute) is a supported LTS target and ships kcov natively in apt.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Coverage Dependencies (kcov)
         run: |
@@ -158,7 +190,7 @@ jobs:
 
       - name: Upload Coverage Report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: kcov-coverage-report
           path: coverage/
@@ -167,27 +199,77 @@ jobs:
   security-scan:
     name: Security Scan (Trivy)
     needs: fast-lint-and-audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Run Trivy Misconfiguration & Secret Scan
+      - name: Run Trivy Misconfiguration, Vulnerability & Secret Scan (SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln,misconfig,secret
           severity: CRITICAL,HIGH
-          exit-code: "1"
-          format: table
+          exit-code: "0"
+          format: sarif
+          output: trivy-results.sarif
           skip-dirs: .git,coverage
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: >-
+          always() && hashFiles('trivy-results.sarif') != '' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      - name: Fail on CRITICAL or HIGH Trivy Findings
+        run: |
+          python3 - << 'PYEOF'
+          import json, sys
+
+          with open("trivy-results.sarif", "r", encoding="utf-8") as f:
+              sarif = json.load(f)
+
+          findings = []
+          for run in sarif.get("runs", []):
+              for res in run.get("results", []):
+                  rule_id = res.get("ruleId", "unknown")
+                  msg = res.get("message", {}).get("text", "").splitlines()[0]
+                  loc = ""
+                  locs = res.get("locations", [])
+                  if locs:
+                      phys = locs[0].get("physicalLocation", {})
+                      uri = phys.get("artifactLocation", {}).get("uri", "")
+                      line = phys.get("region", {}).get("startLine", "")
+                      loc = f"{uri}:{line}" if line else uri
+                  findings.append(f"[{rule_id}] {loc} - {msg}")
+
+          if findings:
+              print(f"::error::Trivy found {len(findings)} CRITICAL/HIGH issue(s):")
+              for item in findings:
+                  print(f"  - {item}")
+              sys.exit(1)
+
+          print("Trivy SARIF gate passed: 0 CRITICAL/HIGH findings.")
+          PYEOF
 
   matrix-os-smoke:
     name: Ubuntu LTS Matrix Smoke (${{ matrix.target }})
     needs: [unit-tests-and-coverage, security-scan]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -199,11 +281,16 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run Ubuntu LTS Matrix Smoke Dry-Run & Unit Tests in Container
+        env:
+          WORKSPACE_DIR: ${{ github.workspace }}
+          MATRIX_IMAGE: ${{ matrix.image }}
         run: |
-          docker run -i --rm -v "${{ github.workspace }}:/work:ro" -w /work "${{ matrix.image }}" bash -s << 'DOCKEREOF'
+          docker run -i --rm -v "${WORKSPACE_DIR}:/work:ro" -w /work "${MATRIX_IMAGE}" bash -s << 'DOCKEREOF'
           set -euo pipefail
           apt-get update -qq > /dev/null
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq > /dev/null
@@ -229,15 +316,21 @@ jobs:
     name: Main Branch Gatekeeper
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
     needs: matrix-os-smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify Main Branch Gatekeeper (Ubuntu 24.04 & 26.04)
+        env:
+          TARGET_COMMIT_SHA: ${{ github.sha }}
         # NOTE (P0-1): Self-hosted VMware E2E runner is NOT yet connected in GitHub Actions;
         # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
-        run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${{ github.sha }}"
+        run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${TARGET_COMMIT_SHA}"
