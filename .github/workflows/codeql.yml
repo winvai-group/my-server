@@ -27,7 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, python]
+        # Repository has no standalone .py files (only inline Python in Bash scripts)
+        language: [actions]
 
     steps:
       - name: Checkout Repository

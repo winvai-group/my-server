@@ -141,6 +141,7 @@ ACTIONS_SELECTED_PAYLOAD="$(
   "verified_allowed": false,
   "patterns_allowed": [
     "anchore/sbom-action@*",
+    "aquasecurity/setup-trivy@*",
     "aquasecurity/trivy-action@*",
     "gitleaks/gitleaks-action@*",
     "softprops/action-gh-release@*"

@@ -132,7 +132,8 @@ jobs:
   unit-tests-and-coverage:
     name: Unit Tests & Coverage
     needs: fast-lint-and-audit
-    runs-on: ubuntu-24.04
+    # kcov is unavailable in Ubuntu 24.04 (noble) apt; Ubuntu 22.04 (jammy) ships it natively
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
       contents: read
