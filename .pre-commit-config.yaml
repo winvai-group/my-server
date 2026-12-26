@@ -65,3 +65,10 @@ repos:
         entry: .agents/scripts/audit-github.sh
         language: system
         pass_filenames: false
+
+      - id: actionlint
+        name: Lint GitHub Actions workflows (actionlint)
+        entry: actionlint
+        language: system
+        pass_filenames: false
+        files: ^\.github/workflows/.*\.ya?ml$

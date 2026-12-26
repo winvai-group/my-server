@@ -59,7 +59,7 @@ jobs:
           STAGING_NGINX_BACKEND_PORT: ${{ vars.STAGING_NGINX_BACKEND_PORT }}
         run: |
           set -euo pipefail
-          for req in STAGING_SERVER_IP STAGING_SSH_USER STAGING_SSH_KNOWN_HOSTS; do
+          for req in STAGING_SERVER_IP STAGING_SSH_USER STAGING_SSH_KNOWN_HOSTS STAGING_TARGET_SSH_PORT STAGING_PRIMARY_DOMAIN; do
             if [[ -z "${!req:-}" ]]; then
               echo "::error::Missing required GitHub Environment 'staging' secret: ${req}."
               exit 1
@@ -99,10 +99,10 @@ jobs:
             chmod 600 "${KEY_PATH}"
           fi
 
-          COMMON_SSH_OPTS="-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
           printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts"
           chmod 600 "${HOME}/.ssh/staging_known_hosts"
-          EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts ${COMMON_SSH_OPTS}"
+          # lib/deploy_ssh.sh supplies ConnectTimeout/ServerAlive* ahead of SSH_EXTRA_OPTS (OpenSSH first-match-wins).
+          EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/staging_known_hosts"
 
           ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"
           if [[ -z "${ADMIN_KEY}" && -n "${KEY_PATH}" ]]; then
@@ -124,10 +124,14 @@ jobs:
             fi
           done
 
+          if [[ "${AUTH_METHOD}" == "password" || -n "${STAGING_INITIAL_PASSWORD:-}" || -n "${STAGING_SUDO_PASSWORD:-}" ]]; then
+            echo "::warning::Staging password secrets are written into the temporary deploy bundle; prefer STAGING_SSH_PRIVATE_KEY with sudo_nopasswd."
+          fi
+
           PRIV_ESC="${STAGING_PRIVILEGE_ESCALATION:-sudo_nopasswd}"
           TARGET_USER="${STAGING_TARGET_ADMIN_USER:-${STAGING_SSH_USER}}"
-          TARGET_PORT="${STAGING_TARGET_SSH_PORT:-${EFFECTIVE_PORT}}"
-          DOMAIN_VALUE="${STAGING_PRIMARY_DOMAIN:-staging.hardened.local}"
+          TARGET_PORT="${STAGING_TARGET_SSH_PORT}"
+          DOMAIN_VALUE="${STAGING_PRIMARY_DOMAIN}"
           HOSTNAME_VALUE="${STAGING_TARGET_HOSTNAME:-${DOMAIN_VALUE}}"
 
           # Pass all overrides (including secrets) strictly via --json-stdin (zero argv exposure)
@@ -188,4 +192,12 @@ jobs:
       - name: Cleanup Ephemeral Credentials & Config
         if: always()
         run: |
-          rm -f config/server.conf "${HOME}/.ssh/staging_deploy_key" "${HOME}/.ssh/staging_known_hosts" /tmp/deploy-askpass.*
+          rm -rf \
+            config/server.conf \
+            "${HOME}/.ssh/staging_deploy_key" \
+            "${HOME}/.ssh/staging_known_hosts" \
+            /tmp/deploy-askpass.* \
+            /tmp/hardening-build.* \
+            /tmp/hardening-bundle.*.tar.gz \
+            /tmp/deploy-cm-* \
+            /tmp/lh-conf-parse.*

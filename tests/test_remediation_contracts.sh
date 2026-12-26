@@ -307,13 +307,13 @@ test_release_workflow_latest_ci_check() {
 
     local wf="${REPO_ROOT}/.github/workflows/release.yml"
     local step_block
-    step_block="$(awk '/- name: Verify Green CI Workflow for Tagged Commit/{flag=1} /- name: Verify Main Branch Gatekeeper/{flag=0} flag' "${wf}")"
+    step_block="$(awk '/- name: Verify Green CI & CodeQL Runs for Tagged Commit/{flag=1} /- name: Verify Main Branch Gatekeeper/{flag=0} flag' "${wf}")"
 
     # shellcheck disable=SC2016
-    if grep -qF 'head_sha=${GITHUB_SHA}&per_page=100' <<< "${step_block}"; then
-        log_test_pass "release.yml queries CI runs with head_sha and per_page=100"
+    if grep -qF 'head_sha=${GITHUB_SHA}&per_page=100&event=push&branch=main' <<< "${step_block}"; then
+        log_test_pass "release.yml queries CI & CodeQL push runs on main with head_sha and per_page=100"
     else
-        log_test_fail "release.yml queries CI runs with head_sha and per_page=100" "Query string missing"
+        log_test_fail "release.yml queries CI & CodeQL push runs on main with head_sha and per_page=100" "Query string missing"
     fi
 
     if grep -qF '&status=completed' <<< "${step_block}"; then
@@ -396,7 +396,7 @@ test_release_workflow_gpg_tag_verification() {
     local wf="${REPO_ROOT}/.github/workflows/release.yml"
     local pubkey="${REPO_ROOT}/.github/release-gpg-pubkey.asc"
     local step_block
-    step_block="$(awk '/- name: Verify Cryptographic Tag Signature/{flag=1} /- name: Verify Green CI Workflow for Tagged Commit/{flag=0} flag' "${wf}")"
+    step_block="$(awk '/- name: Verify Cryptographic Tag Signature/{flag=1} /- name: Verify Green CI & CodeQL Runs for Tagged Commit/{flag=0} flag' "${wf}")"
 
     if grep -qF 'set -euo pipefail' <<< "${step_block}"; then
         log_test_pass "release.yml GPG verification step enables set -euo pipefail"
@@ -441,6 +441,13 @@ test_release_workflow_gpg_tag_verification() {
         log_test_pass "release.yml calls git verify-tag and fails closed on error"
     else
         log_test_fail "release.yml calls git verify-tag and fails closed on error" "Missing fail-closed git verify-tag"
+    fi
+
+    if grep -qF '| gzip -n >' "${wf}" \
+        && grep -qF 'fail_on_unmatched_files: true' "${wf}"; then
+        log_test_pass "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files"
+    else
+        log_test_fail "release.yml enforces deterministic gzip -n tarballs and fail_on_unmatched_files" "Missing gzip -n or fail_on_unmatched_files"
     fi
 
     if [[ -f "${pubkey}" ]] \

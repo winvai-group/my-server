@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
+  # Periodically refresh ACTIONLINT_* and Ubuntu image digests below (not tracked by Dependabot).
   ACTIONLINT_VERSION: "1.7.12"
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
   ACTIONLINT_BIN_SHA256: "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4"
@@ -64,11 +65,10 @@ jobs:
           rm -f /tmp/ci-test.conf
 
       - name: Cache Static Analysis Tools
-        id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.local/bin
-          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}
+          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.ACTIONLINT_BIN_SHA256 }}
 
       - name: Install Lint Dependencies
         run: |
@@ -230,7 +230,7 @@ jobs:
       - name: Upload Trivy SARIF to GitHub Security
         if: >-
           always() && hashFiles('trivy-results.sarif') != '' &&
-          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+          (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           sarif_file: trivy-results.sarif
@@ -340,6 +340,7 @@ jobs:
       - name: Verify Main Branch Gatekeeper (Ubuntu 24.04 & 26.04)
         env:
           TARGET_COMMIT_SHA: ${{ github.sha }}
-        # NOTE (P0-1): Self-hosted VMware E2E runner is NOT yet connected in GitHub Actions;
+        # Self-hosted runners are prohibited on public repositories (fork PR RCE risk).
+        # Run VMware E2E out-of-band / privately and post status via a GitHub App Check Run;
         # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
         run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${TARGET_COMMIT_SHA}"

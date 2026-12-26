@@ -15,8 +15,10 @@ OWNER="winvai-group"
 REPO="my-server"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ -z "${GH_CONFIG_DIR:-}" && -z "${GH_TOKEN:-}" && -d "${HOME}/.config/gh-profiles/my-server" ]]; then
-    export GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"
+if [[ -f "${SCRIPT_DIR}/../.agents/scripts/lib/common.sh" ]]; then
+    # shellcheck source=.agents/scripts/lib/common.sh
+    source "${SCRIPT_DIR}/../.agents/scripts/lib/common.sh"
+    resolve_gh_config_dir "${SCRIPT_DIR}/.."
 fi
 
 usage() {
@@ -95,23 +97,45 @@ run_api_json() {
 
 fetch_json_or_warn() {
     local endpoint="$1"
+    shift || true
     local out=""
     local err=""
+    local err_file=""
     local rc=0
-    if out="$(gh api "${endpoint}" 2> /tmp/apply-gov-err.$$)"; then
-        rm -f "/tmp/apply-gov-err.$$"
+    err_file="$(mktemp)"
+    if out="$(gh api "$@" "${endpoint}" 2> "${err_file}")"; then
+        rm -f "${err_file}"
         printf '%s' "${out}"
         return 0
     else
         rc=$?
-        err="$(cat "/tmp/apply-gov-err.$$" 2> /dev/null || true)"
-        rm -f "/tmp/apply-gov-err.$$"
+        err="$(cat "${err_file}" 2> /dev/null || true)"
+        rm -f "${err_file}"
         if [[ "${APPLY}" -eq 1 ]]; then
             printf 'ERROR: gh api %s failed (rc=%s): %s\n' "${endpoint}" "${rc}" "${err}" >&2
             return "${rc}"
         fi
         printf 'WARN: [DRY-RUN] Unable to query %s (rc=%s); assuming create preview.\n' "${endpoint}" "${rc}" >&2
         return 1
+    fi
+}
+
+run_api_optional_put() {
+    local endpoint="$1"
+    local label="$2"
+    local ui_hint="$3"
+    if [[ "${APPLY}" -eq 1 ]]; then
+        local api_err=""
+        if ! api_err="$(gh api -X PUT "${endpoint}" 2>&1 > /dev/null)"; then
+            if grep -qE "HTTP (403|422)" <<< "${api_err}"; then
+                printf 'WARN: %s returned 403/422; verify manually at %s.\n' "${label}" "${ui_hint}" >&2
+            else
+                printf 'ERROR: Failed to configure %s: %s\n' "${label}" "${api_err}" >&2
+                exit 1
+            fi
+        fi
+    else
+        run_api -X PUT "${endpoint}"
     fi
 }
 
@@ -167,8 +191,17 @@ JSONEOF
         run_api_json PATCH "repos/${OWNER}/${REPO}" "${sec_payload}"
     fi
 
+    printf '==> Enabling Private Vulnerability Reporting (public repository)\n'
+    run_api_optional_put \
+        "repos/${OWNER}/${REPO}/private-vulnerability-reporting" \
+        "private-vulnerability-reporting" \
+        "Settings -> Code security"
+
     printf '==> Enabling Immutable Releases (public repository)\n'
-    run_api -X PUT "repos/${OWNER}/${REPO}/immutable-releases"
+    run_api_optional_put \
+        "repos/${OWNER}/${REPO}/immutable-releases" \
+        "immutable-releases" \
+        "Settings -> General -> Releases"
 }
 
 apply_actions_policies() {
@@ -219,8 +252,8 @@ apply_ruleset() {
     name="$(jq -r '.name' "${file}")"
     local existing_id=""
     local rulesets_json=""
-    if rulesets_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets")"; then
-        existing_id="$(printf '%s' "${rulesets_json}" | jq -r --arg name "${name}" '.[] | select(.name == $name) | .id' | head -n 1)"
+    if rulesets_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets" --paginate)"; then
+        existing_id="$(printf '%s' "${rulesets_json}" | jq -rs --arg name "${name}" 'add[]? | select(.name == $name) | .id' | head -n 1)"
     fi
 
     if [[ -n "${existing_id}" ]]; then
@@ -294,14 +327,26 @@ apply_release_environment
 apply_staging_environment
 
 if [[ "${REMOVE_CLASSIC}" -eq 1 ]]; then
-    for branch in develop main; do
-        if gh api "repos/${OWNER}/${REPO}/branches/${branch}/protection" > /dev/null 2>&1; then
-            printf '==> Removing redundant classic branch protection on "%s"\n' "${branch}"
-            run_api -X DELETE "repos/${OWNER}/${REPO}/branches/${branch}/protection"
-        else
-            printf '==> Classic branch protection already absent on "%s"\n' "${branch}"
-        fi
-    done
+    if [[ "${APPLY}" -eq 0 ]]; then
+        printf '[DRY-RUN] Would verify active rulesets (protect-develop, protect-main) and remove redundant classic branch protection on develop/main.\n'
+    else
+        active_rulesets_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets" --paginate)"
+        for req_rs in protect-develop protect-main; do
+            rs_state="$(printf '%s' "${active_rulesets_json}" | jq -rs --arg name "${req_rs}" 'add[]? | select(.name == $name) | .enforcement' | head -n 1)"
+            if [[ "${rs_state}" != "active" ]]; then
+                printf 'ERROR: Refusing to remove classic branch protection: ruleset "%s" is not active (state: %s).\n' "${req_rs}" "${rs_state:-missing}" >&2
+                exit 1
+            fi
+        done
+        for branch in develop main; do
+            if gh api "repos/${OWNER}/${REPO}/branches/${branch}/protection" > /dev/null 2>&1; then
+                printf '==> Removing redundant classic branch protection on "%s"\n' "${branch}"
+                run_api -X DELETE "repos/${OWNER}/${REPO}/branches/${branch}/protection"
+            else
+                printf '==> Classic branch protection already absent on "%s"\n' "${branch}"
+            fi
+        done
+    fi
 fi
 
 printf 'Done.\n'
