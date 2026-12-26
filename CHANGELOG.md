@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.3] - 2026-12-26
+
+### Fixed
+- fix(cicd): harden tag signatures, release determinism, SARIF guards, staging, and governance (#45)
+- fix(cicd): harden gitleaks, rulesets, immutable releases, and action pins (#44)
+- fix(ci): run unit-tests-and-coverage on ubuntu-26.04 with native kcov (#42)
+- fix(ci): run unit-tests-and-coverage on ubuntu-24.04 with Docker kcov fallback (#42)
+- fix(ci): resolve PR #42 CodeQL, Trivy allowlist, and kcov runner failures (#42)
+
+### Chore & Maintenance
+- chore(governance): add Dependency Review to branch ruleset templates (#43)
+- chore(ci): harden GitHub Actions workflows and add governance rulesets (#42)
+
 ## [2.2.2] - 2026-12-24
 
 ### Fixed
