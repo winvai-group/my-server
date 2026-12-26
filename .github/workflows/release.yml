@@ -55,6 +55,12 @@ jobs:
             echo "::error::Missing or invalid .github/release-gpg-pubkey.asc on origin/main."
             exit 1
           fi
+          EXPECTED_GPG_FPR="073BA262A7FF303753050B3CBEE4B93A8BCF8C57"
+          IMPORTED_FPRS="$(gpg --batch --with-colons --fingerprint | awk -F: '$1 == "fpr" {print $10}')"
+          if ! grep -Fxq "${EXPECTED_GPG_FPR}" <<< "${IMPORTED_FPRS}"; then
+            echo "::error::Imported release GPG key does not match pinned fingerprint ${EXPECTED_GPG_FPR}."
+            exit 1
+          fi
           # actions/checkout may write the dereferenced commit SHA to refs/tags/<tag>;
           # fetch the real annotated tag object and confirm it targets GITHUB_SHA.
           git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
@@ -110,6 +116,43 @@ jobs:
             exit 1
           fi
 
+      - name: Verify Green CodeQL Analysis for Tagged Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016
+          JQ_FILTER='
+            if (.total_count // 0) > (.workflow_runs | length) then
+              "truncated"
+            else
+              (
+                .workflow_runs
+                | sort_by([
+                    ((.run_started_at // .created_at) as $ts
+                      | if ($ts == null or $ts == "") then (.created_at // "") else $ts end),
+                    (.id // 0),
+                    (.run_attempt // 0)
+                  ])
+                | last
+              ) as $latest
+              | if $latest == null then
+                  "missing"
+                elif ($latest.status == "completed" and $latest.conclusion == "success") then
+                  "completed:success"
+                else
+                  "unsuccessful:\($latest.status // "unknown"):\($latest.conclusion // "none")"
+                end
+            end
+          '
+          LATEST_CODEQL="$(gh api "repos/${REPO_SLUG}/actions/workflows/codeql.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+            --jq "${JQ_FILTER}")"
+          if [[ "${LATEST_CODEQL}" != "completed:success" ]]; then
+            echo "::error::Latest CodeQL Analysis run for commit ${GITHUB_SHA} is not completed:success (got: ${LATEST_CODEQL:-missing})."
+            exit 1
+          fi
+
       - name: Verify Main Branch Gatekeeper
         run: |
           .agents/scripts/gatekeeper-main.sh --branch main --commit "${GITHUB_SHA}"
@@ -153,6 +196,11 @@ jobs:
           SBOM_STAGE_DIR="/tmp/sbom-stage-${VERSION}"
           # Strict allowlist of runtime files only (excludes .git, .github, .agents, tests, coverage, *.conf, secrets)
           tar \
+            --sort=name \
+            --mtime='UTC 1970-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
             --exclude='*.conf' \
             --exclude='.env' \
             --exclude='id_*' \
@@ -230,7 +278,7 @@ jobs:
           echo "NOTES_FILE=${NOTES_FILE}" >> "${GITHUB_ENV}"
 
       - name: Create Draft GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5  # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
           name: "Release ${{ github.ref_name }}"
           body_path: ${{ env.NOTES_FILE }}
@@ -245,6 +293,7 @@ jobs:
       - name: Promote Verified Draft Release to Published
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release edit "${GITHUB_REF_NAME}" --draft=false
+          gh release edit "${GITHUB_REF_NAME}" --repo "${REPO_SLUG}" --draft=false

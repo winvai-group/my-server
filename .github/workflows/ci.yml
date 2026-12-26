@@ -58,13 +58,14 @@ jobs:
 
       - name: Test Config Generator Fidelity
         run: |
-          # RFC 5737 TEST-NET-3 documentation address (non-routable test fixture)
-          .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set SERVER_IP=203.0.113.10
+          EXAMPLE_IP="$(awk -F= '/^SERVER_IP=/{gsub(/["'\''[:space:]]/, "", $2); print $2; exit}' config/server.conf.example)"
+          test -n "${EXAMPLE_IP}"
+          .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set "SERVER_IP=${EXAMPLE_IP}"
           rm -f /tmp/ci-test.conf
 
       - name: Cache Static Analysis Tools
         id: cache-tools
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.local/bin
           key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}
@@ -75,13 +76,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends shellcheck shfmt yamllint python3
           mkdir -p "${HOME}/.local/bin"
           if [[ ! -x "${HOME}/.local/bin/actionlint" ]]; then
-            curl --max-time 20 --connect-timeout 5 -fsSL \
+            tmp_archive="$(mktemp)"
+            trap 'rm -f "${tmp_archive}"' EXIT
+            curl --proto '=https' --tlsv1.2 --max-time 20 --connect-timeout 5 -fsSL \
               "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-              -o /tmp/actionlint.tar.gz
-            echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tar.gz" | sha256sum -c -
-            tar -xzf /tmp/actionlint.tar.gz -C "${HOME}/.local/bin" actionlint
+              -o "${tmp_archive}"
+            echo "${ACTIONLINT_SHA256}  ${tmp_archive}" | sha256sum -c -
+            tar -xzf "${tmp_archive}" -C "${HOME}/.local/bin" actionlint
             chmod +x "${HOME}/.local/bin/actionlint"
-            rm -f /tmp/actionlint.tar.gz
+            rm -f "${tmp_archive}"
+            trap - EXIT
           fi
           # Verify binary hash on every run (including cache-hit) to prevent cache poisoning
           echo "${ACTIONLINT_BIN_SHA256}  ${HOME}/.local/bin/actionlint" | sha256sum -c -
@@ -100,13 +104,13 @@ jobs:
         run: |
           shopt -s nullglob
           printf '%s\0' \
-            deploy.sh setup.sh lib/*.sh tests/*.sh \
+            deploy.sh setup.sh lib/*.sh tests/*.sh governance/*.sh \
             .agents/scripts/*.sh .agents/scripts/lib/*.sh \
             .agents/hooks/*.sh .agents/hooks/git-hooks/* \
             | xargs -0 -P "$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
       - name: Audit Secrets (Gitleaks)
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -235,9 +239,14 @@ jobs:
       - name: Fail on CRITICAL or HIGH Trivy Findings
         run: |
           python3 - << 'PYEOF'
-          import json, sys
+          import json, os, sys
 
-          with open("trivy-results.sarif", "r", encoding="utf-8") as f:
+          sarif_path = "trivy-results.sarif"
+          if not os.path.isfile(sarif_path):
+              print(f"::error::Expected Trivy SARIF report '{sarif_path}' was not generated.")
+              sys.exit(1)
+
+          with open(sarif_path, "r", encoding="utf-8") as f:
               sarif = json.load(f)
 
           findings = []

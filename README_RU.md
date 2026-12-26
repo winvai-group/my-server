@@ -495,7 +495,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
-- Автоматическая настройка GitHub Environment `staging` и автоудаления веток (`delete_branch_on_merge=true`): `make github-bootstrap` (`.agents/scripts/bootstrap-github.sh`).
+- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения). Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
@@ -527,7 +527,7 @@ flowchart TD
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
 - **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `2/2 docker_smoke` + `2/2 real_host_e2e` через `.agents/scripts/gatekeeper-main.sh`.
-- **Защита веток (`.agents/scripts/configure-branch-protection.sh`)**: По умолчанию включает строгий корпоративный режим для `main` и `develop` (`required_approving_review_count: 1`, `require_code_owner_reviews: true`, `enforce_admins: true`, `strict: true` status checks, запрет force-push и удаления). Для solo-репозитория с единственным коллаборатором предусмотрен явный флаг `--solo-maintainer`: он выставляет `0` обязательных аппрувов и отключает требование CODEOWNERS, сохраняя `enforce_admins: true`, обязательные PR и все проверки CI (при появлении второго ревьюера перезапустите скрипт без этого флага).
+- **Защита веток (`governance/apply-governance.sh` и `governance/*.json`)**: Декларативно настраивает GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) с `bypass_actors: []`, `required_signatures`, строгими проверками CI (включая `Dependency Review` и `CodeQL (actions)`), ограничением методов слияния (`squash` для `develop`, `merge` для `main`), `immutable-releases` и окружениями `release`/`staging`. Устаревший `.agents/scripts/configure-branch-protection.sh` (classic branch protection) помечен deprecated и вызывается только через `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Примечание: digest-пины контейнерных образов (`ubuntu:24.04`, `ubuntu:26.04`, `gitleaks`, `kcov`, `shfmt`) не отслеживаются экосистемами `github-actions`/`pre-commit` в Dependabot и должны обновляться периодически (например, ежеквартально или при выходе security advisory).
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

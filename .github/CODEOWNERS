@@ -15,5 +15,6 @@
 
 # CI/CD workflows, GitHub governance, and agent automation
 /.github/ @winvai-group
+/governance/ @winvai-group
 /.agents/ @winvai-group
 /Makefile @winvai-group
