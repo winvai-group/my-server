@@ -272,8 +272,22 @@ test_version_and_doc_contracts() {
 
     local ver
     ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
-    assert_match "${ver}" "$(grep 'VERSION ' "${REPO_ROOT}/README.md" | head -n 1)" "README.md architecture tree matches VERSION (${ver})"
-    assert_match "${ver}" "$(grep 'VERSION ' "${REPO_ROOT}/README_RU.md" | head -n 1)" "README_RU.md architecture tree matches VERSION (${ver})"
+    assert_match '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' "${ver}" "VERSION contains a valid SemVer string (${ver})"
+    local en_line ru_line
+    en_line="$(grep 'VERSION ' "${REPO_ROOT}/README.md" | head -n 1)"
+    ru_line="$(grep 'VERSION ' "${REPO_ROOT}/README_RU.md" | head -n 1)"
+    assert_match 'Single source of truth' "${en_line}" "README.md architecture tree references VERSION as single source of truth"
+    assert_match 'Единый источник версии' "${ru_line}" "README_RU.md architecture tree references VERSION as single source of truth"
+    if grep -Eq '\([0-9]+\.[0-9]+\.[0-9]+' <<< "${en_line}"; then
+        log_test_fail "README.md VERSION tree comment omits hardcoded SemVer literal" "Found hardcoded version in: ${en_line}"
+    else
+        log_test_pass "README.md VERSION tree comment omits hardcoded SemVer literal"
+    fi
+    if grep -Eq '\([0-9]+\.[0-9]+\.[0-9]+' <<< "${ru_line}"; then
+        log_test_fail "README_RU.md VERSION tree comment omits hardcoded SemVer literal" "Found hardcoded version in: ${ru_line}"
+    else
+        log_test_pass "README_RU.md VERSION tree comment omits hardcoded SemVer literal"
+    fi
 
     local rc=0
     "${REPO_ROOT}/.agents/scripts/sync-docs.sh" --check > /dev/null 2>&1 || rc=$?

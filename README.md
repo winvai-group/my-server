@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
 ├── setup.sh                          # Main orchestrator (for local server execution)
 ├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer (2.2.4)
+├── VERSION                           # Single source of truth for active SemVer
 ├── CHANGELOG.md                      # Keep a Changelog release history
 ├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
 ├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
@@ -486,12 +486,14 @@ All **9** tools below are mandatory for running `make doctor` and `make check` (
 | `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — runs `bash -n`, `shellcheck`, `shfmt`, YAML lint, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check`, and `audit-secrets.sh`. |
 | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — rebases onto `origin/develop`, runs `check`, pushes, and opens/updates PR -> `develop`. |
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — safely removes merged clean worktrees and deletes local feature branches. |
-| `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix, SemVer bump, and opens Release PR `develop -> main` (stops for human Merge Commit). |
-| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 container smoke & unit tests. |
-| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--verify-reboot] [--verify-live] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (with optional reboot persistence, live probes & co-located container profile) or CD deployment. |
+| `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix, creates `chore/release-v<NEW_VER>` from `origin/develop` (fail-closed on collision), commits matrix state + SemVer bump, and opens PR `chore/release-v<NEW_VER> -> develop`. |
+| `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — validates clean `develop`, `VERSION`, `CHANGELOG.md`, and `gatekeeper-main.sh --branch main --commit HEAD` (no VM/Docker rebuilds), and opens/updates Release PR `develop -> main` (stops for human Merge Commit). |
+| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--profiles all\|id1,id2] [--profiles-manifest <path>] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 × 4-profile container smoke & unit tests. |
+| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (2 OS × 4 profiles = 8 runs, clean-baseline revert before each profile, reboot & live probes enabled by default) or CD deployment. |
+| `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <dir>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (or `make export-profiles`) — exports git-ignored `0600` local `config/profiles/*.conf` files from `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <path> [--dry-run]` (or `make verify-live CD_CONFIG=<path>`) — non-destructive external SSH/forwarding probes + on-host `deploy.sh --verify`. |
-| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — verifies `2/2 docker_smoke` + `2/2 real_host_e2e` PASS for active `code_tree_hash`. |
-| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` on `develop`; tags on `main`. |
+| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--profiles-manifest <path>] [--summary]` — enforces schema v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` with `verify_reboot=true` & `verify_live=true`) for active `code_tree_hash`. |
+| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--print-next <patch\|minor\|major>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` (highest SemVer tag baseline) on `chore/release-v*`/`develop`; tags on `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
@@ -538,5 +540,5 @@ flowchart TD
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (Squash & Merge, auto-delete branch) -> `make worktree-prune`.
-- **SOP-2: Release Promotion & CD**: `make release-pr BUMP=<type>` (runs `check`, Ubuntu LTS Docker + sequential VMware E2E, bumps `VERSION`/`CHANGELOG.md`, opens Release PR `develop -> main`) -> human Merge Commit after Gatekeeper PASS -> `release-version.sh --tag` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
+- **SOP-2: Release Promotion & CD**: `make release-pr BUMP=<type>` (runs `check`, Ubuntu LTS Docker + sequential VMware E2E, branches `chore/release-v<NEW_VER>`, bumps `VERSION`/`CHANGELOG.md`, opens PR `chore/release-v<NEW_VER> -> develop`) -> Squash & Merge into `develop` -> `make promote-main` (verifies `VERSION`/`CHANGELOG.md` + Gatekeeper with zero VM rebuilds, opens Release PR `develop -> main`) -> human Merge Commit -> `release-version.sh --tag` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
 - **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.

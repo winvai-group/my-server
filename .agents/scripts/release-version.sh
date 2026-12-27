@@ -17,6 +17,7 @@ CHANGELOG_FILE="${REPO_ROOT}/CHANGELOG.md"
 
 BUMP_TYPE=""
 EXPLICIT_VERSION=""
+PRINT_NEXT_BUMP=""
 CREATE_TAG=false
 
 usage() {
@@ -25,17 +26,20 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Options:
-  -b, --bump <patch|minor|major>  Bump version component (forbidden on 'main')
-  -s, --set <X.Y.Z>               Set explicit semantic version (forbidden on 'main')
-  -t, --tag                       Create annotated git tag (vX.Y.Z) on 'main'
-  -c, --current                   Show current version
-  -h, --help                      Show this help message
+  -b, --bump <patch|minor|major>      Bump version component (forbidden on 'main')
+  -s, --set <X.Y.Z>                   Set explicit semantic version (forbidden on 'main')
+      --print-next <patch|minor|major> Print next SemVer without modifying files or Git
+  -t, --tag                           Create annotated git tag (vX.Y.Z) on 'main'
+  -c, --current                       Show current version
+  -h, --help                          Show this help message
 
 Environment:
-  RELEASE_ALLOW_NON_MAIN_TAG=true Allow --tag outside 'main' (testing only)
+  RELEASE_ALLOW_NON_MAIN_TAG=true     Allow --tag outside 'main' (testing only)
+  RELEASE_SKIP_FETCH_TAGS=true        Skip 'git fetch origin --tags' before CHANGELOG diff
 
 Examples:
   $0 --bump patch
+  $0 --print-next patch
   $0 --tag
 EOF
     exit "${exit_code}"
@@ -102,6 +106,14 @@ while [[ $# -gt 0 ]]; do
             EXPLICIT_VERSION="$2"
             shift 2
             ;;
+        --print-next)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:0:1}" == "-" ]]; then
+                log_error "Missing or invalid value for $1. Expected: patch, minor, or major."
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            PRINT_NEXT_BUMP="$2"
+            shift 2
+            ;;
         -t | --tag)
             CREATE_TAG=true
             shift 1
@@ -119,6 +131,13 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ -n "${PRINT_NEXT_BUMP}" ]]; then
+    CURRENT_VER="$(get_current_version)"
+    validate_semver "${CURRENT_VER}"
+    bump_semver "${CURRENT_VER}" "${PRINT_NEXT_BUMP}"
+    exit "${EXIT_CODE_SUCCESS}"
+fi
 
 CURRENT_BRANCH=""
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
@@ -187,13 +206,71 @@ import sys
 
 repo_root, cl_path, new_ver, date_str = sys.argv[1:5]
 
-def get_commits_since_prev_tag(repo_dir):
-    tag_res = subprocess.run(
-        ["git", "-C", repo_dir, "describe", "--tags", "--abbrev=0"],
+def get_commits_since_prev_tag(repo_dir, target_new_ver):
+    import os
+
+    skip_fetch = os.environ.get("RELEASE_SKIP_FETCH_TAGS", "").lower() == "true"
+    if not skip_fetch:
+        remote_res = subprocess.run(
+            ["git", "-C", repo_dir, "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+        )
+        if remote_res.returncode == 0 and remote_res.stdout.strip():
+            fetch_res = subprocess.run(
+                ["git", "-C", repo_dir, "fetch", "origin", "--tags", "--quiet"],
+                capture_output=True,
+                text=True,
+            )
+            if fetch_res.returncode != 0:
+                err_msg = fetch_res.stderr.strip() or "unknown error"
+                sys.stderr.write(f"[WARN] Could not fetch tags from origin ({err_msg}); using local tags.\n")
+
+    semver_tag_re = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+    exclude_tag = f"v{target_new_ver}"
+    prev_tag = ""
+
+    tags_res = subprocess.run(
+        [
+            "git",
+            "-C",
+            repo_dir,
+            "-c",
+            "versionsort.suffix=-",
+            "tag",
+            "-l",
+            "v[0-9]*.[0-9]*.[0-9]*",
+            "--sort=-v:refname",
+        ],
         capture_output=True,
         text=True,
     )
-    prev_tag = tag_res.stdout.strip() if tag_res.returncode == 0 else ""
+    if tags_res.returncode == 0:
+        for candidate in tags_res.stdout.splitlines():
+            candidate = candidate.strip()
+            if not candidate or candidate == exclude_tag:
+                continue
+            if not semver_tag_re.match(candidate):
+                continue
+            verify_res = subprocess.run(
+                ["git", "-C", repo_dir, "rev-parse", "--verify", f"{candidate}^{{commit}}"],
+                capture_output=True,
+                text=True,
+            )
+            if verify_res.returncode == 0:
+                prev_tag = candidate
+                break
+
+    if not prev_tag:
+        tag_res = subprocess.run(
+            ["git", "-C", repo_dir, "describe", "--tags", "--abbrev=0"],
+            capture_output=True,
+            text=True,
+        )
+        candidate = tag_res.stdout.strip() if tag_res.returncode == 0 else ""
+        if candidate and candidate != exclude_tag:
+            prev_tag = candidate
+
     rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
 
     log_res = subprocess.run(
@@ -221,7 +298,7 @@ groups = {
 }
 
 conv_re = re.compile(r"^(feat|fix|security|docs|chore)(?:\([^)]*\))?!?:\s*(.+)$", re.IGNORECASE)
-for subject in get_commits_since_prev_tag(repo_root):
+for subject in get_commits_since_prev_tag(repo_root, new_ver):
     if subject.startswith(("chore(release):", "chore(matrix):")):
         continue
     m = conv_re.match(subject)

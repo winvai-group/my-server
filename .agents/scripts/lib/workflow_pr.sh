@@ -17,7 +17,11 @@ has_valid_vmware_pass() {
 import json, os, subprocess, sys
 repo = sys.argv[1]
 state_path = os.path.join(repo, ".agents/knowledge/os-matrix-state.json")
-if not os.path.isfile(state_path):
+manifest_path = os.environ.get(
+    "MATRIX_PROFILES_MANIFEST",
+    os.path.join(repo, ".agents/knowledge/matrix-profiles.json"),
+)
+if not os.path.isfile(state_path) or not os.path.isfile(manifest_path):
     sys.exit(1)
 res = subprocess.run(
     ["bash", "-c", 'source "$1/.agents/scripts/lib/os_matrix_def.sh" && compute_code_tree_hash "$1"', "_", repo],
@@ -26,13 +30,27 @@ res = subprocess.run(
 if res.returncode != 0:
     sys.exit(1)
 active_hash = res.stdout.strip()
+with open(manifest_path, "r", encoding="utf-8") as mf:
+    req_profiles = json.load(mf).get("required_profiles", [])
+if not req_profiles:
+    sys.exit(1)
 with open(state_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 targets = data.get("targets", {})
 for t in ("ubuntu-24.04", "ubuntu-26.04"):
-    r = targets.get(t, {}).get("real_host_e2e", {})
-    if r.get("status") != "PASS" or r.get("code_tree_hash") != active_hash:
+    profiles = targets.get(t, {}).get("real_host_e2e", {}).get("profiles")
+    if not isinstance(profiles, dict):
         sys.exit(1)
+    for pid in req_profiles:
+        r = profiles.get(pid, {})
+        if (
+            r.get("status") != "PASS"
+            or r.get("tested") is not True
+            or r.get("code_tree_hash") != active_hash
+            or r.get("verify_reboot") is not True
+            or r.get("verify_live") is not True
+        ):
+            sys.exit(1)
 sys.exit(0)
 PYEOF
 }
@@ -96,6 +114,67 @@ print(m.group(1).strip())
 PYEOF
 }
 
+build_release_prep_pr_body() {
+    local repo_root="$1"
+    local script_dir="$2"
+    local version="$3"
+    local release_branch="$4"
+    local bt
+    bt="$(printf '\x60')"
+    local fence="${bt}${bt}${bt}"
+
+    local gate_summary=""
+    gate_summary="$("${script_dir}/gatekeeper-main.sh" --summary 2> /dev/null || true)"
+    local notes=""
+    notes="$(extract_release_notes_from_changelog "${repo_root}/CHANGELOG.md" "${version}")"
+    local tree_hash=""
+    tree_hash="$(
+        source "${script_dir}/lib/os_matrix_def.sh"
+        compute_code_tree_hash "${repo_root}" "HEAD"
+    )"
+
+    cat << EOF
+## Release Preparation: ${bt}${release_branch}${bt} -> ${bt}develop${bt} (v${version})
+
+Active ${bt}code_tree_hash${bt}: ${bt}${tree_hash}${bt}
+
+### Included Changes (from ${bt}CHANGELOG.md${bt})
+${notes}
+
+### Main Branch Gatekeeper Status
+${fence}
+${gate_summary}
+${fence}
+
+### Release Preparation Checklist (${bt}-> develop${bt})
+- [x] **Unified Quality Gate**: ${bt}dev-workflow.sh check${bt} passed.
+- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --profiles all --record${bt} passed (8/8).
+- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} (4 profiles, reboot + live) verified (8/8).
+- [x] **SemVer & Changelog**: ${bt}VERSION${bt} (${bt}${version}${bt}) and ${bt}CHANGELOG.md${bt} updated via ${bt}release-version.sh --bump${bt}.
+- [x] **Gatekeeper Clearance**: ${bt}gatekeeper-main.sh --branch main --commit HEAD${bt} returned PASS.
+- [ ] **Squash & Merge into ${bt}develop${bt}**, then run ${bt}make promote-main${bt} (${bt}dev-workflow.sh promote-main${bt}) to open the Release PR ${bt}develop -> main${bt}.
+EOF
+}
+
+assert_release_branch_absent() {
+    local repo_root="$1"
+    local release_branch="$2"
+
+    if git -C "${repo_root}" show-ref --verify --quiet "refs/heads/${release_branch}"; then
+        log_fatal "Release branch '${release_branch}' already exists locally. Inspect it, close any stale PR, and delete it ('git branch -D ${release_branch}') before retrying."
+    fi
+
+    if git -C "${repo_root}" remote get-url origin > /dev/null 2>&1; then
+        local ls_rc=0
+        timeout 15s git -C "${repo_root}" ls-remote --exit-code --heads origin "${release_branch}" > /dev/null 2>&1 || ls_rc=$?
+        if [[ "${ls_rc}" -eq 0 ]]; then
+            log_fatal "Release branch '${release_branch}' already exists on 'origin'. Inspect it, close any stale PR, and delete it ('git push origin --delete ${release_branch}') before retrying."
+        elif [[ "${ls_rc}" -ne 2 ]]; then
+            log_fatal "Unable to verify remote branch '${release_branch}' on 'origin' (git ls-remote exit=${ls_rc}). Aborting fail-closed."
+        fi
+    fi
+}
+
 build_release_pr_body() {
     local repo_root="$1"
     local script_dir="$2"
@@ -122,8 +201,8 @@ ${fence}
 
 ### Release Promotion Checklist (${bt}-> main${bt})
 - [x] **Unified Quality Gate**: ${bt}dev-workflow.sh check${bt} passed.
-- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --record${bt} passed (2/2).
-- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} verified (2/2).
+- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --profiles all --record${bt} passed (8/8).
+- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} (4 profiles, reboot + live) verified (8/8).
 - [x] **SemVer & Changelog**: ${bt}VERSION${bt} (${bt}${version}${bt}) and ${bt}CHANGELOG.md${bt} updated via ${bt}release-version.sh --bump${bt}.
 - [x] **Gatekeeper Clearance**: ${bt}gatekeeper-main.sh --branch main${bt} returned PASS.
 - [ ] **Human Review & Merge Commit**: Merge via **Merge Commit** (do not squash/rebase ${bt}develop -> main${bt}), then tag ${bt}v${version}${bt} on ${bt}main${bt}.
@@ -207,19 +286,23 @@ execute_release_pr_flow() {
 
     if [[ "${dry_run}" == true ]]; then
         echo "[DRY-RUN] Verify clean working tree on 'develop' and fast-forward from origin/develop"
+        echo "[DRY-RUN] Compute next SemVer via ${script_dir}/release-version.sh --print-next ${bump_type}"
+        echo "[DRY-RUN] Verify 'chore/release-v<NEW_VER>' does not exist locally or on origin (fail-closed)"
         echo "[DRY-RUN] dev-workflow.sh check"
-        echo "[DRY-RUN] ${script_dir}/run-docker-matrix.sh --record"
+        echo "[DRY-RUN] ${script_dir}/run-docker-matrix.sh --profiles all --record"
         if [[ "${reuse_valid_matrix}" == true ]]; then
-            echo "[DRY-RUN] Check if 2/2 VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
+            echo "[DRY-RUN] Check if 8/8 (2 OS x 4 profiles, reboot+live) VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --profiles all --verify-reboot --verify-live"
         else
-            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
+            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --profiles all --verify-reboot --verify-live"
         fi
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
-        echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json (if modified)"
-        echo "[DRY-RUN] ${script_dir}/release-version.sh --bump ${bump_type}"
-        echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
-        echo "[DRY-RUN] timeout 20s git -C '${repo_root}' push origin develop"
-        echo "[DRY-RUN] gh pr create --base main --head develop --title 'chore(release): promote v<NEW_VER> to main' (stop at PR creation)"
+        echo "[DRY-RUN] git -C '${repo_root}' checkout -b 'chore/release-v<NEW_VER>' origin/develop"
+        echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json on 'chore/release-v<NEW_VER>' (if modified)"
+        echo "[DRY-RUN] ${script_dir}/release-version.sh --bump ${bump_type} (on 'chore/release-v<NEW_VER>')"
+        echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main --commit HEAD"
+        echo "[DRY-RUN] timeout 20s git -C '${repo_root}' push -u origin 'chore/release-v<NEW_VER>'"
+        echo "[DRY-RUN] gh pr create --base develop --head 'chore/release-v<NEW_VER>' --title 'chore(release): prepare v<NEW_VER>'"
+        echo "[DRY-RUN] Next step after Squash & Merge into 'develop': run 'make promote-main' (dev-workflow.sh promote-main)"
         return 0
     fi
 
@@ -240,20 +323,42 @@ execute_release_pr_flow() {
     timeout 15s git -C "${repo_root}" fetch origin --prune
     git -C "${repo_root}" merge --ff-only origin/develop
 
+    local new_ver=""
+    new_ver="$("${script_dir}/release-version.sh" --print-next "${bump_type}")"
+    if [[ ! "${new_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        log_fatal "Computed invalid next SemVer '${new_ver}' for bump '${bump_type}'."
+    fi
+    local release_branch="chore/release-v${new_ver}"
+
+    log_info "Checking for branch collisions on '${release_branch}' (fail-closed)..."
+    assert_release_branch_absent "${repo_root}" "${release_branch}"
+
     "${check_fn}"
 
-    log_info "Running Ubuntu 24.04 & 26.04 Docker matrix (--record)..."
-    "${script_dir}/run-docker-matrix.sh" --record
+    log_info "Running Ubuntu 24.04 & 26.04 x 4-profile Docker matrix (--profiles all --record)..."
+    "${script_dir}/run-docker-matrix.sh" --profiles all --record
 
     if [[ "${reuse_valid_matrix}" == true ]] && has_valid_vmware_pass "${repo_root}"; then
-        log_info "Reusing valid 2/2 VMware real_host_e2e PASS for active code_tree_hash."
+        log_info "Reusing valid 8/8 VMware real_host_e2e PASS (reboot + live) for active code_tree_hash."
     else
-        log_info "Running sequential Ubuntu 24.04 & 26.04 VMware matrix (${vmware_mode} --verify-reboot --verify-live)..."
-        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --verify-reboot --verify-live
+        log_info "Running sequential Ubuntu 24.04 & 26.04 x 4-profile VMware matrix (${vmware_mode} --profiles all --verify-reboot --verify-live)..."
+        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --profiles all --verify-reboot --verify-live
     fi
 
     log_info "Verifying Main Branch Gatekeeper pre-bump..."
     "${script_dir}/gatekeeper-main.sh" --branch main
+
+    log_info "Creating release-prep branch '${release_branch}' from origin/develop (leaving local 'develop' untouched)..."
+    git -C "${repo_root}" checkout -b "${release_branch}" origin/develop
+
+    # shellcheck disable=SC2317,SC2329
+    report_release_branch_failure() {
+        local rc=$?
+        if [[ "${rc}" -ne 0 ]]; then
+            log_error "release-pr failed after creating branch '${release_branch}'. Local 'develop' remains untouched at origin/develop. Inspect or delete '${release_branch}' before retrying."
+        fi
+    }
+    trap report_release_branch_failure EXIT
 
     if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json")" ]]; then
         local matrix_hash=""
@@ -262,21 +367,78 @@ execute_release_pr_flow() {
         git -C "${repo_root}" commit -m "chore(matrix): record Ubuntu 24.04 & 26.04 matrix state for ${matrix_hash}"
     fi
 
-    log_info "Bumping SemVer (${bump_type}) on 'develop' (without tag)..."
+    log_info "Bumping SemVer (${bump_type}) on '${release_branch}' (without tag)..."
     "${script_dir}/release-version.sh" --bump "${bump_type}"
 
     log_info "Re-verifying Main Branch Gatekeeper post-bump..."
-    "${script_dir}/gatekeeper-main.sh" --branch main
+    "${script_dir}/gatekeeper-main.sh" --branch main --commit HEAD
 
-    local new_ver=""
-    new_ver="$(tr -d '[:space:]' < "${repo_root}/VERSION")"
+    log_info "Pushing '${release_branch}' to origin (no force)..."
+    timeout 20s git -C "${repo_root}" push -u origin "${release_branch}"
 
-    log_info "Pushing 'develop' to origin..."
-    timeout 20s git -C "${repo_root}" push origin develop
-
-    local pr_title="chore(release): promote v${new_ver} to main"
+    local pr_title="chore(release): prepare v${new_ver}"
     local pr_body=""
-    pr_body="$(build_release_pr_body "${repo_root}" "${script_dir}" "${new_ver}")"
+    pr_body="$(build_release_prep_pr_body "${repo_root}" "${script_dir}" "${new_ver}" "${release_branch}")"
+
+    log_info "Opening release-prep PR '${release_branch}' -> 'develop'..."
+    local pr_url=""
+    pr_url="$(timeout 15s gh pr create --base develop --head "${release_branch}" --title "${pr_title}" --body "${pr_body}")"
+    trap - EXIT
+    log_success "Release-prep PR created: ${pr_url}"
+    log_info "Next step: after CI passes and the PR is Squash & Merged into 'develop', run 'make promote-main' (dev-workflow.sh promote-main) to open the Release PR 'develop -> main'."
+}
+
+execute_promote_main_flow() {
+    local repo_root="$1"
+    local script_dir="$2"
+    local dry_run="$3"
+
+    if [[ "${dry_run}" == true ]]; then
+        echo "[DRY-RUN] Verify clean working tree on 'develop'"
+        echo "[DRY-RUN] timeout 15s git -C '${repo_root}' fetch origin --prune"
+        echo "[DRY-RUN] git -C '${repo_root}' merge --ff-only origin/develop"
+        echo "[DRY-RUN] Validate active SemVer in '${repo_root}/VERSION'"
+        echo "[DRY-RUN] Verify CHANGELOG.md contains release notes heading for <ACTIVE_VER>"
+        echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main --commit HEAD"
+        echo "[DRY-RUN] gh pr create --base main --head develop --title 'chore(release): promote v<ACTIVE_VER> to main' (or update existing open PR; stop at PR creation)"
+        return 0
+    fi
+
+    local current_branch=""
+    current_branch="$(git -C "${repo_root}" rev-parse --abbrev-ref HEAD 2> /dev/null || echo "")"
+    if [[ "${current_branch}" != "develop" ]]; then
+        log_fatal "promote-main must be executed from branch 'develop' (current: '${current_branch}')."
+    fi
+    if [[ -n "$(git -C "${repo_root}" status --porcelain)" ]]; then
+        log_fatal "Working tree on 'develop' is dirty. Commit or clean changes before promoting to 'main'."
+    fi
+    resolve_gh_config_dir "${repo_root}"
+    if ! command -v gh > /dev/null 2>&1; then
+        log_fatal "GitHub CLI ('gh') is required for promote-main."
+    fi
+
+    log_info "Fast-forwarding 'develop' from origin/develop..."
+    timeout 15s git -C "${repo_root}" fetch origin --prune
+    git -C "${repo_root}" merge --ff-only origin/develop
+
+    local active_ver=""
+    if [[ ! -f "${repo_root}/VERSION" ]]; then
+        log_fatal "Missing VERSION file at '${repo_root}/VERSION'."
+    fi
+    active_ver="$(tr -d '[:space:]' < "${repo_root}/VERSION")"
+    if [[ ! "${active_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        log_fatal "Invalid SemVer in VERSION: '${active_ver}'."
+    fi
+
+    log_info "Validating CHANGELOG.md entry for v${active_ver}..."
+    extract_release_notes_from_changelog "${repo_root}/CHANGELOG.md" "${active_ver}" > /dev/null
+
+    log_info "Verifying Main Branch Gatekeeper for HEAD (no VM/Docker rebuilds)..."
+    "${script_dir}/gatekeeper-main.sh" --branch main --commit HEAD
+
+    local pr_title="chore(release): promote v${active_ver} to main"
+    local pr_body=""
+    pr_body="$(build_release_pr_body "${repo_root}" "${script_dir}" "${active_ver}")"
 
     local existing_url=""
     existing_url="$(timeout 15s gh pr list --head develop --base main --state open --json url --jq '.[0].url' 2> /dev/null || true)"
@@ -291,4 +453,5 @@ execute_release_pr_flow() {
         pr_url="$(timeout 15s gh pr create --base main --head develop --title "${pr_title}" --body "${pr_body}")"
         log_success "Release PR created (awaiting human Merge Commit): ${pr_url}"
     fi
+    log_info "Next step: review and Merge Commit into 'main', then create & push signed tag 'v${active_ver}' on 'main'."
 }

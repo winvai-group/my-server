@@ -33,6 +33,7 @@ main() {
         "${TEST_DIR}/test_cli_flags.sh"
         "${TEST_DIR}/test_deploy_repeat_run.sh"
         "${TEST_DIR}/test_workflow_matrix.sh"
+        "${TEST_DIR}/test_multiprofile_matrix.sh"
         "${TEST_DIR}/test_workflow_automation.sh"
         "${TEST_DIR}/test_remediation_contracts.sh"
         "${TEST_DIR}/test_style_guide.sh"
