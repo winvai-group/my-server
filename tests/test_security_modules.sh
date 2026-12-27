@@ -591,6 +591,7 @@ test_phase2_phase4_phase6_mocked_flows() {
     echo "=== Testing Phase 2/4/6 Anti-Lockout & Fail-Closed Flows ==="
     local sandbox
     sandbox="$(create_test_sandbox)"
+    local test_port=2222
     local rc=0
 
     # 1. phase2_ssh: sshd -t failure triggers restore_backup and aborts fatally
@@ -619,7 +620,7 @@ test_phase2_phase4_phase6_mocked_flows() {
         # shellcheck disable=SC2317
         restore_backup() { touch "${restore_marker}"; }
         TARGET_ADMIN_USER="test-admin"
-        TARGET_SSH_PORT=2222
+        TARGET_SSH_PORT="${test_port}"
         SSH_SOCKET_ACTIVATION="false"
         SSH_SERVICE_NAME="ssh"
         BACKUP_RUN_DIR="${sandbox}/bkp"
@@ -649,7 +650,7 @@ test_phase2_phase4_phase6_mocked_flows() {
             local pat="$*"
             if [[ "${pat}" == *"Include"* ]]; then return 0; fi
             if [[ "${pat}" == *"active"* ]]; then return 0; fi
-            if [[ "${pat}" == *":${TARGET_SSH_PORT}"* ]]; then return 0; fi
+            if [[ "${pat}" == *":${test_port}"* ]]; then return 0; fi
             return 1
         }
         # shellcheck disable=SC2317
@@ -665,9 +666,9 @@ test_phase2_phase4_phase6_mocked_flows() {
         # shellcheck disable=SC2317
         sleep() { return 0; }
         # shellcheck disable=SC2317
-        ss() { printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' "${TARGET_SSH_PORT}"; }
+        ss() { printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' "${test_port}"; }
         TARGET_ADMIN_USER="test-admin"
-        TARGET_SSH_PORT=2222
+        TARGET_SSH_PORT="${test_port}"
         SSH_SOCKET_ACTIVATION="true"
         SSH_SERVICE_NAME="ssh"
         run_phase2_ssh > /dev/null 2>&1
