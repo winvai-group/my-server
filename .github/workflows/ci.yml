@@ -323,6 +323,24 @@ jobs:
           echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub
           ./setup.sh --config config/server.conf.example --dry-run
           ./deploy.sh --local --config config/server.conf.example --dry-run
+          # shellcheck source=.agents/scripts/lib/os_matrix_def.sh
+          source .agents/scripts/lib/os_matrix_def.sh
+          validate_matrix_profiles_manifest .agents/knowledge/matrix-profiles.json
+          mapfile -t PROFILES < <(
+            resolve_matrix_profiles .agents/knowledge/matrix-profiles.json all
+          )
+          if [[ "${#PROFILES[@]}" -ne 4 ]]; then
+            echo "::error::Expected 4 required profiles in matrix-profiles.json, got ${#PROFILES[@]}."
+            exit 1
+          fi
+          for pid in "${PROFILES[@]}"; do
+            tmp_conf="/tmp/ci-profile-${pid}.conf"
+            ov_json="$(get_matrix_profile_overrides_json .agents/knowledge/matrix-profiles.json "${pid}")"
+            printf '%s' "${ov_json}" | .agents/scripts/generate-test-conf.sh --output "${tmp_conf}" --json-stdin
+            ./setup.sh --config "${tmp_conf}" --dry-run
+            ./deploy.sh --local --config "${tmp_conf}" --dry-run
+            rm -f "${tmp_conf}"
+          done
           rc=0
           out="$(tests/run_tests.sh)" || rc=$?
           printf '%s\n' "${out}"
@@ -330,8 +348,8 @@ jobs:
             exit "${rc}"
           fi
           count="$(printf '%s\n' "${out}" | awk '/^Total Test Modules :/ {print $NF}')"
-          if [[ -z "${count}" || "${count}" -lt 14 ]]; then
-            echo "::error::Expected >= 14 test modules executed, got '${count:-0}'."
+          if [[ -z "${count}" || "${count}" -lt 15 ]]; then
+            echo "::error::Expected >= 15 test modules executed, got '${count:-0}'."
             exit 1
           fi
           DOCKEREOF

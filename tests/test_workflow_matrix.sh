@@ -52,6 +52,27 @@ test_dual_tier_gatekeeper_hash() {
     printf 'all:\n\t@echo v2\n' > "${tmp_repo}/Makefile"
     git -C "${tmp_repo}" add Makefile
     git -C "${tmp_repo}" commit -m "v2" > /dev/null 2>&1
+    local tmp_manifest
+    tmp_manifest="$(mktemp)"
+    python3 - "${tmp_manifest}" << 'PYEOF'
+import json, sys
+data = {
+    "schema_version": 1,
+    "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],
+    "profiles": {
+        "standalone-web": {"overrides": {"ENABLE_HOST_NGINX": "true", "ENABLE_IP_FORWARDING": "false"}},
+        "supabase-stack": {"overrides": {"ENABLE_HOST_NGINX": "false", "ENABLE_IP_FORWARDING": "true", "SSH_ALLOW_TCP_FORWARDING": "local"}},
+        "vpn-gateway": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "ufw"}},
+        "vpn-nftables": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "nftables-multiport"}},
+    },
+}
+json.dump(data, open(sys.argv[1], "w", encoding="utf-8"))
+PYEOF
+    mkdir -p "${tmp_repo}/.agents/knowledge" "${tmp_repo}/config"
+    cp "${REPO_ROOT}/config/server.conf.example" "${tmp_repo}/config/server.conf.example"
+    cp "${tmp_manifest}" "${tmp_repo}/.agents/knowledge/matrix-profiles.json"
+    git -C "${tmp_repo}" add .agents/knowledge/matrix-profiles.json
+    git -C "${tmp_repo}" commit -m "add manifest" > /dev/null 2>&1
     local head_sha
     head_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     local tree_hash
@@ -64,36 +85,48 @@ test_dual_tier_gatekeeper_hash() {
     local now_utc
     now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
-    # Build a synthetic state JSON where both docker_smoke PASS, but 1 real_host_e2e is PENDING
+    # Build a synthetic schema v2 state JSON where all 8 docker_smoke PASS, 1 real_host_e2e profile is PENDING
     python3 - "${tmp_state}" "${tree_hash}" "${now_utc}" "${head_sha}" "${prev_sha}" << 'PYEOF'
 import json
 import sys
 
 out_path, tree_hash, now_utc, head_sha, prev_sha = sys.argv[1:6]
 targets = ["ubuntu-24.04", "ubuntu-26.04"]
+profiles = ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"]
 data = {
+    "schema_version": 2,
     "last_updated": now_utc,
     "commit_sha": prev_sha,
     "code_tree_hash": tree_hash,
-    "targets": {}
+    "targets": {},
 }
 for i, t in enumerate(targets):
-    data["targets"][t] = {
-        "family": "debian",
-        "docker_smoke": {
+    d_profs = {
+        pid: {
             "tested": True,
             "status": "PASS",
             "commit_sha": head_sha,
             "attested_by": "docker-runner",
             "code_tree_hash": tree_hash,
-        },
-        "real_host_e2e": {
-            "tested": i != 0,
-            "status": "PENDING" if i == 0 else "PASS",
-            "commit_sha": "" if i == 0 else head_sha,
-            "attested_by": "" if i == 0 else "vmware-runner",
-            "code_tree_hash": "" if i == 0 else tree_hash,
-        },
+        }
+        for pid in profiles
+    }
+    r_profs = {}
+    for j, pid in enumerate(profiles):
+        is_pending = i == 0 and j == 0
+        r_profs[pid] = {
+            "tested": not is_pending,
+            "status": "PENDING" if is_pending else "PASS",
+            "verify_reboot": not is_pending,
+            "verify_live": not is_pending,
+            "commit_sha": "" if is_pending else head_sha,
+            "attested_by": "" if is_pending else "vmware-runner",
+            "code_tree_hash": "" if is_pending else tree_hash,
+        }
+    data["targets"][t] = {
+        "family": "debian",
+        "docker_smoke": {"tested": True, "status": "PASS", "profiles": d_profs},
+        "real_host_e2e": {"tested": i != 0, "status": "PENDING" if i == 0 else "PASS", "profiles": r_profs},
     }
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(data, f)
@@ -108,71 +141,71 @@ PYEOF
     }
 
     local rc=0
-    verify_all_targets_passed "${prev_sha}" > /dev/null 2>&1 || rc=$?
-    assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING target even if docker_smoke is 2/2 PASS"
+    verify_all_targets_passed "${prev_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING profile even if docker_smoke is 8/8 PASS"
 
-    # Mark remaining target PASS with matching hash and verified runner attestor
-    update_os_test_status "ubuntu-24.04" "PASS" "${head_sha}" "Verified on clone-test-u2404ser64b" "real" "vmware-runner" > /dev/null 2>&1
+    # Mark remaining profile PASS with matching hash, reboot+live=true, and verified runner attestor
+    update_os_profile_status "ubuntu-24.04" "standalone-web" "PASS" "${head_sha}" "Verified on clone-test-u2404ser64b" "real" "vmware-runner" "true" "true" "${tmp_manifest}" > /dev/null 2>&1
     rc=0
-    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 2/2 PASS for active tree hash"
+    verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 8/8 PASS for active tree hash"
 
-    # Simulate spoofed/missing attested_by on 1 target
+    # Simulate spoofed/missing attested_by on 1 profile
     python3 - "${tmp_state}" << 'PYEOF'
 import json, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "manual"
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["attested_by"] = "manual"
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects unverified/spoofed attested_by value"
 
-    # Simulate empty attested_by on 1 target
+    # Simulate empty attested_by on 1 profile
     python3 - "${tmp_state}" << 'PYEOF'
 import json, sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = ""
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["attested_by"] = ""
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects empty attested_by value"
 
-    # Restore valid attestor, then simulate per-target commit_sha mismatch
+    # Restore valid attestor, then simulate per-profile commit_sha mismatch
     python3 - "${tmp_state}" "${prev_sha}" << 'PYEOF'
 import json, sys
 p, prev_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["attested_by"] = "docker-runner"
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = prev_sha
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["attested_by"] = "docker-runner"
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["commit_sha"] = prev_sha
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects per-target commit_sha mismatch"
 
-    # Restore matching commit_sha, then simulate stale hash on 1 target
+    # Restore matching commit_sha, then simulate stale hash on 1 profile
     python3 - "${tmp_state}" "${head_sha}" << 'PYEOF'
 import json, sys
 p, head_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = head_sha
-d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = "0" * 64
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["commit_sha"] = head_sha
+d["targets"]["ubuntu-26.04"]["real_host_e2e"]["profiles"]["standalone-web"]["code_tree_hash"] = "0" * 64
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "${head_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects stale code_tree_hash mismatch"
 
     # Restore valid state attested at head_sha, then add metadata-only commits (VERSION/CHANGELOG)
@@ -181,7 +214,7 @@ import json, sys
 p, tree_hash = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["real_host_e2e"]["code_tree_hash"] = tree_hash
+d["targets"]["ubuntu-26.04"]["real_host_e2e"]["profiles"]["standalone-web"]["code_tree_hash"] = tree_hash
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
@@ -191,7 +224,7 @@ PYEOF
     local meta_sha
     meta_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     rc=0
-    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${meta_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "Gatekeeper accepts metadata-only commit descending from attested commit with identical code tree"
 
     # Simulate attestation from a non-ancestor side branch with identical code tree
@@ -206,18 +239,18 @@ import json, sys
 p, side_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
-d["targets"]["ubuntu-26.04"]["docker_smoke"]["commit_sha"] = side_sha
+d["targets"]["ubuntu-26.04"]["docker_smoke"]["profiles"]["standalone-web"]["commit_sha"] = side_sha
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
     rc=0
-    verify_all_targets_passed "${meta_sha}" > /dev/null 2>&1 || rc=$?
+    verify_all_targets_passed "${meta_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "Gatekeeper rejects attestation commit from non-ancestor branch even with identical code tree"
 
     get_repo_root() {
         echo "${REPO_ROOT}"
     }
-    rm -rf "${tmp_repo}" "${tmp_state}"
+    rm -rf "${tmp_repo}" "${tmp_state}" "${tmp_manifest}"
 }
 
 test_vmware_safety_guards() {
@@ -240,20 +273,37 @@ test_vmware_safety_guards() {
     assert_equals "C:\\Users\\demo\\Virtual Machines\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" "${vmx_path}" \
         "build_vmx_win_path normalizes trailing backslash and appends .vmx path"
 
+    local tmp_dry_manifest
+    tmp_dry_manifest="$(mktemp)"
+    python3 - "${tmp_dry_manifest}" << 'PYEOF'
+import json, sys
+json.dump({
+    "schema_version": 1,
+    "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],
+    "profiles": {
+        "standalone-web": {"overrides": {"ENABLE_HOST_NGINX": "true"}},
+        "supabase-stack": {"overrides": {"ENABLE_HOST_NGINX": "false", "SSH_ALLOW_TCP_FORWARDING": "local"}},
+        "vpn-gateway": {"overrides": {"ENABLE_IP_FORWARDING": "true"}},
+        "vpn-nftables": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "nftables-multiport"}},
+    },
+}, open(sys.argv[1], "w", encoding="utf-8"))
+PYEOF
+
     local dry_out=""
     rc=0
-    dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run 2>&1)" || rc=$?
+    dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
     assert_match "clone-test-u2404ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
     assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
     local dry_reboot_out=""
     rc=0
-    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
-    assert_match "colocated=true" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run reflects --colocated mode"
+    assert_match "profile='supabase-stack'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile supabase-stack"
     assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
     assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
+    rm -f "${tmp_dry_manifest}"
 
     # Regression: vm_resolve_reachable_ip must deduplicate identical host/NAT IPs (UFW LIMIT 6/30s)
     local dedup_count=""

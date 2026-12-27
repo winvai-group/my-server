@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "required_profiles": [
+    "standalone-web",
+    "supabase-stack",
+    "vpn-gateway",
+    "vpn-nftables"
+  ],
+  "profiles": {
+    "standalone-web": {
+      "description": "Standalone web host using exact defaults from config/server.conf.example (host Nginx enabled, strict forwarding disabled, UFW Fail2ban backend)",
+      "overrides": {}
+    },
+    "supabase-stack": {
+      "description": "Co-located Docker / Supabase Stack container edge proxy profile (no host Nginx, IP forwarding, local SSH forwarding, passwordless sudo)",
+      "overrides": {
+        "ALLOW_PASSWORDLESS_SUDO": "true",
+        "ENABLE_HOST_NGINX": "false",
+        "ENABLE_IP_FORWARDING": "true",
+        "SSH_ALLOW_TCP_FORWARDING": "local"
+      }
+    },
+    "vpn-gateway": {
+      "description": "VPN gateway profile with IP forwarding, loose rp_filter, UFW Fail2ban backend, and Nginx jails disabled",
+      "overrides": {
+        "ENABLE_HOST_NGINX": "false",
+        "ENABLE_IP_FORWARDING": "true",
+        "FAIL2BAN_ENABLE_NGINX_JAILS": "false",
+        "RP_FILTER_MODE": "loose"
+      }
+    },
+    "vpn-nftables": {
+      "description": "VPN gateway profile with IP forwarding, loose rp_filter, nftables-multiport Fail2ban banaction, and Nginx jails disabled",
+      "overrides": {
+        "ENABLE_HOST_NGINX": "false",
+        "ENABLE_IP_FORWARDING": "true",
+        "FAIL2BAN_BANACTION": "nftables-multiport",
+        "FAIL2BAN_ENABLE_NGINX_JAILS": "false",
+        "RP_FILTER_MODE": "loose"
+      }
+    }
+  }
+}

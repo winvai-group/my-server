@@ -17,7 +17,11 @@ has_valid_vmware_pass() {
 import json, os, subprocess, sys
 repo = sys.argv[1]
 state_path = os.path.join(repo, ".agents/knowledge/os-matrix-state.json")
-if not os.path.isfile(state_path):
+manifest_path = os.environ.get(
+    "MATRIX_PROFILES_MANIFEST",
+    os.path.join(repo, ".agents/knowledge/matrix-profiles.json"),
+)
+if not os.path.isfile(state_path) or not os.path.isfile(manifest_path):
     sys.exit(1)
 res = subprocess.run(
     ["bash", "-c", 'source "$1/.agents/scripts/lib/os_matrix_def.sh" && compute_code_tree_hash "$1"', "_", repo],
@@ -26,13 +30,27 @@ res = subprocess.run(
 if res.returncode != 0:
     sys.exit(1)
 active_hash = res.stdout.strip()
+with open(manifest_path, "r", encoding="utf-8") as mf:
+    req_profiles = json.load(mf).get("required_profiles", [])
+if not req_profiles:
+    sys.exit(1)
 with open(state_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 targets = data.get("targets", {})
 for t in ("ubuntu-24.04", "ubuntu-26.04"):
-    r = targets.get(t, {}).get("real_host_e2e", {})
-    if r.get("status") != "PASS" or r.get("code_tree_hash") != active_hash:
+    profiles = targets.get(t, {}).get("real_host_e2e", {}).get("profiles")
+    if not isinstance(profiles, dict):
         sys.exit(1)
+    for pid in req_profiles:
+        r = profiles.get(pid, {})
+        if (
+            r.get("status") != "PASS"
+            or r.get("tested") is not True
+            or r.get("code_tree_hash") != active_hash
+            or r.get("verify_reboot") is not True
+            or r.get("verify_live") is not True
+        ):
+            sys.exit(1)
 sys.exit(0)
 PYEOF
 }
@@ -130,8 +148,8 @@ ${fence}
 
 ### Release Preparation Checklist (${bt}-> develop${bt})
 - [x] **Unified Quality Gate**: ${bt}dev-workflow.sh check${bt} passed.
-- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --record${bt} passed (2/2).
-- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} verified (2/2).
+- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --profiles all --record${bt} passed (8/8).
+- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} (4 profiles, reboot + live) verified (8/8).
 - [x] **SemVer & Changelog**: ${bt}VERSION${bt} (${bt}${version}${bt}) and ${bt}CHANGELOG.md${bt} updated via ${bt}release-version.sh --bump${bt}.
 - [x] **Gatekeeper Clearance**: ${bt}gatekeeper-main.sh --branch main --commit HEAD${bt} returned PASS.
 - [ ] **Squash & Merge into ${bt}develop${bt}**, then run ${bt}make promote-main${bt} (${bt}dev-workflow.sh promote-main${bt}) to open the Release PR ${bt}develop -> main${bt}.
@@ -183,8 +201,8 @@ ${fence}
 
 ### Release Promotion Checklist (${bt}-> main${bt})
 - [x] **Unified Quality Gate**: ${bt}dev-workflow.sh check${bt} passed.
-- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --record${bt} passed (2/2).
-- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} verified (2/2).
+- [x] **Ubuntu 24.04 & 26.04 Docker Matrix**: ${bt}run-docker-matrix.sh --profiles all --record${bt} passed (8/8).
+- [x] **Ubuntu 24.04 & 26.04 VMware E2E**: Sequential ${bt}real_host_e2e${bt} (4 profiles, reboot + live) verified (8/8).
 - [x] **SemVer & Changelog**: ${bt}VERSION${bt} (${bt}${version}${bt}) and ${bt}CHANGELOG.md${bt} updated via ${bt}release-version.sh --bump${bt}.
 - [x] **Gatekeeper Clearance**: ${bt}gatekeeper-main.sh --branch main${bt} returned PASS.
 - [ ] **Human Review & Merge Commit**: Merge via **Merge Commit** (do not squash/rebase ${bt}develop -> main${bt}), then tag ${bt}v${version}${bt} on ${bt}main${bt}.
@@ -271,11 +289,11 @@ execute_release_pr_flow() {
         echo "[DRY-RUN] Compute next SemVer via ${script_dir}/release-version.sh --print-next ${bump_type}"
         echo "[DRY-RUN] Verify 'chore/release-v<NEW_VER>' does not exist locally or on origin (fail-closed)"
         echo "[DRY-RUN] dev-workflow.sh check"
-        echo "[DRY-RUN] ${script_dir}/run-docker-matrix.sh --record"
+        echo "[DRY-RUN] ${script_dir}/run-docker-matrix.sh --profiles all --record"
         if [[ "${reuse_valid_matrix}" == true ]]; then
-            echo "[DRY-RUN] Check if 2/2 VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
+            echo "[DRY-RUN] Check if 8/8 (2 OS x 4 profiles, reboot+live) VMware PASS matches active code_tree_hash; otherwise ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --profiles all --verify-reboot --verify-live"
         else
-            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --verify-reboot --verify-live"
+            echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --profiles all --verify-reboot --verify-live"
         fi
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
         echo "[DRY-RUN] git -C '${repo_root}' checkout -b 'chore/release-v<NEW_VER>' origin/develop"
@@ -317,14 +335,14 @@ execute_release_pr_flow() {
 
     "${check_fn}"
 
-    log_info "Running Ubuntu 24.04 & 26.04 Docker matrix (--record)..."
-    "${script_dir}/run-docker-matrix.sh" --record
+    log_info "Running Ubuntu 24.04 & 26.04 x 4-profile Docker matrix (--profiles all --record)..."
+    "${script_dir}/run-docker-matrix.sh" --profiles all --record
 
     if [[ "${reuse_valid_matrix}" == true ]] && has_valid_vmware_pass "${repo_root}"; then
-        log_info "Reusing valid 2/2 VMware real_host_e2e PASS for active code_tree_hash."
+        log_info "Reusing valid 8/8 VMware real_host_e2e PASS (reboot + live) for active code_tree_hash."
     else
-        log_info "Running sequential Ubuntu 24.04 & 26.04 VMware matrix (${vmware_mode} --verify-reboot --verify-live)..."
-        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --verify-reboot --verify-live
+        log_info "Running sequential Ubuntu 24.04 & 26.04 x 4-profile VMware matrix (${vmware_mode} --profiles all --verify-reboot --verify-live)..."
+        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --profiles all --verify-reboot --verify-live
     fi
 
     log_info "Verifying Main Branch Gatekeeper pre-bump..."

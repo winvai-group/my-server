@@ -1,9 +1,10 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/gatekeeper-main.sh
-# Purpose: Strict dual-tier verification gatekeeper protecting the 'main' branch.
-#          Main branch updates/merges are BLOCKED until both Ubuntu LTS targets
-#          (24.04 & 26.04) pass docker_smoke AND real_host_e2e for active hash.
+# Purpose: Strict dual-tier multi-profile verification gatekeeper protecting
+#          branch 'main'. Blocked until all Ubuntu LTS targets (24.04 & 26.04)
+#          x all 4 required profiles (8 runs) pass docker_smoke AND real_host_e2e
+#          (with verify_reboot=true & verify_live=true) for active code_tree_hash.
 # ==============================================================================
 set -euo pipefail
 
@@ -16,6 +17,7 @@ source "${SCRIPT_DIR}/lib/os_matrix_def.sh"
 REPO_ROOT="$(get_repo_root)"
 TARGET_BRANCH=""
 COMMIT_SHA=""
+PROFILES_MANIFEST="$(get_matrix_profiles_file)"
 SHOW_SUMMARY_ONLY=false
 
 usage() {
@@ -24,10 +26,11 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Options:
-  -b, --branch <name>     Target branch to check (default: current branch)
-  -c, --commit <sha>      Specific commit SHA to reference (default: HEAD)
-  -s, --summary           Display current Ubuntu LTS (2-OS) dual-tier matrix state without blocking
-  -h, --help              Show this help message
+  -b, --branch <name>             Target branch to check (default: current branch)
+  -c, --commit <sha>              Specific commit SHA to reference (default: HEAD)
+      --profiles-manifest <path>  Path to matrix-profiles.json (default: .agents/knowledge/matrix-profiles.json)
+  -s, --summary                   Display Ubuntu LTS x 4-profile matrix state without blocking
+  -h, --help                      Show this help message
 EOF
     exit "${exit_code}"
 }
@@ -48,6 +51,14 @@ while [[ $# -gt 0 ]]; do
                 usage "${EXIT_CODE_INVALID_ARGS}"
             fi
             COMMIT_SHA="$2"
+            shift 2
+            ;;
+        --profiles-manifest)
+            if [[ $# -lt 2 ]]; then
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            PROFILES_MANIFEST="$2"
             shift 2
             ;;
         -s | --summary)
@@ -98,23 +109,33 @@ fi
 display_summary() {
     echo ""
     echo "================================================================================"
-    echo "          UBUNTU LTS (2-OS) DUAL-TIER MATRIX STATUS (DOCKER + VMWARE)           "
+    echo "      UBUNTU LTS (2-OS x 4-PROFILE) DUAL-TIER MATRIX STATUS (DOCKER + VMWARE)   "
     echo "================================================================================"
-    python3 - "${STATE_FILE}" "${CURRENT_TREE_HASH}" "${USE_COLOR}" << 'PYEOF'
+    python3 - "${STATE_FILE}" "${PROFILES_MANIFEST}" "${CURRENT_TREE_HASH}" "${USE_COLOR}" << 'PYEOF'
 import json
+import os
 import sys
 
-state_file, current_tree_hash, use_color_flag = sys.argv[1:4]
+state_file, manifest_path, current_tree_hash, use_color_flag = sys.argv[1:5]
 use_color = use_color_flag == "1"
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
+required_profiles = ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"]
+if os.path.isfile(manifest_path):
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            required_profiles = json.load(mf).get("required_profiles", required_profiles)
+    except Exception:
+        pass
+
+print(f"Schema Version    : {data.get('schema_version', 1)}")
 print(f"Last State Update : {data.get('last_updated', 'unknown')}")
 print(f"Recorded Commit   : {data.get('commit_sha', 'none')}")
 hash_prefix_len = 16
 print(f"Active Tree Hash  : {current_tree_hash[:hash_prefix_len]}...")
 print("")
-print(f"{'Target OS':<18} | {'Family':<6} | {'Docker':<8} | {'VMware E2E':<10} | {'Hash Match'}")
+print(f"{'Target OS':<13} | {'Profile':<15} | {'Docker':<8} | {'VMware':<8} | {'Rbt':<4} | {'Live':<4} | {'Hash Match'}")
 print("-" * 80)
 
 def color_status(s):
@@ -127,14 +148,19 @@ def color_status(s):
     return f"\033[0;33m{s:<8}\033[0m"
 
 for name, info in data.get("targets", {}).items():
-    d_info = info.get("docker_smoke", {})
-    r_info = info.get("real_host_e2e", {})
-    d_st = d_info.get("status", "PENDING")
-    r_st = r_info.get("status", "PENDING")
-    d_match = d_info.get("code_tree_hash", "") == current_tree_hash
-    r_match = r_info.get("code_tree_hash", "") == current_tree_hash
-    match_str = f"D:{'OK' if d_match else 'STALE'} V:{'OK' if r_match else 'STALE'}"
-    print(f"{name:<18} | {info.get('family', ''):<6} | {color_status(d_st)} | {color_status(r_st)}   | {match_str}")
+    d_profiles = info.get("docker_smoke", {}).get("profiles")
+    r_profiles = info.get("real_host_e2e", {}).get("profiles")
+    for pid in required_profiles:
+        d_info = d_profiles.get(pid, {}) if isinstance(d_profiles, dict) else {}
+        r_info = r_profiles.get(pid, {}) if isinstance(r_profiles, dict) else {}
+        d_st = d_info.get("status", "MISSING" if not isinstance(d_profiles, dict) else "PENDING")
+        r_st = r_info.get("status", "MISSING" if not isinstance(r_profiles, dict) else "PENDING")
+        rbt = "OK" if r_info.get("verify_reboot") is True else "-"
+        live = "OK" if r_info.get("verify_live") is True else "-"
+        d_match = d_info.get("code_tree_hash", "") == current_tree_hash
+        r_match = r_info.get("code_tree_hash", "") == current_tree_hash
+        match_str = f"D:{'OK' if d_match else 'STALE'} V:{'OK' if r_match else 'STALE'}"
+        print(f"{name:<13} | {pid:<15} | {color_status(d_st)} | {color_status(r_st)} | {rbt:<4} | {live:<4} | {match_str}")
 print("=" * 80)
 PYEOF
     echo ""
@@ -153,15 +179,15 @@ fi
 log_info "Evaluating Main Gatekeeper invariant for branch 'main' (Commit: ${COMMIT_SHA:0:8})..."
 display_summary
 
-if verify_all_targets_passed "${COMMIT_SHA}"; then
-    log_success "MAIN BRANCH GATEWAY CLEARED! Both Ubuntu LTS targets passed Docker + VMware E2E for active code tree."
+if verify_all_targets_passed "${COMMIT_SHA}" "${PROFILES_MANIFEST}"; then
+    log_success "MAIN BRANCH GATEWAY CLEARED! All Ubuntu LTS x 4 profiles (8/8) passed Docker + VMware E2E (reboot + live) for active code tree."
     exit "${EXIT_CODE_SUCCESS}"
 else
     echo -e "${COLOR_RED}${COLOR_BOLD}================================================================================${COLOR_RESET}"
     echo -e "${COLOR_RED}${COLOR_BOLD} [GATEKEEPER REJECTION] MAIN BRANCH UPDATE PROHIBITED!                          ${COLOR_RESET}"
-    echo -e "${COLOR_RED} Mandate violation: Both Ubuntu targets (24.04, 26.04) must pass Docker & VMware. ${COLOR_RESET}"
-    echo -e "${COLOR_RED} Run: .agents/scripts/run-docker-matrix.sh --record                             ${COLOR_RESET}"
-    echo -e "${COLOR_RED} Run: .agents/scripts/run-vmware-matrix.sh                                      ${COLOR_RESET}"
+    echo -e "${COLOR_RED} Mandate: 2 Ubuntu LTS x 4 profiles (8/8) must pass Docker & VMware (reboot+live)${COLOR_RESET}"
+    echo -e "${COLOR_RED} Run: .agents/scripts/run-docker-matrix.sh --profiles all --record              ${COLOR_RESET}"
+    echo -e "${COLOR_RED} Run: .agents/scripts/run-vmware-matrix.sh --reclone --profiles all             ${COLOR_RESET}"
     echo -e "${COLOR_RED}${COLOR_BOLD}================================================================================${COLOR_RESET}"
     exit "${EXIT_CODE_GATE_BLOCKED}"
 fi

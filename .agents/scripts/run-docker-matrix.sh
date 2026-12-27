@@ -1,9 +1,9 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/run-docker-matrix.sh
-# Purpose: Execute containerized dry-run & unit tests across the 2 canonical
-#          Ubuntu LTS OS targets (24.04 & 26.04). Records only 'docker_smoke'
-#          tier when --record is set.
+# Purpose: Execute containerized multi-profile dry-run & unit tests across the
+#          2 canonical Ubuntu LTS targets (24.04 & 26.04) x 4 required profiles.
+#          Records per-profile 'docker_smoke' status when --record is set.
 # ==============================================================================
 set -euo pipefail
 
@@ -14,7 +14,9 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/os_matrix_def.sh"
 
 REPO_ROOT="$(get_repo_root)"
+PROFILES_MANIFEST="$(get_matrix_profiles_file)"
 TARGET_CHOICE="all"
+PROFILE_CHOICE="all"
 RECORD=false
 DRY_RUN=false
 
@@ -23,15 +25,18 @@ usage() {
     cat << EOF
 Usage: $0 [OPTIONS]
 
-Run containerized dry-run and unit checks across the 2 canonical Ubuntu LTS targets.
-By default, does NOT modify os-matrix-state.json (avoids merge conflicts in worktrees).
+Run containerized dry-run validation for every selected profile and 1 full unit
+test suite per Ubuntu LTS target.
 
 Options:
-  -t, --target <os_id|all>    Target OS (default: all)
-  -n, --dry-run               Print container commands without executing
-      --record                Record 'docker_smoke' status to os-matrix-state.json
-      --no-record             Run tests without recording state (default)
-  -h, --help                  Show this help message
+  -t, --target <os_id|all>        Target OS (default: all)
+  -p, --profiles <all|id1,id2>    Profiles to validate (default: all required profiles)
+      --profile <id>              Shorthand for single-profile validation
+      --profiles-manifest <path>  Path to matrix-profiles.json (default: .agents/knowledge/matrix-profiles.json)
+  -n, --dry-run                   Print container commands without executing
+      --record                    Record per-profile 'docker_smoke' status to os-matrix-state.json
+      --no-record                 Run tests without recording state (default)
+  -h, --help                      Show this help message
 
 Supported OS Targets (2):
   ubuntu-24.04     -> ubuntu:24.04
@@ -43,11 +48,27 @@ EOF
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -t | --target)
-            if [[ $# -lt 2 ]]; then
+            [[ $# -ge 2 ]] || {
                 log_error "Missing value for $1"
                 usage "${EXIT_CODE_INVALID_ARGS}"
-            fi
+            }
             TARGET_CHOICE="$2"
+            shift 2
+            ;;
+        -p | --profiles | --profile)
+            [[ $# -ge 2 ]] || {
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            }
+            PROFILE_CHOICE="$2"
+            shift 2
+            ;;
+        --profiles-manifest)
+            [[ $# -ge 2 ]] || {
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            }
+            PROFILES_MANIFEST="$2"
             shift 2
             ;;
         -n | --dry-run)
@@ -81,6 +102,11 @@ get_target_image() {
     esac
 }
 
+validate_matrix_profiles_manifest "${PROFILES_MANIFEST}" || log_fatal "Invalid matrix profiles manifest: '${PROFILES_MANIFEST}'."
+
+SELECTED_PROFILES=()
+mapfile -t SELECTED_PROFILES < <(resolve_matrix_profiles "${PROFILES_MANIFEST}" "${PROFILE_CHOICE}")
+
 if [[ "${DRY_RUN}" == false ]] && ! command -v docker > /dev/null 2>&1; then
     log_fatal "Docker is required to run the containerized OS matrix test suite."
 fi
@@ -108,31 +134,42 @@ else
     TARGETS_TO_RUN=("${TARGET_CHOICE}")
 fi
 
-TOTAL_TESTS="${#TARGETS_TO_RUN[@]}"
-PASSED_TESTS=0
-FAILED_TESTS=0
+ABS_MANIFEST="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${PROFILES_MANIFEST}")"
+PROFILE_CSV="$(
+    IFS=,
+    echo "${SELECTED_PROFILES[*]}"
+)"
+TOTAL_RUNS=$((${#TARGETS_TO_RUN[@]} * ${#SELECTED_PROFILES[@]}))
+PASSED_RUNS=0
+FAILED_RUNS=0
 
-log_info "Starting Ubuntu LTS (2-OS) Containerized Smoke & Unit Runner (${TOTAL_TESTS} target(s), record=${RECORD})..."
+log_info "Starting Ubuntu LTS Multi-Profile Docker Smoke Runner (${#TARGETS_TO_RUN[@]} OS x ${#SELECTED_PROFILES[@]} profile(s) = ${TOTAL_RUNS}, record=${RECORD})..."
 
 for target in "${TARGETS_TO_RUN[@]}"; do
     img="$(get_target_image "${target}")"
     if [[ -z "${img}" ]]; then
         log_error "No Docker image mapping configured for target '${target}'."
-        FAILED_TESTS=$((FAILED_TESTS + 1))
+        FAILED_RUNS=$((FAILED_RUNS + ${#SELECTED_PROFILES[@]}))
         continue
     fi
 
     log_info "------------------------------------------------------------"
-    log_info "Target: ${target} [Image: ${img}]"
+    log_info "Target: ${target} | Profiles: ${PROFILE_CSV} | Image: ${img}"
     log_info "------------------------------------------------------------"
 
     if [[ "${DRY_RUN}" == true ]]; then
-        echo "[DRY-RUN] docker run --rm -v \"${REPO_ROOT}:/work:ro\" -w /work \"${img}\" bash -c \"...\""
-        PASSED_TESTS=$((PASSED_TESTS + 1))
+        for pid in "${SELECTED_PROFILES[@]}"; do
+            echo "[DRY-RUN] docker (${target}) profile='${pid}': generate-test-conf.sh --json-stdin && ./setup.sh --dry-run && ./deploy.sh --local --dry-run"
+            PASSED_RUNS=$((PASSED_RUNS + 1))
+        done
+        echo "[DRY-RUN] docker (${target}): tests/run_tests.sh (once per OS, module count >= 15)"
         continue
     fi
 
-    docker_mounts=(-v "${REPO_ROOT}:/work:ro")
+    docker_mounts=(
+        -v "${REPO_ROOT}:/work:ro"
+        -v "${ABS_MANIFEST}:/tmp/matrix-profiles.json:ro"
+    )
     if [[ -f "${REPO_ROOT}/.git" ]]; then
         common_git_dir=""
         common_git_dir="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)"
@@ -141,28 +178,65 @@ for target in "${TARGETS_TO_RUN[@]}"; do
         fi
     fi
 
-    test_cmd="set -euo pipefail; apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq >/dev/null; git -C / config --global --add safe.directory /work; mkdir -p /root/.ssh && echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test' > /root/.ssh/id_ed25519.pub && ./setup.sh --config config/server.conf.example --dry-run && ./deploy.sh --local --config config/server.conf.example --dry-run && rc=0 && { out=\"\$(tests/run_tests.sh)\" || rc=\$?; } && printf '%s\n' \"\${out}\" && [[ \"\${rc}\" -eq 0 ]] && count=\"\$(printf '%s\n' \"\${out}\" | awk '/^Total Test Modules :/ {print \$NF}')\" && [[ -n \"\${count}\" && \"\${count}\" -ge 14 ]]"
+    # shellcheck disable=SC2016
+    test_cmd='
+set -euo pipefail
+apt-get update -qq > /dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git jq > /dev/null
+git -C / config --global --add safe.directory /work
+mkdir -p /root/.ssh
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > /root/.ssh/id_ed25519.pub
+IFS="," read -r -a PROFS <<< "${MATRIX_PROFILE_CSV}"
+for pid in "${PROFS[@]}"; do
+    tmp_conf="/tmp/matrix-${MATRIX_OS_ID}-${pid}.conf"
+    ov_json="$(python3 -c "import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding=\"utf-8\"))[\"profiles\"][sys.argv[2]][\"overrides\"]))" /tmp/matrix-profiles.json "${pid}")"
+    printf "%s" "${ov_json}" | .agents/scripts/generate-test-conf.sh --output "${tmp_conf}" --json-stdin
+    ./setup.sh --config "${tmp_conf}" --dry-run
+    ./deploy.sh --local --config "${tmp_conf}" --dry-run
+    rm -f "${tmp_conf}"
+    echo "PROFILE_DRYRUN_PASS:${pid}"
+done
+rc=0
+out="$(tests/run_tests.sh)" || rc=$?
+printf "%s\n" "${out}"
+if [[ "${rc}" -ne 0 ]]; then
+    exit "${rc}"
+fi
+count="$(printf "%s\n" "${out}" | awk "/^Total Test Modules :/ {print \$NF}")"
+if [[ -z "${count}" || "${count}" -lt 15 ]]; then
+    echo "ERROR: Expected >= 15 test modules executed, got ${count:-0}." >&2
+    exit 1
+fi
+'
 
-    if docker run --rm "${docker_mounts[@]}" -w /work "${img}" bash -c "${test_cmd}"; then
-        log_success "Target ${target} (${img}) PASSED docker_smoke validation!"
-        PASSED_TESTS=$((PASSED_TESTS + 1))
-        if [[ "${RECORD}" == true ]]; then
-            update_os_test_status "${target}" "PASS" "${CURRENT_COMMIT}" "Docker smoke dry-run & tests passed in ${img}" "docker" "docker-runner"
-        fi
+    if docker run --rm \
+        "${docker_mounts[@]}" \
+        -e "MATRIX_OS_ID=${target}" \
+        -e "MATRIX_PROFILE_CSV=${PROFILE_CSV}" \
+        -w /work "${img}" bash -c "${test_cmd}"; then
+        for pid in "${SELECTED_PROFILES[@]}"; do
+            log_success "Target ${target} profile '${pid}' (${img}) PASSED docker_smoke validation!"
+            PASSED_RUNS=$((PASSED_RUNS + 1))
+            if [[ "${RECORD}" == true ]]; then
+                update_os_profile_status "${target}" "${pid}" "PASS" "${CURRENT_COMMIT}" "Docker smoke dry-run & unit tests passed in ${img}" "docker" "docker-runner" "false" "false" "${PROFILES_MANIFEST}"
+            fi
+        done
     else
-        log_error "Target ${target} (${img}) FAILED docker_smoke validation!"
-        FAILED_TESTS=$((FAILED_TESTS + 1))
-        if [[ "${RECORD}" == true ]]; then
-            update_os_test_status "${target}" "FAIL" "${CURRENT_COMMIT}" "Docker smoke dry-run & tests failed in ${img}" "docker" "docker-runner"
-        fi
+        for pid in "${SELECTED_PROFILES[@]}"; do
+            log_error "Target ${target} profile '${pid}' (${img}) FAILED docker_smoke validation!"
+            FAILED_RUNS=$((FAILED_RUNS + 1))
+            if [[ "${RECORD}" == true ]]; then
+                update_os_profile_status "${target}" "${pid}" "FAIL" "${CURRENT_COMMIT}" "Docker smoke dry-run or unit tests failed in ${img}" "docker" "docker-runner" "false" "false" "${PROFILES_MANIFEST}"
+            fi
+        done
     fi
 done
 
 log_info "============================================================"
-log_info "Docker Matrix Summary: Total=${TOTAL_TESTS}, Passed=${PASSED_TESTS}, Failed=${FAILED_TESTS}"
+log_info "Docker Matrix Summary: Total=${TOTAL_RUNS}, Passed=${PASSED_RUNS}, Failed=${FAILED_RUNS}"
 log_info "============================================================"
 
-if [[ "${FAILED_TESTS}" -gt 0 ]]; then
+if [[ "${FAILED_RUNS}" -gt 0 ]]; then
     exit "${EXIT_CODE_ERROR}"
 else
     exit "${EXIT_CODE_SUCCESS}"
