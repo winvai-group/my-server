@@ -3,7 +3,7 @@ Provide a concise explanation of the changes introduced in this pull request and
 
 ## Target Branch & Type of Change
 - [ ] **Integration PR (`worktree/*` -> `develop`)** — Squash & Merge, auto-delete source branch
-- [ ] **Release Promotion PR (`develop` -> `main`)** — Merge Commit, requires 2/2 Docker + 2/2 VMware Gatekeeper PASS
+- [ ] **Release Promotion PR (`develop` -> `main`)** — Merge Commit, requires 8/8 Docker + 8/8 VMware (2 OS × 4 profiles, reboot + live) Gatekeeper PASS
 - [ ] **Hotfix PR (`hotfix/*` -> `main`)** — Requires full verification and backport PR into `develop`
 
 ### Change Category

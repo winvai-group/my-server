@@ -8,7 +8,7 @@ SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hoo
 
 .PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
         audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr promote-main \
-        matrix matrix-dry-run vmware-matrix vmware-dry-run \
+        matrix matrix-dry-run matrix-profiles export-profiles vmware-matrix vmware-dry-run \
         vmware-cd cd cd-dry-run verify-live verify-live-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
@@ -70,17 +70,25 @@ trivy: ## Run Trivy filesystem, misconfiguration, and secret scan (fail-closed)
 	trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .
 
 ##@ OS Matrix & Release Governance
-matrix: ## Run containerized Ubuntu 24.04 & 26.04 matrix validation
-	.agents/scripts/run-docker-matrix.sh
+PROFILES ?= all
 
-matrix-dry-run: ## Preview containerized Ubuntu 24.04 & 26.04 matrix commands without executing
-	.agents/scripts/run-docker-matrix.sh --dry-run
+matrix: ## Run containerized Ubuntu 24.04 & 26.04 x 4-profile matrix validation (PROFILES=all|list)
+	.agents/scripts/run-docker-matrix.sh --profiles "$(PROFILES)"
 
-vmware-matrix: ## Run sequential Ubuntu 24.04 & 26.04 VMware E2E verification (1 VM at a time)
-	.agents/scripts/run-vmware-matrix.sh --reclone
+matrix-dry-run: ## Preview containerized Ubuntu 24.04 & 26.04 x 4-profile matrix commands without executing
+	.agents/scripts/run-docker-matrix.sh --profiles "$(PROFILES)" --dry-run
 
-vmware-dry-run: ## Preview sequential Ubuntu 24.04 & 26.04 VMware orchestration without booting VMs
-	.agents/scripts/run-vmware-matrix.sh --dry-run
+matrix-profiles: ## Strictly validate .agents/knowledge/matrix-profiles.json (fail-closed)
+	bash -c 'source .agents/scripts/lib/os_matrix_def.sh && validate_matrix_profiles_manifest'
+
+export-profiles: ## Export git-ignored local config/profiles/*.conf (mode 0600; optional PROFILES=..., TARGET=...)
+	.agents/scripts/generate-profile-confs.sh --profiles "$(PROFILES)"
+
+vmware-matrix: ## Run sequential Ubuntu 24.04 & 26.04 x 4-profile VMware E2E (1 VM at a time, reboot + live)
+	.agents/scripts/run-vmware-matrix.sh --reclone --profiles "$(PROFILES)" --verify-reboot --verify-live
+
+vmware-dry-run: ## Preview sequential Ubuntu 24.04 & 26.04 x 4-profile VMware orchestration without booting VMs
+	.agents/scripts/run-vmware-matrix.sh --profiles "$(PROFILES)" --verify-reboot --verify-live --dry-run
 
 vmware-cd: ## Deploy verified release to Content Delivery VMware clone
 	.agents/scripts/run-vmware-matrix.sh --cd

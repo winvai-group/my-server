@@ -14,6 +14,7 @@ source "${SCRIPT_DIR}/lib/os_matrix_def.sh"
 
 REPO_ROOT="$(get_repo_root)"
 TARGET_OS=""
+PROFILE_ID=""
 RECORD_STATUS=""
 RECORD_DETAILS=""
 VERIFICATION_TIER="real"
@@ -26,6 +27,7 @@ Usage: $0 [OPTIONS]
 
 Options:
   -t, --target <os_id>      Specific OS target to test or record (or 'all')
+  -p, --profile <id>        Profile ID for schema v2 manual FAIL/PENDING record
   -r, --record <status>     Record test status manually: FAIL or PENDING (PASS forbidden; runner-only)
       --tier <docker|real>  Verification tier to record (default: real)
   -d, --details <text>      Optional test notes or execution summary
@@ -47,6 +49,14 @@ while [[ $# -gt 0 ]]; do
                 usage "${EXIT_CODE_INVALID_ARGS}"
             fi
             TARGET_OS="$2"
+            shift 2
+            ;;
+        -p | --profile)
+            if [[ $# -lt 2 ]]; then
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            PROFILE_ID="$2"
             shift 2
             ;;
         -r | --record)
@@ -105,16 +115,19 @@ if [[ -n "${TARGET_OS}" && -n "${RECORD_STATUS}" ]]; then
     if [[ "${RECORD_STATUS}" == "PASS" ]]; then
         log_fatal "Manual '--record PASS' is FORBIDDEN (P0-1 fail-closed integrity invariant). PASS attestations must be produced exclusively by verified runners (run-docker-matrix.sh / run-vmware-matrix.sh / CI workflow attestation)."
     fi
+    if [[ -z "${PROFILE_ID}" ]]; then
+        log_fatal "Schema v2 requires '--profile <id>' when recording status '${RECORD_STATUS}'."
+    fi
     if [[ "${TARGET_OS}" == "all" ]]; then
         for t in "${REQUIRED_OS_TARGETS[@]}"; do
-            log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${t}"
-            update_os_test_status "${t}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
+            log_info "Recording [${VERIFICATION_TIER}] profile '${PROFILE_ID}' status '${RECORD_STATUS}' for target: ${t}"
+            update_os_profile_status "${t}" "${PROFILE_ID}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual" "false" "false"
         done
-        log_success "Updated all 2 Ubuntu OS targets [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
+        log_success "Updated all 2 Ubuntu OS targets [${VERIFICATION_TIER}:${PROFILE_ID}] to status: ${RECORD_STATUS}"
     else
-        log_info "Recording [${VERIFICATION_TIER}] status '${RECORD_STATUS}' for target: ${TARGET_OS}"
-        update_os_test_status "${TARGET_OS}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual"
-        log_success "Updated target ${TARGET_OS} [${VERIFICATION_TIER}] to status: ${RECORD_STATUS}"
+        log_info "Recording [${VERIFICATION_TIER}] profile '${PROFILE_ID}' status '${RECORD_STATUS}' for target: ${TARGET_OS}"
+        update_os_profile_status "${TARGET_OS}" "${PROFILE_ID}" "${RECORD_STATUS}" "${CURRENT_COMMIT}" "${RECORD_DETAILS}" "${VERIFICATION_TIER}" "manual" "false" "false"
+        log_success "Updated target ${TARGET_OS} [${VERIFICATION_TIER}:${PROFILE_ID}] to status: ${RECORD_STATUS}"
     fi
     exit "${EXIT_CODE_SUCCESS}"
 fi

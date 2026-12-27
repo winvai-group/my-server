@@ -12,7 +12,7 @@ description: >-
 
 - **Long-lived branches**: Only `develop` (integration / release candidate) and `main` (immutable production).
 - **Short-lived worktree branches**: Created from `origin/develop`, merged via **Squash & Merge** PR into `develop`, auto-deleted on GitHub, and pruned locally via `make worktree-prune` (`.agents/scripts/worktree-cleanup.sh --prune`).
-- **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) pass both `docker_smoke` and `real_host_e2e` for the active `code_tree_hash`.
+- **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) × all **4 required profiles** (`standalone-web`, `supabase-stack`, `vpn-gateway`, `vpn-nftables`) pass both `docker_smoke` (8/8) and `real_host_e2e` (8/8, with `verify_reboot=true` and `verify_live=true`) for the active `code_tree_hash`.
 
 ---
 
@@ -59,7 +59,7 @@ All `dev-workflow.sh` subcommands support `--dry-run` for safe command preview.
    # .agents/scripts/dev-workflow.sh release-pr --bump minor --snapshot-revert
    # .agents/scripts/dev-workflow.sh release-pr --bump patch --reuse-valid-matrix
    ```
-   This checks for branch collisions (fail-closed), runs `check`, `.agents/scripts/run-docker-matrix.sh --record`, `.agents/scripts/run-vmware-matrix.sh --reclone --verify-reboot --verify-live`, pre-bump `gatekeeper-main.sh --branch main`, creates `chore/release-v<NEW_VER>` directly from `origin/develop` (leaving local `develop` untouched), commits `os-matrix-state.json` (if modified) and `.agents/scripts/release-version.sh --bump <type>` (`VERSION` + `CHANGELOG.md` only), verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes `chore/release-v<NEW_VER>` (no force), and opens PR `chore/release-v<NEW_VER> -> develop`.
+   This checks for branch collisions (fail-closed), runs `check`, `.agents/scripts/run-docker-matrix.sh --profiles all --record`, `.agents/scripts/run-vmware-matrix.sh --reclone --profiles all --verify-reboot --verify-live`, pre-bump `gatekeeper-main.sh --branch main`, creates `chore/release-v<NEW_VER>` directly from `origin/develop` (leaving local `develop` untouched), commits `os-matrix-state.json` (if modified) and `.agents/scripts/release-version.sh --bump <type>` (`VERSION` + `CHANGELOG.md` only), verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes `chore/release-v<NEW_VER>` (no force), and opens PR `chore/release-v<NEW_VER> -> develop`.
 2. Wait for green CI and **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`.
 3. Pull `develop` and open the Release PR `develop -> main` (zero VM/Docker rebuilds):
    ```bash

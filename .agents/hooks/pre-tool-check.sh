@@ -60,6 +60,7 @@ def is_protected_write_path(path):
     np = norm_path(path)
     protected_markers = (
         ".agents/knowledge/os-matrix-state.json",
+        ".agents/knowledge/matrix-profiles.json",
         "/.agents/hooks/",
         "/.agents/rules/",
     )
@@ -72,7 +73,7 @@ def is_sensitive_read_path(path):
     np = norm_path(path)
     base = os.path.basename(np)
     # Private config/*.conf files (allow *.example templates)
-    if re.search(r"(^|/)config/[^/]+\.conf$", np):
+    if re.search(r"(^|/)config/(.+/)?[^/]+\.conf$", np):
         return True
     if base == "hosts.yml":
         return True
@@ -124,7 +125,7 @@ BLOCKED_PATTERNS = [
     (r"--no-verify\b", "--no-verify hook bypass is prohibited."),
     (r"\bgh\s+pr\s+merge\b", "Automated 'gh pr merge' is prohibited; PR merges require human review."),
     (r"\brm\b[^;&|\n]*os-matrix-state\.json\b", "Deleting os-matrix-state.json is prohibited."),
-    (r"\b(cat|grep|egrep|fgrep|rg|head|tail|less|more|awk|sed|python3?)\b[^;&|\n]*(hosts\.yml|\bconfig/[^/\s'\"]*\.conf(\s|$|['\";|&]))", "Direct inspection of private config/*.conf or hosts.yml is prohibited."),
+    (r"\b(cat|grep|egrep|fgrep|rg|head|tail|less|more|awk|sed|python3?)\b[^;&|\n]*(hosts\.yml|\bconfig/([^\s'\"]*/)?[^/\s'\"]*\.conf(\s|$|['\";|&]))", "Direct inspection of private config/*.conf or hosts.yml is prohibited."),
     (r"\bgh\s+auth\s+token\b", "Printing 'gh auth token' is strictly prohibited (Rule 09)."),
 ]
 

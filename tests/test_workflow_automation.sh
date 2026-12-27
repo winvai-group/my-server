@@ -166,7 +166,7 @@ test_dev_workflow_cli_and_dry_run() {
     rc=0
     out="$("${wf_script}" release-pr --bump patch --reuse-valid-matrix --snapshot-revert --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "dev-workflow.sh release-pr --dry-run exits 0"
-    assert_match "run-docker-matrix\.sh --record" "${out}" "release-pr --dry-run previews docker matrix"
+    assert_match "run-docker-matrix\.sh --profiles all --record" "${out}" "release-pr --dry-run previews docker matrix"
     assert_match "run-vmware-matrix\.sh --snapshot-revert" "${out}" "release-pr --dry-run respects --snapshot-revert"
     assert_match "release-version\.sh --bump patch" "${out}" "release-pr --dry-run previews release-version.sh bump"
     assert_match "chore/release-v" "${out}" "release-pr --dry-run previews chore/release-v branch"

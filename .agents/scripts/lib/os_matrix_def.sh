@@ -1,8 +1,9 @@
 #!/bin/bash
 # ==============================================================================
 # .agents/scripts/lib/os_matrix_def.sh
-# Purpose: Canonical Ubuntu LTS (24.04 & 26.04) test matrix definitions, content
-#          tree hashing, and dual-tier (docker_smoke + real_host_e2e) state verification.
+# Purpose: Canonical Ubuntu LTS (24.04 & 26.04) x 4-profile test matrix
+#          definitions, secret-free manifest validation, content tree hashing,
+#          and schema v2 dual-tier (docker_smoke + real_host_e2e) verification.
 # ==============================================================================
 # shellcheck disable=SC2034,SC2317
 
@@ -22,10 +23,241 @@ readonly REQUIRED_OS_TARGETS=(
     "ubuntu-26.04"
 )
 
+# Canonical list of 4 required deployment profiles per OS (2 x 4 = 8 runs)
+readonly REQUIRED_MATRIX_PROFILES=(
+    "standalone-web"
+    "supabase-stack"
+    "vpn-gateway"
+    "vpn-nftables"
+)
+
 get_matrix_state_file() {
     local repo_root
     repo_root="$(get_repo_root)"
     echo "${repo_root}/.agents/knowledge/os-matrix-state.json"
+}
+
+get_matrix_profiles_file() {
+    local repo_root
+    repo_root="$(get_repo_root)"
+    echo "${MATRIX_PROFILES_MANIFEST:-${repo_root}/.agents/knowledge/matrix-profiles.json}"
+}
+
+validate_matrix_profiles_manifest() {
+    local manifest_path="${1:-}"
+    local repo_root
+    repo_root="$(get_repo_root)"
+    if [[ -z "${manifest_path}" ]]; then
+        manifest_path="$(get_matrix_profiles_file)"
+    fi
+    local template_path="${repo_root}/config/server.conf.example"
+
+    if [[ ! -f "${manifest_path}" ]]; then
+        log_error "Matrix profiles manifest not found: '${manifest_path}' (fail-closed)."
+        return 1
+    fi
+    if [[ ! -f "${template_path}" ]]; then
+        log_error "Configuration template not found: '${template_path}' (fail-closed)."
+        return 1
+    fi
+
+    python3 - "${manifest_path}" "${template_path}" << 'PYEOF'
+import json
+import re
+import sys
+
+manifest_path, template_path = sys.argv[1:3]
+
+REQUIRED_PROFILES = [
+    "standalone-web",
+    "supabase-stack",
+    "vpn-gateway",
+    "vpn-nftables",
+]
+
+FORBIDDEN_KEYS = {
+    "EXECUTION_MODE",
+    "SERVER_IP",
+    "SSH_PORT",
+    "INITIAL_SSH_PORT",
+    "SSH_USER",
+    "INITIAL_USER",
+    "INITIAL_AUTH_METHOD",
+    "INITIAL_SSH_KEY_PATH",
+    "INITIAL_PASSWORD",
+    "INITIAL_PRIVILEGE_ESCALATION",
+    "SUDO_PASSWORD",
+    "SSH_EXTRA_OPTS",
+    "TARGET_ADMIN_USER",
+    "TARGET_ADMIN_PASSWORD_HASH",
+    "TARGET_ADMIN_SSH_PUBKEY",
+    "TARGET_ADMIN_SSH_PUBKEY_FILE",
+    "TARGET_SSH_PORT",
+    "TARGET_HOSTNAME",
+    "PRIMARY_DOMAIN",
+    "ADDITIONAL_DOMAINS",
+    "RESTIC_REPOSITORY",
+}
+
+ENUM_RULES = {
+    "ALLOW_PASSWORDLESS_SUDO": {"true", "false"},
+    "ENABLE_HOST_NGINX": {"true", "false"},
+    "ENABLE_IP_FORWARDING": {"true", "false"},
+    "PROTECT_UFW_APT_PIN": {"true", "false"},
+    "SSH_ALLOW_TCP_FORWARDING": {"no", "local", "yes"},
+    "RP_FILTER_MODE": {"strict", "loose", "auto"},
+    "FAIL2BAN_BANACTION": {"ufw", "nftables-multiport", "iptables-multiport"},
+    "FAIL2BAN_ENABLE_NGINX_JAILS": {"auto", "true", "false"},
+}
+
+def load_template_keys(path):
+    keys = set()
+    pat = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=.*$")
+    with open(path, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = pat.match(line)
+            if m:
+                keys.add(m.group(1))
+    return keys
+
+try:
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+except Exception as exc:
+    sys.stderr.write(f"ERROR: Invalid JSON in matrix profiles manifest '{manifest_path}': {exc}\n")
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    sys.stderr.write("ERROR: Matrix profiles manifest must be a JSON object.\n")
+    sys.exit(1)
+
+if data.get("schema_version") != 1:
+    sys.stderr.write(f"ERROR: Unsupported manifest schema_version: {data.get('schema_version')!r} (expected 1).\n")
+    sys.exit(1)
+
+req = data.get("required_profiles")
+if not isinstance(req, list) or not req:
+    sys.stderr.write("ERROR: Manifest 'required_profiles' must be a non-empty list.\n")
+    sys.exit(1)
+
+if len(req) != len(set(req)) or set(req) != set(REQUIRED_PROFILES):
+    sys.stderr.write(
+        f"ERROR: Manifest 'required_profiles' must exactly match canonical set {REQUIRED_PROFILES} "
+        f"(got {req}).\n"
+    )
+    sys.exit(1)
+
+profiles = data.get("profiles")
+if not isinstance(profiles, dict):
+    sys.stderr.write("ERROR: Manifest 'profiles' must be a JSON object.\n")
+    sys.exit(1)
+
+for pid in REQUIRED_PROFILES:
+    if pid not in profiles:
+        sys.stderr.write(f"ERROR: Missing required profile definition '{pid}' in manifest.\n")
+        sys.exit(1)
+
+known_keys = load_template_keys(template_path)
+if not known_keys:
+    sys.stderr.write(f"ERROR: No template keys parsed from '{template_path}'.\n")
+    sys.exit(1)
+
+for pid, p_obj in profiles.items():
+    if not isinstance(pid, str) or not re.match(r"^[a-z0-9-]+$", pid):
+        sys.stderr.write(f"ERROR: Invalid profile ID '{pid}'. Allowed: [a-z0-9-].\n")
+        sys.exit(1)
+    if not isinstance(p_obj, dict):
+        sys.stderr.write(f"ERROR: Profile '{pid}' must be a JSON object.\n")
+        sys.exit(1)
+    overrides = p_obj.get("overrides")
+    if not isinstance(overrides, dict):
+        sys.stderr.write(f"ERROR: Profile '{pid}' must contain an 'overrides' object.\n")
+        sys.exit(1)
+    for k, v in overrides.items():
+        if k in FORBIDDEN_KEYS:
+            sys.stderr.write(f"ERROR: Forbidden secret/environment key '{k}' in profile '{pid}'.\n")
+            sys.exit(1)
+        if k not in known_keys:
+            sys.stderr.write(f"ERROR: Unknown configuration key '{k}' in profile '{pid}' (not in server.conf.example).\n")
+            sys.exit(1)
+        if not isinstance(v, str):
+            sys.stderr.write(f"ERROR: Override value for '{k}' in profile '{pid}' must be a string (got {type(v).__name__}).\n")
+            sys.exit(1)
+        if any(ch in v for ch in ("\n", "\r", "\0")):
+            sys.stderr.write(f"ERROR: Control character/newline in value for '{k}' in profile '{pid}'.\n")
+            sys.exit(1)
+        if k in ENUM_RULES and v not in ENUM_RULES[k]:
+            allowed = ", ".join(sorted(ENUM_RULES[k]))
+            sys.stderr.write(f"ERROR: Invalid value '{v}' for '{k}' in profile '{pid}' (allowed: {allowed}).\n")
+            sys.exit(1)
+
+sys.exit(0)
+PYEOF
+}
+
+resolve_matrix_profiles() {
+    local manifest_path="$1"
+    local choice="${2:-all}"
+
+    validate_matrix_profiles_manifest "${manifest_path}" || return 1
+
+    python3 - "${manifest_path}" "${choice}" << 'PYEOF'
+import json
+import sys
+
+manifest_path, choice = sys.argv[1:3]
+with open(manifest_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+req = data["required_profiles"]
+profiles = data["profiles"]
+
+if choice == "all":
+    selected = req
+else:
+    raw = [x.strip() for x in choice.split(",") if x.strip()]
+    if not raw:
+        sys.stderr.write("ERROR: Empty profile selection.\n")
+        sys.exit(1)
+    seen = set()
+    selected = []
+    for pid in raw:
+        if pid not in profiles:
+            sys.stderr.write(f"ERROR: Unknown profile '{pid}' (available: {', '.join(profiles.keys())}).\n")
+            sys.exit(1)
+        if pid not in seen:
+            seen.add(pid)
+            selected.append(pid)
+
+for pid in selected:
+    print(pid)
+PYEOF
+}
+
+get_matrix_profile_overrides_json() {
+    local manifest_path="$1"
+    local profile_id="$2"
+
+    validate_matrix_profiles_manifest "${manifest_path}" || return 1
+
+    python3 - "${manifest_path}" "${profile_id}" << 'PYEOF'
+import json
+import sys
+
+manifest_path, profile_id = sys.argv[1:3]
+with open(manifest_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+p = data.get("profiles", {}).get(profile_id)
+if p is None:
+    sys.stderr.write(f"ERROR: Profile '{profile_id}' not found in '{manifest_path}'.\n")
+    sys.exit(1)
+
+print(json.dumps(p.get("overrides", {})))
+PYEOF
 }
 
 compute_code_tree_hash() {
@@ -49,6 +281,7 @@ file_targets = [
     "setup.sh",
     "config/server.conf.example",
     "Makefile",
+    ".agents/knowledge/matrix-profiles.json",
 ]
 dir_targets = [
     "lib",
@@ -161,6 +394,7 @@ init_matrix_state_if_missing() {
         now_utc="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
         cat << EOF > "${state_file}"
 {
+  "schema_version": 2,
   "last_updated": "${now_utc}",
   "commit_sha": "",
   "code_tree_hash": "",
@@ -168,14 +402,14 @@ init_matrix_state_if_missing() {
     "ubuntu-24.04": {
       "family": "debian",
       "notes": "Ubuntu 24.04 LTS (systemd socket activation, missing rsyslog)",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
+      "docker_smoke": { "tested": false, "status": "PENDING", "code_tree_hash": "", "commit_sha": "", "attested_by": "", "profiles": {} },
+      "real_host_e2e": { "tested": false, "status": "PENDING", "code_tree_hash": "", "commit_sha": "", "attested_by": "", "profiles": {} }
     },
     "ubuntu-26.04": {
       "family": "debian",
       "notes": "Ubuntu 26.04 LTS",
-      "docker_smoke": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" },
-      "real_host_e2e": { "tested": false, "status": "PENDING", "last_run": null, "code_tree_hash": "", "details": "" }
+      "docker_smoke": { "tested": false, "status": "PENDING", "code_tree_hash": "", "commit_sha": "", "attested_by": "", "profiles": {} },
+      "real_host_e2e": { "tested": false, "status": "PENDING", "code_tree_hash": "", "commit_sha": "", "attested_by": "", "profiles": {} }
     }
   }
 }
@@ -183,20 +417,29 @@ EOF
     fi
 }
 
-update_os_test_status() {
+update_os_profile_status() {
     local target="$1"
-    local status="$2" # PASS or FAIL
-    local commit_sha="$3"
-    local details="${4:-}"
-    local tier="${5:-real}" # docker or real
-    local source_tag="${6:-runner}"
+    local profile_id="$2"
+    local status="$3" # PASS, FAIL, or PENDING
+    local commit_sha="$4"
+    local details="${5:-}"
+    local tier="${6:-real}" # docker or real
+    local source_tag="${7:-runner}"
+    local verify_reboot="${8:-false}"
+    local verify_live="${9:-false}"
+    local manifest_path="${10:-}"
 
     if [[ "${status}" != "PASS" && "${status}" != "FAIL" && "${status}" != "PENDING" ]]; then
         log_fatal "Invalid matrix status '${status}'. Expected PASS, FAIL, or PENDING."
     fi
-
     if [[ "${status}" == "PASS" && "${source_tag}" == "manual" ]]; then
         log_fatal "Self-attested manual PASS records are forbidden (P0-1). PASS must be attested by a verified runner."
+    fi
+    if [[ "${verify_reboot}" != "true" && "${verify_reboot}" != "false" ]]; then
+        log_fatal "Invalid verify_reboot flag '${verify_reboot}' (expected 'true' or 'false')."
+    fi
+    if [[ "${verify_live}" != "true" && "${verify_live}" != "false" ]]; then
+        log_fatal "Invalid verify_live flag '${verify_live}' (expected 'true' or 'false')."
     fi
 
     local tier_key=""
@@ -205,6 +448,11 @@ update_os_test_status() {
         real | real_host_e2e) tier_key="real_host_e2e" ;;
         *) log_fatal "Invalid verification tier '${tier}'. Expected 'docker' or 'real'." ;;
     esac
+
+    if [[ -z "${manifest_path}" ]]; then
+        manifest_path="$(get_matrix_profiles_file)"
+    fi
+    validate_matrix_profiles_manifest "${manifest_path}" || log_fatal "Manifest validation failed (fail-closed)."
 
     init_matrix_state_if_missing
     local repo_root
@@ -221,17 +469,42 @@ update_os_test_status() {
         tree_hash="$(compute_code_tree_hash "${repo_root}")"
     fi
 
-    python3 - "${state_file}" "${target}" "${status}" "${commit_sha}" "${details}" "${tier_key}" "${tree_hash}" "${source_tag}" << 'PYEOF'
+    python3 - "${state_file}" "${manifest_path}" "${target}" "${profile_id}" "${status}" "${commit_sha}" "${details}" "${tier_key}" "${tree_hash}" "${source_tag}" "${verify_reboot}" "${verify_live}" << 'PYEOF'
 import datetime
 import json
 import sys
 
-state_file, target, status, commit_sha, details, tier_key, tree_hash, source_tag = sys.argv[1:9]
+(
+    state_file,
+    manifest_path,
+    target,
+    profile_id,
+    status,
+    commit_sha,
+    details,
+    tier_key,
+    tree_hash,
+    source_tag,
+    verify_reboot_str,
+    verify_live_str,
+) = sys.argv[1:]
+
+verify_reboot = verify_reboot_str == "true"
+verify_live = verify_live_str == "true"
+allowed_attestors = {"docker-runner", "vmware-runner", "ci-runner"}
+
+with open(manifest_path, "r", encoding="utf-8") as f:
+    manifest = json.load(f)
+required_profiles = manifest["required_profiles"]
+if profile_id not in manifest["profiles"]:
+    sys.stderr.write(f"ERROR: Unknown profile '{profile_id}' in manifest.\n")
+    sys.exit(1)
 
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
 now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+data["schema_version"] = 2
 data["commit_sha"] = commit_sha
 data["code_tree_hash"] = tree_hash
 data["last_updated"] = now_utc
@@ -243,14 +516,51 @@ if target not in targets:
 
 entry = targets[target]
 tier_obj = entry.setdefault(tier_key, {})
-tier_obj["tested"] = status == "PASS"
-tier_obj["status"] = status
+profiles_map = tier_obj.get("profiles")
+if not isinstance(profiles_map, dict):
+    profiles_map = {}
+tier_obj["profiles"] = profiles_map
+
+rec = {
+    "tested": status == "PASS",
+    "status": status,
+    "last_run": now_utc,
+    "commit_sha": commit_sha,
+    "code_tree_hash": tree_hash,
+    "attested_by": source_tag,
+    "details": details,
+}
+if tier_key == "real_host_e2e":
+    rec["verify_reboot"] = verify_reboot
+    rec["verify_live"] = verify_live
+profiles_map[profile_id] = rec
+
+# Recompute aggregate tier strictly from all required profiles (fail-closed)
+all_pass = True
+any_fail = False
+for pid in required_profiles:
+    p_rec = profiles_map.get(pid, {})
+    p_status = p_rec.get("status", "PENDING")
+    if p_status == "FAIL":
+        any_fail = True
+    if (
+        p_status != "PASS"
+        or p_rec.get("tested") is not True
+        or p_rec.get("attested_by") not in allowed_attestors
+        or p_rec.get("code_tree_hash") != tree_hash
+        or (
+            tier_key == "real_host_e2e"
+            and (p_rec.get("verify_reboot") is not True or p_rec.get("verify_live") is not True)
+        )
+    ):
+        all_pass = False
+
+tier_obj["tested"] = all_pass
+tier_obj["status"] = "PASS" if all_pass else ("FAIL" if any_fail else "PENDING")
 tier_obj["last_run"] = now_utc
 tier_obj["commit_sha"] = commit_sha
 tier_obj["code_tree_hash"] = tree_hash
 tier_obj["attested_by"] = source_tag
-if details:
-    tier_obj["details"] = details
 
 with open(state_file, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
@@ -258,8 +568,30 @@ with open(state_file, "w", encoding="utf-8") as f:
 PYEOF
 }
 
+update_os_test_status() {
+    local target="$1"
+    local status="$2" # PASS or FAIL
+    local commit_sha="$3"
+    local details="${4:-}"
+    local tier="${5:-real}" # docker or real
+    local source_tag="${6:-runner}"
+
+    if [[ "${status}" == "PASS" && "${source_tag}" == "manual" ]]; then
+        log_fatal "Self-attested manual PASS records are forbidden (P0-1). PASS must be attested by a verified runner."
+    fi
+    log_fatal "Aggregate update_os_test_status is disabled under schema v2. Use update_os_profile_status <target> <profile_id> ... instead."
+}
+
 verify_all_targets_passed() {
     local expected_commit="${1:-}"
+    local manifest_path="${2:-}"
+    if [[ -z "${manifest_path}" ]]; then
+        manifest_path="$(get_matrix_profiles_file)"
+    fi
+    if ! validate_matrix_profiles_manifest "${manifest_path}"; then
+        return 1
+    fi
+
     init_matrix_state_if_missing
     local repo_root
     repo_root="$(get_repo_root)"
@@ -275,18 +607,19 @@ verify_all_targets_passed() {
         current_tree_hash="$(compute_code_tree_hash "${repo_root}")"
     fi
 
-    python3 - "${state_file}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
+    python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
 import json
 import subprocess
 import sys
 
-state_file, expected_commit, current_tree_hash, repo_root = sys.argv[1:5]
+state_file, manifest_path, expected_commit, current_tree_hash, repo_root = sys.argv[1:6]
 
 CODE_TREE_PATHS = [
     "deploy.sh",
     "setup.sh",
     "config/server.conf.example",
     "Makefile",
+    ".agents/knowledge/matrix-profiles.json",
     "lib",
     "templates",
     ".github/workflows",
@@ -295,10 +628,14 @@ CODE_TREE_PATHS = [
     "tests",
 ]
 
+with open(manifest_path, "r", encoding="utf-8") as f:
+    manifest = json.load(f)
+required_profiles = manifest["required_profiles"]
+
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
-required = [
+required_os = [
     "ubuntu-24.04",
     "ubuntu-26.04",
 ]
@@ -338,6 +675,7 @@ def commit_matches_expected(recorded_sha):
 recorded_commit = data.get("commit_sha", "")
 rec_ok, rec_reason = commit_matches_expected(recorded_commit)
 commit_mismatch = not rec_ok
+total_expected = len(required_os) * len(required_profiles)
 
 targets = data.get("targets", {})
 docker_ok = []
@@ -347,53 +685,71 @@ real_bad = []
 stale_targets = []
 unverified_targets = []
 tier_commit_mismatches = []
+missing_profiles = []
+missing_flags = []
 
-def eval_tier(name, tier_name, info):
-    status = info.get("status", "PENDING")
-    tested = info.get("tested", False)
-    t_hash = info.get("code_tree_hash", "")
-    t_attested = info.get("attested_by", "")
-    t_commit = info.get("commit_sha", "")
+def eval_profile(os_name, tier_name, pid, p_info):
+    label = f"{os_name}:{pid}"
+    status = p_info.get("status", "PENDING")
+    tested = p_info.get("tested", False)
+    t_hash = p_info.get("code_tree_hash", "")
+    t_attested = p_info.get("attested_by", "")
+    t_commit = p_info.get("commit_sha", "")
 
     if status != "PASS" or tested is not True:
-        return False, f"{name}({status})"
+        return False, f"{label}({status})"
     if t_attested not in allowed_attestors:
-        unverified_targets.append(f"{name}:{tier_name}({t_attested or 'missing'})")
-        return False, f"{name}(UNVERIFIED_ATTESTOR)"
+        unverified_targets.append(f"{label}:{tier_name}({t_attested or 'missing'})")
+        return False, f"{label}(UNVERIFIED_ATTESTOR)"
     t_ok, t_reason = commit_matches_expected(t_commit)
     if not t_ok:
-        tier_commit_mismatches.append(f"{name}:{tier_name}({t_reason})")
-        return False, f"{name}(COMMIT_MISMATCH)"
+        tier_commit_mismatches.append(f"{label}:{tier_name}({t_reason})")
+        return False, f"{label}(COMMIT_MISMATCH)"
     if t_hash != current_tree_hash:
-        stale_targets.append(f"{name}:{tier_name}")
-        return False, f"{name}(STALE_HASH)"
-    return True, name
+        stale_targets.append(f"{label}:{tier_name}")
+        return False, f"{label}(STALE_HASH)"
+    if tier_name == "real_host_e2e":
+        if p_info.get("verify_reboot") is not True or p_info.get("verify_live") is not True:
+            missing_flags.append(f"{label}(reboot={p_info.get('verify_reboot')},live={p_info.get('verify_live')})")
+            return False, f"{label}(MISSING_REBOOT_OR_LIVE)"
+    return True, label
 
-for name in required:
-    info = targets.get(name, {})
-    d_ok, d_label = eval_tier(name, "docker_smoke", info.get("docker_smoke", {}))
-    if d_ok:
-        docker_ok.append(d_label)
-    else:
-        docker_bad.append(d_label)
-
-    r_ok, r_label = eval_tier(name, "real_host_e2e", info.get("real_host_e2e", {}))
-    if r_ok:
-        real_ok.append(r_label)
-    else:
-        real_bad.append(r_label)
+for os_name in required_os:
+    info = targets.get(os_name, {})
+    for tier_name, ok_list, bad_list in (
+        ("docker_smoke", docker_ok, docker_bad),
+        ("real_host_e2e", real_ok, real_bad),
+    ):
+        tier_obj = info.get(tier_name, {})
+        profiles_map = tier_obj.get("profiles")
+        if not isinstance(profiles_map, dict):
+            missing_profiles.append(f"{os_name}:{tier_name}(MISSING_PROFILES)")
+            for pid in required_profiles:
+                bad_list.append(f"{os_name}:{pid}(MISSING_PROFILES)")
+            continue
+        for pid in required_profiles:
+            p_ok, p_label = eval_profile(os_name, tier_name, pid, profiles_map.get(pid, {}))
+            if p_ok:
+                ok_list.append(p_label)
+            else:
+                bad_list.append(p_label)
 
 hash_prefix_len = 16
 print(f"CURRENT_CODE_TREE_HASH : {current_tree_hash[:hash_prefix_len]}...")
 if expected_commit:
     print(f"EXPECTED_COMMIT        : {expected_commit}")
     print(f"RECORDED_COMMIT        : {recorded_commit or 'none'}")
-print(f"DOCKER_SMOKE           : {len(docker_ok)}/{len(required)}")
-print(f"REAL_HOST_E2E          : {len(real_ok)}/{len(required)}")
+print(f"REQUIRED_PROFILES      : {len(required_profiles)} ({', '.join(required_profiles)})")
+print(f"DOCKER_SMOKE           : {len(docker_ok)}/{total_expected}")
+print(f"REAL_HOST_E2E          : {len(real_ok)}/{total_expected}")
 if commit_mismatch:
     print(f"COMMIT_SHA_MISMATCH    : expected '{expected_commit}', recorded '{recorded_commit or 'none'}' ({rec_reason})")
+if missing_profiles:
+    print("SCHEMA_MISSING_PROFILES: " + ", ".join(missing_profiles))
 if tier_commit_mismatches:
     print("TIER_COMMIT_MISMATCH   : " + ", ".join(tier_commit_mismatches))
+if missing_flags:
+    print("MISSING_VERIFY_FLAGS   : " + ", ".join(missing_flags))
 if docker_bad:
     print("DOCKER_PENDING_OR_FAIL : " + ", ".join(docker_bad))
 if real_bad:
@@ -405,10 +761,12 @@ if unverified_targets:
 
 if (
     not commit_mismatch
+    and not missing_profiles
     and not tier_commit_mismatches
+    and not missing_flags
     and not unverified_targets
-    and len(docker_ok) == len(required)
-    and len(real_ok) == len(required)
+    and len(docker_ok) == total_expected
+    and len(real_ok) == total_expected
 ):
     sys.exit(0)
 sys.exit(1)
