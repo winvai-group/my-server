@@ -7,7 +7,7 @@ SHELL := /bin/bash
 SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
 
 .PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
-        audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr \
+        audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr promote-main \
         matrix matrix-dry-run vmware-matrix vmware-dry-run \
         vmware-cd cd cd-dry-run verify-live verify-live-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
@@ -116,8 +116,11 @@ check: doctor ## Run unified local quality gate (doctor, lint, test, audit, audi
 pr-develop: ## Rebase onto origin/develop, run check, push, and open/update PR -> develop
 	.agents/scripts/dev-workflow.sh pr-develop
 
-release-pr: ## Verify Docker+VMware matrix, bump SemVer, and open Release PR -> main (BUMP=patch|minor|major)
+release-pr: ## Verify Docker+VMware matrix, bump SemVer, and open PR -> develop (BUMP=patch|minor|major)
 	.agents/scripts/dev-workflow.sh release-pr --bump "$(BUMP)"
+
+promote-main: ## Verify VERSION, CHANGELOG & Gatekeeper on develop and open Release PR -> main
+	.agents/scripts/dev-workflow.sh promote-main
 
 ##@ Setup & GitHub Automation
 hooks: ## Install repository pre-commit and pre-push Git hooks

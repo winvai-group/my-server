@@ -162,14 +162,35 @@ test_dev_workflow_cli_and_dry_run() {
     out="$("${wf_script}" release-pr --bump invalid 2>&1)" || rc=$?
     assert_equals "3" "${rc}" "dev-workflow.sh release-pr --bump invalid exits 3"
 
-    # release-pr --dry-run
+    # release-pr --dry-run (PR-only flow via chore/release-v<NEW_VER> -> develop)
     rc=0
     out="$("${wf_script}" release-pr --bump patch --reuse-valid-matrix --snapshot-revert --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "dev-workflow.sh release-pr --dry-run exits 0"
     assert_match "run-docker-matrix\.sh --record" "${out}" "release-pr --dry-run previews docker matrix"
     assert_match "run-vmware-matrix\.sh --snapshot-revert" "${out}" "release-pr --dry-run respects --snapshot-revert"
     assert_match "release-version\.sh --bump patch" "${out}" "release-pr --dry-run previews release-version.sh bump"
-    assert_match "gh pr create --base main --head develop" "${out}" "release-pr --dry-run previews Release PR develop -> main"
+    assert_match "chore/release-v" "${out}" "release-pr --dry-run previews chore/release-v branch"
+    assert_match "git (-C '[^']+' )?push -u origin 'chore/release-v" "${out}" "release-pr --dry-run previews push to chore/release-v"
+    assert_match "gh pr create --base develop --head 'chore/release-v" "${out}" "release-pr --dry-run previews PR chore/release-v -> develop"
+    if grep -Eq "git .*push .*origin develop" <<< "${out}"; then
+        log_test_fail "release-pr --dry-run does NOT print direct push to develop" "Found direct push to develop"
+    else
+        log_test_pass "release-pr --dry-run does NOT print direct push to develop"
+    fi
+
+    # promote-main --dry-run
+    rc=0
+    out="$("${wf_script}" promote-main --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "dev-workflow.sh promote-main --dry-run exits 0"
+    assert_match "VERSION" "${out}" "promote-main --dry-run previews VERSION check"
+    assert_match "CHANGELOG\.md" "${out}" "promote-main --dry-run previews CHANGELOG check"
+    assert_match "gatekeeper-main\.sh --branch main" "${out}" "promote-main --dry-run previews gatekeeper check"
+    assert_match "gh pr create --base main --head develop" "${out}" "promote-main --dry-run previews Release PR develop -> main"
+    if grep -Eq "run-docker-matrix|run-vmware-matrix" <<< "${out}"; then
+        log_test_fail "promote-main --dry-run does NOT trigger Docker/VMware rebuilds" "Found unexpected matrix invocation"
+    else
+        log_test_pass "promote-main --dry-run does NOT trigger Docker/VMware rebuilds"
+    fi
 }
 
 test_release_and_hook_guards() {
@@ -276,6 +297,125 @@ EOF
     cleanup_test_sandbox "${git_sandbox}"
 }
 
+test_dual_branch_release_automation() {
+    echo "=== Running Dual-Branch Release Automation Tests (collision, promote-main, CHANGELOG tag range) ==="
+
+    local rel_script="${REPO_ROOT}/.agents/scripts/release-version.sh"
+    local wf_lib="${REPO_ROOT}/.agents/scripts/lib/workflow_pr.sh"
+    local common_lib="${REPO_ROOT}/.agents/scripts/lib/common.sh"
+    local sandbox out rc
+    sandbox="$(create_test_sandbox)"
+    # shellcheck disable=SC2064
+    trap "cleanup_test_sandbox '${sandbox}'" EXIT
+
+    git -C "${sandbox}" init -b develop > /dev/null 2>&1
+    git -C "${sandbox}" config user.name "Test Bot"
+    git -C "${sandbox}" config user.email "test@example.com"
+    git -C "${sandbox}" config commit.gpgSign false
+    git -C "${sandbox}" config tag.gpgSign false
+    echo "2.2.2" > "${sandbox}/VERSION"
+    cat << 'EOF' > "${sandbox}/CHANGELOG.md"
+# Changelog
+
+## [2.2.2] - 2026-12-01
+
+### Summary
+- Release 2.2.2.
+EOF
+    git -C "${sandbox}" add VERSION CHANGELOG.md
+    git -C "${sandbox}" commit -m "chore: base" > /dev/null 2>&1
+    git -C "${sandbox}" branch main
+
+    # Historical commit released in v2.2.3 via Merge Commit on main (NOT ancestor of develop)
+    echo "old" > "${sandbox}/old.txt"
+    git -C "${sandbox}" add old.txt
+    git -C "${sandbox}" commit -m "fix(old): already released in v2.2.3" > /dev/null 2>&1
+    local dev_before_merge
+    dev_before_merge="$(git -C "${sandbox}" rev-parse HEAD)"
+
+    git -C "${sandbox}" checkout main > /dev/null 2>&1
+    git -C "${sandbox}" merge --no-ff -m "Merge develop for v2.2.3" develop > /dev/null 2>&1
+    git -C "${sandbox}" tag -a "v2.2.3" -m "Release v2.2.3"
+
+    # Continue on develop with one new commit (v2.2.3 is NOT an ancestor of develop)
+    git -C "${sandbox}" checkout develop > /dev/null 2>&1
+    echo "new" > "${sandbox}/new.txt"
+    git -C "${sandbox}" add new.txt
+    git -C "${sandbox}" commit -m "fix(ci): new change after v2.2.3" > /dev/null 2>&1
+
+    # Verify --print-next does not mutate VERSION
+    rc=0
+    out="$(RELEASE_REPO_ROOT="${sandbox}" "${rel_script}" --print-next patch 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "release-version.sh --print-next patch exits 0"
+    assert_equals "2.2.3" "${out}" "release-version.sh --print-next patch computes next version"
+    assert_equals "2.2.2" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "--print-next leaves VERSION untouched"
+
+    # Bump on chore/release-v2.2.4 from develop (set VERSION=2.2.3 first to simulate v2.2.3 release prep)
+    git -C "${sandbox}" checkout -b chore/release-v2.2.4 > /dev/null 2>&1
+    echo "2.2.3" > "${sandbox}/VERSION"
+    git -C "${sandbox}" add VERSION
+    git -C "${sandbox}" commit -m "chore(release): sync 2.2.3" > /dev/null 2>&1
+
+    rc=0
+    out="$(RELEASE_REPO_ROOT="${sandbox}" RELEASE_SKIP_FETCH_TAGS=true "${rel_script}" --bump patch 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "release-version.sh --bump patch succeeds on chore/release-v2.2.4"
+    assert_equals "2.2.4" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "VERSION bumped to 2.2.4 on chore/release-v2.2.4"
+    local section
+    section="$(python3 -c '
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"## \[2\.2\.4\][^\n]*\n(.*?)(?=\n## |\Z)", txt, re.DOTALL)
+print(m.group(1).strip() if m else "")
+' "${sandbox}/CHANGELOG.md")"
+    assert_match 'fix\(ci\): new change after v2\.2\.3' "${section}" "CHANGELOG [2.2.4] includes new commit after non-ancestor v2.2.3"
+    if grep -q "already released in v2.2.3" <<< "${section}"; then
+        log_test_fail "CHANGELOG [2.2.4] excludes commits already released in v2.2.3" "Found stale pre-v2.2.3 commit"
+    else
+        log_test_pass "CHANGELOG [2.2.4] excludes commits already released in v2.2.3"
+    fi
+
+    # Verify branch collision guard fails closed on existing local chore/release-v2.2.4 while leaving develop intact
+    git -C "${sandbox}" checkout develop > /dev/null 2>&1
+    local dev_before_guard
+    dev_before_guard="$(git -C "${sandbox}" rev-parse develop)"
+    rc=0
+    out="$(
+        bash -c 'source "$1"; source "$2"; assert_release_branch_absent "$3" "$4"' \
+            _ "${common_lib}" "${wf_lib}" "${sandbox}" "chore/release-v2.2.4" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "assert_release_branch_absent fails closed when local branch exists"
+    assert_match "already exists locally" "${out}" "assert_release_branch_absent prints actionable remediation"
+    assert_equals "${dev_before_guard}" "$(git -C "${sandbox}" rev-parse develop)" "local develop stays untouched on branch collision"
+
+    # Verify promote-main fails closed on non-develop branch
+    git -C "${sandbox}" checkout chore/release-v2.2.4 > /dev/null 2>&1
+    rc=0
+    out="$(
+        bash -c 'source "$1"; source "$2"; execute_promote_main_flow "$3" "$4" "false"' \
+            _ "${common_lib}" "${wf_lib}" "${sandbox}" "${REPO_ROOT}/.agents/scripts" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_promote_main_flow fails closed outside branch 'develop'"
+    assert_match "must be executed from branch 'develop'" "${out}" "execute_promote_main_flow explains branch requirement"
+
+    # Verify promote-main fails closed on dirty working tree on develop
+    git -C "${sandbox}" checkout develop > /dev/null 2>&1
+    echo "dirty" > "${sandbox}/dirty.txt"
+    rc=0
+    out="$(
+        bash -c 'source "$1"; source "$2"; execute_promote_main_flow "$3" "$4" "false"' \
+            _ "${common_lib}" "${wf_lib}" "${sandbox}" "${REPO_ROOT}/.agents/scripts" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_promote_main_flow fails closed on dirty working tree"
+    assert_match "dirty" "${out}" "execute_promote_main_flow explains dirty tree error"
+    rm -f "${sandbox}/dirty.txt"
+
+    # Sanity check unused variable suppression
+    : "${dev_before_merge}"
+
+    cleanup_test_sandbox "${sandbox}"
+    trap - EXIT
+}
+
 run_resolve_gh_profile_case() {
     local target_home="$1"
     local repo_path="$2"
@@ -356,6 +496,7 @@ main() {
     test_sync_docs_russian_localization
     test_dev_workflow_cli_and_dry_run
     test_release_and_hook_guards
+    test_dual_branch_release_automation
     test_resolve_gh_config_dir
 
     echo ""
