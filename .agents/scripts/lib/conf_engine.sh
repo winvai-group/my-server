@@ -183,7 +183,7 @@ if len(t_comments) != len(c_comments):
     sys.stderr.write(f'Comment line count mismatch: template={len(t_comments)}, target={len(c_comments)}\n')
     sys.exit(1)
 
-for idx, (t, c) in enumerate(zip(t_comments, c_comments)):
+for idx, (t, c) in enumerate(zip(t_comments, c_comments, strict=True)):
     if t != c:
         sys.stderr.write(f'Comment divergence at comment index {idx}:\n  Template: {repr(t)}\n  Target  : {repr(c)}\n')
         sys.exit(1)

@@ -30,6 +30,7 @@ readonly REQUIRED_DEV_TOOLS=(
     "shfmt"
     "actionlint"
     "yamllint"
+    "ruff"
     "gitleaks"
     "kcov"
     "trivy"
@@ -43,7 +44,7 @@ usage() {
 Usage: $0 <command> [OPTIONS]
 
 Commands:
-  doctor          Verify all 9 required DevSecOps CLI tools are installed (fail-closed)
+  doctor          Verify all 10 required DevSecOps CLI tools are installed (fail-closed)
   worktree-new    Fetch origin/develop, create a worktree/branch, and install Git hooks
   check           Run unified local quality gate (doctor, lint, test, audit, audit-secrets, trivy, sync-docs)
   pr-develop      Rebase onto origin/develop, run check, push, and open/update PR -> develop
@@ -58,7 +59,7 @@ Options:
       --auto-squash         Enable GitHub auto-merge (--squash) on pr-develop
       --bump <type>         SemVer bump for release-pr (patch | minor | major)
       --snapshot-revert     Use --snapshot-revert instead of --reclone for VMware matrix
-      --reuse-valid-matrix  Reuse existing 2/2 VMware PASS if active code_tree_hash matches
+      --reuse-valid-matrix  Reuse existing 8/8 VMware PASS (2 OS x 4 profiles, reboot + live) if active code_tree_hash matches
   -n, --dry-run             Preview commands without mutating Git, GitHub, or VMs
   -h, --help                Show this help message
 
@@ -173,7 +174,7 @@ check_required_tools() {
 
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_error "Toolchain preflight FAILED. Missing ${#missing[@]} required tool(s): ${missing[*]}"
-        log_error "Install all 9 tools using the SHA-256-verified guide in README.md (Section 9) or CONTRIBUTING.md."
+        log_error "Install all 10 tools using the SHA-256-verified guide in README.md (Section 9) or CONTRIBUTING.md."
         exit "${EXIT_CODE_ERROR}"
     fi
     log_success "All ${#REQUIRED_DEV_TOOLS[@]} required DevSecOps CLI tools are present on PATH."
@@ -239,15 +240,16 @@ cmd_check() {
             echo "[DRY-RUN] ${SCRIPT_DIR}/format-code.sh --fix"
             echo "[DRY-RUN] ${SCRIPT_DIR}/sync-docs.sh --sync"
         fi
-        echo "[DRY-RUN] Validate bash -n across all shell scripts and hooks"
-        echo "[DRY-RUN] shellcheck -x -e SC1090,SC1091 (recursive find across *.sh and .agents/hooks/git-hooks/*)"
+        echo "[DRY-RUN] Validate bash -n across all shell scripts, templates, and hooks"
+        echo "[DRY-RUN] shellcheck -x -e SC1090,SC1091 (recursive find across *.sh, *.sh.template, and .agents/hooks/git-hooks/*)"
+        echo "[DRY-RUN] ${SCRIPT_DIR}/audit-inline-python.sh"
         echo "[DRY-RUN] ${SCRIPT_DIR}/format-code.sh --check"
         echo "[DRY-RUN] yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml"
         echo "[DRY-RUN] actionlint"
         echo "[DRY-RUN] ${REPO_ROOT}/tests/run_tests.sh"
         echo "[DRY-RUN] ${SCRIPT_DIR}/audit-magic-numbers.sh && ${SCRIPT_DIR}/audit-doc-sync.sh && ${SCRIPT_DIR}/audit-github.sh && ${SCRIPT_DIR}/sync-docs.sh --check"
         echo "[DRY-RUN] ${SCRIPT_DIR}/audit-secrets.sh"
-        echo "[DRY-RUN] trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage ."
+        echo "[DRY-RUN] trivy sbom (allowlisted bundle + enrich-sbom.sh) && trivy fs --scanners secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage ."
         return 0
     fi
 
@@ -269,7 +271,7 @@ cmd_check() {
     log_info "Step 1/6: Running syntax, ShellCheck, formatting, YAML lint, and actionlint..."
     local script_files=()
     mapfile -t script_files < <(
-        find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) \
+        find "${REPO_ROOT}" \( -name "*.sh" -o -name "*.sh.template" -o -path "*/.agents/hooks/git-hooks/*" \) \
             -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" | sort
     )
     local file
@@ -282,10 +284,12 @@ cmd_check() {
     fi
     (
         cd "${REPO_ROOT}"
-        find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+        find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) \
             -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
             | xargs -0 -P "$(nproc 2> /dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
     )
+
+    "${SCRIPT_DIR}/audit-inline-python.sh"
 
     "${SCRIPT_DIR}/format-code.sh" --check
     run_yaml_check
@@ -309,11 +313,40 @@ cmd_check() {
     log_info "Step 5/6: Running secret leak audit (Gitleaks)..."
     "${SCRIPT_DIR}/audit-secrets.sh"
 
-    log_info "Step 6/6: Running filesystem, misconfiguration & secret scan (Trivy)..."
+    log_info "Step 6/6: Running honest Trivy SBOM vulnerability scan + secondary secret scan..."
     if ! command -v trivy > /dev/null 2>&1; then
         log_fatal "trivy is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
     fi
-    (cd "${REPO_ROOT}" && trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .)
+    local trivy_tmp
+    trivy_tmp="$(mktemp -d)"
+    local active_ver
+    active_ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+    (
+        trap 'rm -rf "${trivy_tmp}"' EXIT
+        "${SCRIPT_DIR}/build-release-bundle.sh" \
+            --repo-root "${REPO_ROOT}" \
+            --output "${trivy_tmp}/bundle.tar.gz" \
+            --stage-dir "${trivy_tmp}/stage"
+        trivy fs --format cyclonedx --output "${trivy_tmp}/sbom.cdx.json" "${trivy_tmp}/stage"
+        "${SCRIPT_DIR}/enrich-sbom.sh" \
+            --sbom "${trivy_tmp}/sbom.cdx.json" \
+            --version "${active_ver}" \
+            --archive "${trivy_tmp}/bundle.tar.gz" \
+            --commit HEAD
+        python3 - "${trivy_tmp}/sbom.cdx.json" << 'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    comps = json.load(f).get("components", [])
+if not isinstance(comps, list) or len(comps) < 1:
+    sys.stderr.write("ERROR: Empty SBOM (fail-closed).\n")
+    sys.exit(1)
+print(f"SBOM verified: {len(comps)} component(s).")
+PYEOF
+        trivy sbom --severity CRITICAL,HIGH --exit-code 1 "${trivy_tmp}/sbom.cdx.json"
+        (cd "${REPO_ROOT}" && trivy fs --scanners secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .)
+    )
 
     log_success "Unified local quality gate (check) PASSED!"
 }

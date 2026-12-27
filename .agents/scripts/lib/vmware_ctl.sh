@@ -190,7 +190,8 @@ tcp_port_open() {
     local host="$1"
     local port="$2"
     python3 -c '
-import socket, sys
+import socket
+import sys
 host, port = sys.argv[1], int(sys.argv[2])
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.settimeout(3.0)

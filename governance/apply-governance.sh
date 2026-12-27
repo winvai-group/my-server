@@ -11,6 +11,8 @@ set -Eeuo pipefail
 
 APPLY=0
 REMOVE_CLASSIC=0
+MODE="solo"
+REVIEWER_IDS=""
 OWNER="winvai-group"
 REPO="my-server"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,10 +25,12 @@ fi
 
 usage() {
     cat >&2 << EOF
-Usage: ${0##*/} [--apply] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
+Usage: ${0##*/} [--apply] [--mode solo|team] [--reviewer-ids ID1,ID2] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
 
 Options:
   --apply                       Execute mutating API calls (default: dry-run preview)
+  --mode <solo|team>            Governance profile (default: solo)
+  --reviewer-ids <id1,id2,...>  Comma-separated distinct numeric reviewer User IDs (required >= 2 for --mode team)
   --remove-classic-protection   Remove redundant classic branch protection on main/develop
                                 after confirming rulesets are active
   --owner OWNER                 GitHub user or org login (default: ${OWNER})
@@ -41,6 +45,16 @@ while [[ $# -gt 0 ]]; do
         --apply)
             APPLY=1
             shift
+            ;;
+        --mode)
+            [[ $# -ge 2 ]] || usage 2
+            MODE="$2"
+            shift 2
+            ;;
+        --reviewer-ids)
+            [[ $# -ge 2 ]] || usage 2
+            REVIEWER_IDS="$2"
+            shift 2
             ;;
         --remove-classic-protection)
             REMOVE_CLASSIC=1
@@ -65,6 +79,30 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "${MODE}" != "solo" && "${MODE}" != "team" ]]; then
+    printf 'ERROR: Invalid --mode (%s); expected solo or team.\n' "${MODE}" >&2
+    exit 2
+fi
+
+TEAM_REVIEWERS_JSON="[]"
+if [[ "${MODE}" == "team" ]]; then
+    if [[ -z "${REVIEWER_IDS}" ]]; then
+        printf 'ERROR: --mode team requires --reviewer-ids with at least 2 distinct numeric User IDs.\n' >&2
+        exit 2
+    fi
+    TEAM_REVIEWERS_JSON="$(
+        printf '%s' "${REVIEWER_IDS}" | jq -R -c '
+            split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) |
+            if any(test("^[0-9]+$") | not) then error("non-numeric reviewer ID") else . end |
+            if (length < 2) or ((unique | length) != length) then error("need >= 2 distinct reviewer IDs") else . end |
+            map({type: "User", id: (tonumber)})
+        ' 2>&1
+    )" || {
+        printf 'ERROR: Invalid --reviewer-ids for --mode team: %s (must be >= 2 distinct numeric User IDs).\n' "${REVIEWER_IDS}" >&2
+        exit 2
+    }
+fi
 
 if [[ ! "${OWNER}" =~ ^[A-Za-z0-9._-]+$ ]] || [[ ! "${REPO}" =~ ^[A-Za-z0-9._-]+$ ]]; then
     printf 'ERROR: Invalid --owner (%s) or --repo (%s); allowed characters: [A-Za-z0-9._-].\n' "${OWNER}" "${REPO}" >&2
@@ -108,14 +146,14 @@ fetch_json_or_warn() {
     local err_file=""
     local rc=0
     err_file="$(mktemp)"
-    # shellcheck disable=SC2064
-    trap "rm -f '${err_file}'" RETURN
     if out="$(gh api "$@" "${endpoint}" 2> "${err_file}")"; then
+        rm -f "${err_file}"
         printf '%s' "${out}"
         return 0
     else
         rc=$?
         err="$(cat "${err_file}" 2> /dev/null || true)"
+        rm -f "${err_file}"
         if [[ "${APPLY}" -eq 1 ]]; then
             printf 'ERROR: gh api %s failed (rc=%s): %s\n' "${endpoint}" "${rc}" "${err}" >&2
             return "${rc}"
@@ -207,6 +245,57 @@ JSONEOF
         "repos/${OWNER}/${REPO}/immutable-releases" \
         "immutable-releases" \
         "Settings -> General -> Releases"
+}
+
+verify_secret_scanning_status() {
+    printf '==> Verifying live Secret Scanning & Push Protection status\n'
+    local repo_json=""
+    if ! repo_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}")"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        return 0
+    fi
+    local ss_status pp_status npp_status vc_status
+    ss_status="$(printf '%s' "${repo_json}" | jq -r '.security_and_analysis.secret_scanning.status // "unknown"')"
+    pp_status="$(printf '%s' "${repo_json}" | jq -r '.security_and_analysis.secret_scanning_push_protection.status // "unknown"')"
+    npp_status="$(printf '%s' "${repo_json}" | jq -r '.security_and_analysis.secret_scanning_non_provider_patterns.status // "unavailable"')"
+    vc_status="$(printf '%s' "${repo_json}" | jq -r '.security_and_analysis.secret_scanning_validity_checks.status // "unavailable"')"
+    if [[ "${ss_status}" != "enabled" ]]; then
+        printf 'ERROR: secret_scanning status is "%s" (expected "enabled").\n' "${ss_status}" >&2
+        exit 1
+    fi
+    if [[ "${pp_status}" != "enabled" ]]; then
+        printf 'ERROR: secret_scanning_push_protection status is "%s" (expected "enabled").\n' "${pp_status}" >&2
+        exit 1
+    fi
+    if [[ "${npp_status}" != "enabled" || "${vc_status}" != "enabled" ]]; then
+        printf '[INFO] Paid Secret Protection sub-features unavailable on personal GitHub Free (non_provider_patterns=%s, validity_checks=%s).\n' \
+            "${npp_status}" "${vc_status}"
+    fi
+}
+
+verify_release_environment() {
+    printf '==> Verifying GitHub Environment "release" wait_timer & custom branch policy\n'
+    local env_json=""
+    if ! env_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/release")"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        return 0
+    fi
+    local expected_timer wt custom_pol
+    expected_timer="$(jq -r '.wait_timer' "${SCRIPT_DIR}/environment-release.json")"
+    wt="$(printf '%s' "${env_json}" | jq -r '(.wait_timer // ([.protection_rules[]? | select(.type == "wait_timer") | .wait_timer][0]) // 0)')"
+    custom_pol="$(printf '%s' "${env_json}" | jq -r '.deployment_branch_policy.custom_branch_policies // false')"
+    if [[ "${wt}" != "${expected_timer}" ]]; then
+        if [[ "${APPLY}" -eq 1 ]]; then
+            printf 'ERROR: Environment "release" wait_timer is %s (expected %s).\n' "${wt}" "${expected_timer}" >&2
+            exit 1
+        fi
+        printf 'WARN: [DRY-RUN] Live environment "release" wait_timer is %s (target file specifies %s; run --apply to update).\n' \
+            "${wt}" "${expected_timer}" >&2
+    fi
+    if [[ "${custom_pol}" != "true" ]]; then
+        printf 'ERROR: Environment "release" custom_branch_policies is %s (expected true).\n' "${custom_pol}" >&2
+        exit 1
+    fi
 }
 
 apply_actions_policies() {
@@ -335,7 +424,7 @@ apply_release_environment() {
     policy_name="$(jq -r '.name' "${policy_file}")"
     policy_type="$(jq -r '.type' "${policy_file}")"
 
-    printf '==> Ensuring GitHub Environment "%s" (audit-only, custom tag policy)\n' "${env_name}"
+    printf '==> Ensuring GitHub Environment "%s" (15-min wait_timer, custom tag policy)\n' "${env_name}"
     run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
     ensure_env_policy "${env_name}" "${policy_name}" "${policy_type}"
     warn_unexpected_env_policies "${env_name}" "${policy_type}:${policy_name}"
@@ -344,23 +433,40 @@ apply_release_environment() {
 apply_staging_environment() {
     local env_name="staging"
     local env_file="${SCRIPT_DIR}/environment-staging.json"
-
-    printf '==> Ensuring GitHub Environment "%s" (required reviewer, develop/main branch policies)\n' "${env_name}"
-    run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
+    if [[ "${MODE}" == "team" ]]; then
+        env_file="${SCRIPT_DIR}/environment-staging.team.json"
+        local team_payload
+        team_payload="$(jq --argjson revs "${TEAM_REVIEWERS_JSON}" '.reviewers = $revs' "${env_file}")"
+        printf '==> Ensuring GitHub Environment "%s" (team mode: prevent_self_review=true, %s reviewers)\n' \
+            "${env_name}" "$(printf '%s' "${TEAM_REVIEWERS_JSON}" | jq 'length')"
+        run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${team_payload}"
+    else
+        printf '==> Ensuring GitHub Environment "%s" (required reviewer, develop/main branch policies)\n' "${env_name}"
+        run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
+    fi
     ensure_env_policy "${env_name}" "develop" "branch"
     ensure_env_policy "${env_name}" "main" "branch"
     warn_unexpected_env_policies "${env_name}" "branch:develop" "branch:main"
 }
 
-printf 'Target repository: %s/%s (mode: %s)\n' "${OWNER}" "${REPO}" "$([[ "${APPLY}" -eq 1 ]] && echo "APPLY" || echo "DRY-RUN")"
+DEVELOP_RULESET="${SCRIPT_DIR}/ruleset-develop.json"
+MAIN_RULESET="${SCRIPT_DIR}/ruleset-main.json"
+if [[ "${MODE}" == "team" ]]; then
+    DEVELOP_RULESET="${SCRIPT_DIR}/ruleset-develop.team.json"
+    MAIN_RULESET="${SCRIPT_DIR}/ruleset-main.team.json"
+fi
+
+printf 'Target repository: %s/%s (action: %s, profile: %s)\n' "${OWNER}" "${REPO}" "$([[ "${APPLY}" -eq 1 ]] && echo "APPLY" || echo "DRY-RUN")" "${MODE}"
 
 apply_repo_settings
 apply_security_controls
+verify_secret_scanning_status
 apply_actions_policies
 apply_ruleset "${SCRIPT_DIR}/ruleset-tags.json"
-apply_ruleset "${SCRIPT_DIR}/ruleset-develop.json"
-apply_ruleset "${SCRIPT_DIR}/ruleset-main.json"
+apply_ruleset "${DEVELOP_RULESET}"
+apply_ruleset "${MAIN_RULESET}"
 apply_release_environment
+verify_release_environment
 apply_staging_environment
 
 if [[ "${REMOVE_CLASSIC}" -eq 1 ]]; then

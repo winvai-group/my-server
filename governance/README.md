@@ -1,19 +1,38 @@
-# Repository Governance Templates (GitHub Free / Public — Solo Maintainer)
+# Repository Governance Templates (GitHub Free / Public)
 
-These declarative payloads implement the **A(1) + B(1)** Enterprise governance profile for `winvai-group/my-server` (personal `User` account on GitHub Free, public repository, solo maintainer with verified GPG commit/tag signing):
+These declarative payloads implement the Enterprise governance profile for `winvai-group/my-server` (personal `User` account on GitHub Free, public repository, verified GPG commit/tag signing) with both **solo** (default) and ready-to-enable **team** profiles:
 
 ## Files
 - `ruleset-tags.json` — immutable SemVer release tags (`refs/tags/v*`: `bypass_actors: []`, blocks deletion, non-fast-forward, updates, and unsigned tags via `required_signatures`).
-- `ruleset-main.json` — Solo-Hardened branch ruleset for `main` (`bypass_actors: []`, `deletion`, `non_fast_forward`, `required_signatures`, `allowed_merge_methods: ["merge"]` per [ADR-0001](../docs/adr/0001-dual-branch-and-os-matrix-gatekeeper.md), PRs with `required_approving_review_count: 0`, `dismiss_stale_reviews_on_push: true`, `required_review_thread_resolution: true`, strict GitHub Actions status checks including `Main Branch Gatekeeper`, `Dependency Review`, and `CodeQL (actions)`).
-- `ruleset-develop.json` — Solo-Hardened branch ruleset for `develop` (same strict baseline with `allowed_merge_methods: ["squash"]` and without `Main Branch Gatekeeper`).
-- `environment-release.json` — audit-only GitHub Environment `release` (`wait_timer: 0`, no manual reviewer gate, `custom_branch_policies: true`).
+- `ruleset-main.json` / `ruleset-main.team.json` — branch ruleset for `main` (`allowed_merge_methods: ["merge"]` per [ADR-0001](../docs/adr/0001-dual-branch-and-os-matrix-gatekeeper.md)).
+- `ruleset-develop.json` / `ruleset-develop.team.json` — branch ruleset for `develop` (`allowed_merge_methods: ["squash"]`, without `Main Branch Gatekeeper`).
+- `environment-release.json` — GitHub Environment `release` (`wait_timer: 15` minutes cancellation window before artifact publication, `custom_branch_policies: true`).
 - `deployment-policy-release-tags.json` — restricts deployments targeting `release` strictly to tags matching `v*`.
-- `environment-staging.json` — GitHub Environment `staging` (required reviewer `winvai-group` user ID `358780764`, `prevent_self_review: false`, `custom_branch_policies: true` restricted to branches `develop` and `main`).
-- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--remove-classic-protection` to retire duplicated classic branch protection after verifying active rulesets). Manages repository merge hygiene (`delete_branch_on_merge`, `allow_rebase_merge: false`, `allow_auto_merge: true`), security toggles (`vulnerability-alerts`, `automated-security-fixes`, `secret_scanning` + push protection, `private-vulnerability-reporting`, and `immutable-releases` with `403`/`422` fallback), Actions permissions (`default_workflow_permissions: read`, `sha_pinning_required: true`, selected allowlist), rulesets, and `release` + `staging` Environments.
+- `environment-staging.json` / `environment-staging.team.json` — GitHub Environment `staging` restricted to branches `develop` and `main`.
+- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--mode solo|team`, `--reviewer-ids id1,id2`, `--remove-classic-protection`). Performs read-only verification of `secret_scanning`, `secret_scanning_push_protection`, and `environment: release` (`wait_timer == 15`).
 
-## Release GPG Key Rotation
-- Active release-signing key in `.github/release-gpg-pubkey.asc`: Ed25519 fingerprint `073BA262A7FF303753050B3CBEE4B93A8BCF8C57` (expires `2028-12-22`).
-- Rotate before expiry by updating `.github/release-gpg-pubkey.asc` and the pinned fingerprint in `.github/workflows/release.yml` via a signed PR to `main` (existing signed release tags remain immutable historical artifacts).
+## Solo vs Team Profile (`--mode solo|team`)
 
-## Deferred Follow-Up
-- When a second maintainer joins, raise `required_approving_review_count` to `>= 1` and enable `require_code_owner_review: true`, `require_last_push_approval: true`, and `prevent_self_review: true` on `staging`.
+| Setting | `solo` (default) | `team` (`--reviewer-ids id1,id2`) |
+| :--- | :--- | :--- |
+| `required_approving_review_count` | `0` | `1` |
+| `require_code_owner_review` | `false` | `true` |
+| `require_last_push_approval` | `false` | `true` |
+| `dismiss_stale_reviews_on_push` | `true` | `true` |
+| `required_review_thread_resolution` | `true` | `true` |
+| `staging` `prevent_self_review` | `false` | `true` |
+| `staging` reviewers | `1` (`358780764`) | `>= 2` distinct numeric User IDs (fail-closed) |
+| `release` `wait_timer` | `15` min | `15` min |
+
+## GitHub Free (Public) Secret Scanning Limits (L-5)
+- `secret_scanning` and `secret_scanning_push_protection` are **enabled and verified fail-closed**.
+- `secret_scanning_non_provider_patterns` and `secret_scanning_validity_checks` require paid GitHub Secret Protection (Team/Enterprise orgs) and are **unavailable on personal GitHub Free**; `apply-governance.sh` reports their state as `[INFO]` without attempting unsupported API mutations.
+
+## Release & Matrix Attestation GPG Key Rotation (WP-1 / WP-10)
+- **Legacy key (retain for historical tags `<= v2.3.0`):** Ed25519 `[SC]` fingerprint `073BA262A7FF303753050B3CBEE4B93A8BCF8C57` (expires `2028-12-22`). Do **not** remove this key from GitHub account settings so `v2.3.0` remains `Verified`.
+- **Active hierarchy (rotated `2026-12-27`, cutover tag `v2.4.0`):**
+  - Offline primary Ed25519 `[C]` key (`5y` TTL): `E6C8B455577EF998BF014A224C4451BC505A4BF3` (never stored on the workstation or in CI; encrypted offline backup + revocation cert).
+  - Dedicated `[S]` subkey #1 (`RELEASE_SUB_FPR`, `1y` TTL): `C3FF21576D42F6F946C49DF5211D1713DE8A6D02` — exported minimally into `.github/release-gpg-pubkey.asc` and pinned in `.github/workflows/release.yml` (`git config --local user.signingkey "C3FF21576D42F6F946C49DF5211D1713DE8A6D02!"`).
+  - Dedicated `[S]` subkey #2 (`MATRIX_SUB_FPR`, `1y` TTL): `77FCFE3EA400D986FC185F0947565564760A4143` — exported minimally into `.github/matrix-attestor-pubkey.asc` and pinned in `.agents/scripts/lib/os_matrix_def.sh` (`MATRIX_SIGNING_KEY="77FCFE3EA400D986FC185F0947565564760A4143!" .agents/scripts/sign-matrix-state.sh`).
+- **Annual rotation (30 days before expiry):** generate or extend `[S]` subkeys inside the offline `GNUPGHOME`, re-export both `.asc` files with `!`, and update the pinned `(PRIMARY_FPR, SUBKEY_FPR)` constants in `.github/workflows/release.yml` and `.agents/scripts/lib/os_matrix_def.sh` via a signed PR to `main`.
+- **Compromise response:** revoke only the compromised `[S]` subkey (`revkey`) in the offline environment without rotating the primary `[C]` key or the unaffected `[S]` subkey.

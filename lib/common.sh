@@ -360,7 +360,8 @@ load_config() {
     chmod "${PERM_SECURE_CONFIG}" "${parsed_tmp}"
     local parse_rc=0
     python3 - "${config_path}" "${HOME:-}" > "${parsed_tmp}" << 'PYEOF' || parse_rc=$?
-import re, sys
+import re
+import sys
 
 conf_path = sys.argv[1]
 home_dir = sys.argv[2]

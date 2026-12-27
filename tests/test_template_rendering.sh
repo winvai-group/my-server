@@ -194,6 +194,62 @@ EOF
     assert_match "forget --keep-daily 30 --prune" "$(< "${trace_log}")" \
         "Restic backup warning (exit 3) runs retention pruning"
 
+    # Case 3: Webhook rejects non-HTTPS URLs (http://, file://) without invoking curl (WP-11)
+    local curl_trace="${sandbox}/curl_trace.log"
+    cat << 'EOF' > "${mock_bin}/curl"
+#!/bin/bash
+printf '%s\n' "$*" >> "${MOCK_CURL_TRACE}"
+exit 0
+EOF
+    chmod +x "${mock_bin}/curl"
+    local hook_err=""
+    local bad_url
+    for bad_url in "http://example.com/hook" "file:///etc/passwd"; do
+        : > "${curl_trace}"
+        hook_err="$(PATH="${mock_bin}:${PATH}" RESTIC_PASSWORD="unit-test-password" MOCK_RESTIC_TRACE="${trace_log}" \
+            MOCK_CURL_TRACE="${curl_trace}" MOCK_RESTIC_BACKUP_RC=1 \
+            RESTIC_FAILURE_WEBHOOK_URL="${bad_url}" "${rendered}" 2>&1 || true)"
+        if [[ -s "${curl_trace}" ]]; then
+            log_test_fail "Restic webhook rejects ${bad_url} without invoking curl" "curl was invoked: $(< "${curl_trace}")"
+        else
+            log_test_pass "Restic webhook rejects ${bad_url} without invoking curl"
+        fi
+        assert_match "WARN: Ignoring invalid RESTIC_FAILURE_WEBHOOK_URL" "${hook_err}" \
+            "Restic webhook warns on rejected URL ${bad_url}"
+    done
+
+    # Case 4: Valid HTTPS webhook calls curl with --proto '=https' --tlsv1.2 and valid JSON even with special chars in hostname
+    cat << 'EOF' > "${mock_bin}/hostname"
+#!/bin/bash
+printf 'host"quote\\slash\n'
+EOF
+    chmod +x "${mock_bin}/hostname"
+    : > "${curl_trace}"
+    PATH="${mock_bin}:${PATH}" RESTIC_PASSWORD="unit-test-password" MOCK_RESTIC_TRACE="${trace_log}" \
+        MOCK_CURL_TRACE="${curl_trace}" MOCK_RESTIC_BACKUP_RC=1 \
+        RESTIC_FAILURE_WEBHOOK_URL="https://hooks.example.com/restic" "${rendered}" > /dev/null 2>&1 || true
+    local curl_args
+    curl_args="$(< "${curl_trace}")"
+    assert_match "--proto =https --tlsv1\.2" "${curl_args}" \
+        "Restic webhook passes --proto =https --tlsv1.2 to curl"
+    local json_valid=""
+    json_valid="$(
+        python3 - "${curl_args}" << 'PYEOF'
+import json
+import re
+import sys
+
+s = sys.argv[1]
+m = re.search(r"(\{.*\})", s)
+if not m:
+    print("MISSING")
+    sys.exit(0)
+obj = json.loads(m.group(1))
+print("OK" if "restic-backup failed on host\"quote\\slash" in obj.get("text", "") else "BAD")
+PYEOF
+    )"
+    assert_equals "OK" "${json_valid}" "Restic webhook builds valid escaped JSON payload for special hostname chars"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }

@@ -31,7 +31,8 @@ fi
 MESSAGE="[linux-hardening-setup] Production workspace active (v${CURRENT_VER}). Invariants enforced: Zero Magic Numbers, Doc Sync before commit, Ubuntu 24.04 & 26.04 Matrix Gatekeeper (Docker + VMware) for main branch.${BASE_WARNING}"
 
 python3 -c "
-import json, sys
+import json
+import sys
 msg = sys.argv[1]
 payload = {
     'injectSteps': [

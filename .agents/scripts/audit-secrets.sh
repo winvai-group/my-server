@@ -43,16 +43,23 @@ done
 
 log_info "Auditing repository for hardcoded secrets and credentials (Gitleaks, mode: ${MODE})..."
 
-GITLEAKS_ARGS=()
-if [[ "${MODE}" == "staged" ]]; then
-    GITLEAKS_ARGS=(git --staged --no-banner --redact)
-else
-    GITLEAKS_ARGS=(dir "${REPO_ROOT}" --no-banner --redact)
-fi
+run_gitleaks_local() {
+    local bin="$1"
+    if [[ "${MODE}" == "staged" ]]; then
+        "${bin}" git --staged --no-banner --redact
+        return $?
+    fi
+    local rc=0
+    log_info "Running Gitleaks directory scan (working tree including untracked files)..."
+    "${bin}" dir "${REPO_ROOT}" --no-banner --redact || rc=$?
+    log_info "Running Gitleaks git history scan (full commit history)..."
+    "${bin}" git "${REPO_ROOT}" --no-banner --redact || rc=$?
+    return "${rc}"
+}
 
 if command -v gitleaks > /dev/null 2>&1; then
     log_info "Running Gitleaks via local binary..."
-    if gitleaks "${GITLEAKS_ARGS[@]}"; then
+    if run_gitleaks_local gitleaks; then
         log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
         exit "${EXIT_CODE_SUCCESS}"
     else
@@ -61,7 +68,7 @@ if command -v gitleaks > /dev/null 2>&1; then
     fi
 elif [[ -x "${HOME}/.local/bin/gitleaks" ]]; then
     log_info "Running Gitleaks via ~/.local/bin/gitleaks..."
-    if "${HOME}/.local/bin/gitleaks" "${GITLEAKS_ARGS[@]}"; then
+    if run_gitleaks_local "${HOME}/.local/bin/gitleaks"; then
         log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
         exit "${EXIT_CODE_SUCCESS}"
     else
@@ -80,7 +87,12 @@ elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
             exit "${EXIT_CODE_ERROR}"
         fi
     else
-        if docker run --rm -v "${REPO_ROOT}:/path:ro" "${GITLEAKS_IMAGE}" dir /path --no-banner --redact; then
+        docker_rc=0
+        log_info "Running Gitleaks directory scan via Docker..."
+        docker run --rm -v "${REPO_ROOT}:/path:ro" "${GITLEAKS_IMAGE}" dir /path --no-banner --redact || docker_rc=$?
+        log_info "Running Gitleaks git history scan via Docker..."
+        docker run --rm -v "${REPO_ROOT}:/path:ro" -w /path "${GITLEAKS_IMAGE}" git /path --no-banner --redact || docker_rc=$?
+        if [[ "${docker_rc}" -eq 0 ]]; then
             log_success "Gitleaks secret audit PASSED cleanly! No leaks detected."
             exit "${EXIT_CODE_SUCCESS}"
         else

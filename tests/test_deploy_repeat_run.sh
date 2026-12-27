@@ -285,7 +285,10 @@ test_real_ssh_banner_probe() {
     rm -f "${port_file}"
 
     python3 - "${LOOPBACK_IPV4}" "${port_file}" << 'PYEOF' > /dev/null 2>&1 &
-import socket, sys, time
+import os
+import socket
+import sys
+import time
 
 host, port_file = sys.argv[1], sys.argv[2]
 
@@ -304,7 +307,6 @@ closed_sock.close()
 
 with open(port_file + ".tmp", "w", encoding="utf-8") as f:
     f.write(f"{ssh_srv.getsockname()[1]} {proxy_srv.getsockname()[1]} {closed_port}\n")
-import os
 os.replace(port_file + ".tmp", port_file)
 
 end_t = time.time() + 10

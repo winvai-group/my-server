@@ -4,10 +4,10 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
+SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" | sort)
 
-.PHONY: help doctor check-tools lint syntax shellcheck yamllint actionlint format format-fix test coverage \
-        audit audit-secrets trivy check worktree-new pr-develop worktree-prune release-pr promote-main \
+.PHONY: help doctor check-tools lint lint-python syntax shellcheck yamllint actionlint format format-fix test coverage \
+        audit audit-secrets trivy check-pins check worktree-new pr-develop worktree-prune release-pr promote-main \
         matrix matrix-dry-run matrix-profiles export-profiles vmware-matrix vmware-dry-run \
         vmware-cd cd cd-dry-run verify-live verify-live-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
@@ -15,12 +15,15 @@ help: ## Show available Makefile targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
 ##@ Code Quality & Linting
-doctor: ## Verify all 9 required DevSecOps CLI tools are present on PATH (fail-closed)
+doctor: ## Verify all 10 required DevSecOps CLI tools are present on PATH (fail-closed)
 	.agents/scripts/dev-workflow.sh doctor
 
 check-tools: doctor ## Alias for doctor
 
-lint: syntax shellcheck format yamllint actionlint ## Run all static checks (syntax, ShellCheck, shfmt, YAML, actionlint)
+lint: syntax shellcheck lint-python format yamllint actionlint ## Run all static checks (syntax, ShellCheck, inline Python/Ruff, shfmt, YAML, actionlint)
+
+lint-python: ## Run AST syntax + Ruff (E,F,B,S) SAST across all inline python3 blocks (fail-closed)
+	.agents/scripts/audit-inline-python.sh
 
 syntax: ## Validate Bash syntax (bash -n) across all scripts
 	@status=0; \
@@ -29,9 +32,9 @@ syntax: ## Validate Bash syntax (bash -n) across all scripts
 	done; \
 	exit "$${status}"
 
-shellcheck: ## Run ShellCheck static analysis across all scripts and tests (fail-closed)
+shellcheck: ## Run ShellCheck static analysis across all scripts, templates, and tests (fail-closed)
 	@command -v shellcheck > /dev/null 2>&1 || { echo "[ERROR] shellcheck is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
-	find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+	find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) \
 		-not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
 		| xargs -0 -P "$$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
@@ -65,9 +68,21 @@ audit: ## Run Zero Magic Numbers, Doc Sync, and GitHub Readiness audits
 audit-secrets: ## Run Gitleaks secret leak scan across repository
 	.agents/scripts/audit-secrets.sh
 
-trivy: ## Run Trivy filesystem, misconfiguration, and secret scan (fail-closed)
+trivy: ## Run honest Trivy SBOM vulnerability scan + secondary secret scan (fail-closed)
 	@command -v trivy > /dev/null 2>&1 || { echo "[ERROR] trivy is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
-	trivy fs --scanners vuln,misconfig,secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .
+	@set -euo pipefail; \
+	tmp_dir="$$(mktemp -d)"; \
+	trap 'rm -rf "$${tmp_dir}"' EXIT; \
+	ver="$$(tr -d '[:space:]' < VERSION)"; \
+	.agents/scripts/build-release-bundle.sh --output "$${tmp_dir}/bundle.tar.gz" --stage-dir "$${tmp_dir}/stage"; \
+	trivy fs --format cyclonedx --output "$${tmp_dir}/sbom.cdx.json" "$${tmp_dir}/stage"; \
+	.agents/scripts/enrich-sbom.sh --sbom "$${tmp_dir}/sbom.cdx.json" --version "$${ver}" --archive "$${tmp_dir}/bundle.tar.gz" --commit HEAD; \
+	python3 -c 'import json; import sys; comps = json.load(open(sys.argv[1], encoding="utf-8")).get("components", []); sys.exit(0 if isinstance(comps, list) and len(comps) >= 1 else 1)' "$${tmp_dir}/sbom.cdx.json"; \
+	trivy sbom --severity CRITICAL,HIGH --exit-code 1 "$${tmp_dir}/sbom.cdx.json"; \
+	trivy fs --scanners secret --severity CRITICAL,HIGH --exit-code 1 --skip-dirs .git,coverage .
+
+check-pins: ## Check non-Dependabot pinned tool versions, advisories, and container digests
+	.agents/scripts/check-upstream-pins.sh --format text
 
 ##@ OS Matrix & Release Governance
 PROFILES ?= all

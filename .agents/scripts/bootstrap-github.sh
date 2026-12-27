@@ -160,7 +160,8 @@ load_conf_defaults() {
         esac
     done < <(
         python3 - "${conf_path}" << 'PYEOF'
-import re, sys
+import re
+import sys
 
 pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
 with open(sys.argv[1], "r", encoding="utf-8") as f:

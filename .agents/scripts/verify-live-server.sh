@@ -141,7 +141,9 @@ validate_and_load_conf() {
         esac
     done < <(
         python3 - "${abs_conf}" "${HOME:-}" << 'PYEOF'
-import re, sys
+import re
+import sys
+
 pat = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=(.*)$")
 home_dir = sys.argv[2]
 with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -160,11 +162,13 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
             out, i = [], 1
             while i < len(rhs):
                 if rhs[i] == "\\" and i + 1 < len(rhs):
-                    out.append(rhs[i + 1]); i += 2
+                    out.append(rhs[i + 1])
+                    i += 2
                 elif rhs[i] == '"':
                     break
                 else:
-                    out.append(rhs[i]); i += 1
+                    out.append(rhs[i])
+                    i += 1
             v = "".join(out)
             if home_dir:
                 v = v.replace("${HOME}", home_dir).replace("$HOME", home_dir)
