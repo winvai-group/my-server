@@ -685,9 +685,26 @@ test_enterprise_remediation_contracts() {
     rc=0
     "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,111" > /dev/null 2>&1 || rc=$?
     assert_equals "2" "${rc}" "apply-governance.sh --mode team rejects duplicate reviewer IDs"
+
+    # Hermetic mock gh for dry-run team-mode & secret_scanning checks (containers lack gh binary)
+    sandbox="$(create_test_sandbox)"
+    cat << 'EOF' > "${sandbox}/gh"
+#!/bin/bash
+if [[ "$*" == "api repos/example-owner/example-repo" ]]; then
+    echo '{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}'
+    exit 0
+fi
+if [[ "$*" == "api repos/example-owner/example-repo/environments/release" ]]; then
+    echo '{"protection_rules":[{"type":"wait_timer","wait_timer":15}],"deployment_branch_policy":{"custom_branch_policies":true}}'
+    exit 0
+fi
+exit 0
+EOF
+    chmod +x "${sandbox}/gh"
     rc=0
-    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,222" --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
+    PATH="${sandbox}:${PATH}" "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,222" --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "apply-governance.sh --mode team accepts 2 distinct reviewer IDs (dry-run)"
+    cleanup_test_sandbox "${sandbox}"
 
     # WP-8: no trap RETURN in apply-governance.sh; fail-closed on secret_scanning: disabled
     if grep -q 'RETURN' "${REPO_ROOT}/governance/apply-governance.sh"; then
