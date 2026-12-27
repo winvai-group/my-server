@@ -83,7 +83,9 @@ esac
 mkdir -p "${KNOWLEDGE_DIR}"
 local_py_rc=0
 python3 - "${QUIRKS_FILE}" "${DISTRO}" "${QUIRK_TITLE}" "${QUIRK_DESC}" "${QUIRK_FIX}" << 'PYEOF' || local_py_rc=$?
-import os, re, sys
+import os
+import re
+import sys
 
 quirks_file, distro, title, desc, fix = sys.argv[1:6]
 combined = "\n".join([title, desc, fix])

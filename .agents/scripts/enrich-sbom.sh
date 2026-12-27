@@ -221,7 +221,7 @@ cleaned = []
 for comp in existing_components:
     comp_name = str(comp.get("name", ""))
     comp_ref = str(comp.get("bom-ref", ""))
-    if comp_name.startswith("/tmp/") or comp_ref.startswith(f"pkg:github/DNSCrypt/dnscrypt-proxy@"):
+    if comp_name.startswith("/tmp/") or comp_ref.startswith("pkg:github/DNSCrypt/dnscrypt-proxy@"):  # noqa: S108  # justified: filtering stale build paths, not creating temp files
         continue
     cleaned.append(comp)
 
@@ -235,7 +235,7 @@ for arch in sorted(dnscrypt_hashes):
             "name": "dnscrypt-proxy",
             "version": dnscrypt_ver,
             "scope": "optional",
-            "purl": f"pkg:github/DNSCrypt/dnscrypt-proxy@{dnscrypt_ver}",
+            "purl": f"pkg:github/DNSCrypt/dnscrypt-proxy@{dnscrypt_ver}?arch={arch}",
             "hashes": [{"alg": "SHA-256", "content": digest}],
             "properties": [
                 {"name": "arch_bundle", "value": arch},
@@ -255,7 +255,7 @@ sbom["components"] = sorted(cleaned, key=lambda c: (c.get("name", ""), c.get("bo
 serialized = json.dumps(sbom, indent=2, sort_keys=True) + "\n"
 
 # Fail-closed validation: no ephemeral /tmp paths, non-empty components, clean root component
-if "/tmp/" in serialized:
+if "/tmp/" in serialized:  # noqa: S108  # justified: validation check forbidding ephemeral paths in SBOM output
     sys.stderr.write("ERROR: Enriched SBOM still contains ephemeral '/tmp/' path.\n")
     sys.exit(1)
 if not sbom["components"]:

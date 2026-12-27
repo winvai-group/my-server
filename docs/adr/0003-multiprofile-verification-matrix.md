@@ -1,6 +1,6 @@
 # 0003. Multi-Profile Verification Matrix (`2 Ubuntu LTS × 4 Profiles`)
 
-- **Status**: Accepted (awaiting operator-confirmed canonical overrides in `.agents/knowledge/matrix-profiles.json` and real 8-run VMware baseline)
+- **Status**: Accepted (baseline `8/8 docker_smoke` + `8/8 real_host_e2e` recorded on commit `830815f` in `.agents/knowledge/os-matrix-state.json`)
 - **Date**: 2026-12-27
 
 ## Context
@@ -22,4 +22,4 @@ Previously, `run-docker-matrix.sh` and `run-vmware-matrix.sh` verified only a si
 
 - **Positive:** Prevents silent regressions across standalone web, co-located Docker/Supabase, and VPN/nftables topologies; eliminates hidden local-only test drift; protects secrets strictly via manifest allowlisting and `pre-tool-check.sh`.
 - **Trade-off:** Full release verification increases sequential VMware wall-clock time to 8 clean-baseline cycles (measured runtime to be recorded here after the first real `2 × 4` run).
-- **Governance Follow-Up:** After the initial manifest is approved and merged, apply the human-approved patch to `.agents/hooks/pre-tool-check.sh` protecting `.agents/knowledge/matrix-profiles.json` writes and nested `config/profiles/*.conf` reads.
+- **Governance:** `.agents/hooks/pre-tool-check.sh` already enforces write protection on `.agents/knowledge/matrix-profiles.json` (line 63) and read protection on nested `config/profiles/*.conf` (line 76).

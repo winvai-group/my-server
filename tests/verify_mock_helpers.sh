@@ -158,9 +158,6 @@ run_mocked_suite() {
         FAIL2BAN_JAIL_LOCAL="${sandbox}/jail.local" \
         FAIL2BAN_LOG_FILE="${sandbox}/fail2ban.log" \
         TARGET_SSH_PORT=2222 \
-        PORT_HTTP=80 \
-        PORT_HTTPS=443 \
-        LOOPBACK_IPV4="127.0.0.1" \
         TARGET_ADMIN_USER="test-admin" \
         TARGET_HOSTNAME="server.hardened.local" \
         TEST_EXTERNAL_DNS_IP="${DEFAULT_TEST_EXTERNAL_DNS_IP}" \

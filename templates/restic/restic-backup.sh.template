@@ -9,10 +9,23 @@ set -euo pipefail
 notify_on_exit() {
     local exit_code=$?
     if [[ "${exit_code}" -ne 0 && -n "${RESTIC_FAILURE_WEBHOOK_URL:-}" ]]; then
+        if [[ ! "${RESTIC_FAILURE_WEBHOOK_URL}" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "WARN: Ignoring invalid RESTIC_FAILURE_WEBHOOK_URL (must start with https:// and contain no whitespace)." >&2
+            return 0
+        fi
         if command -v curl > /dev/null 2>&1; then
-            curl -fsS --max-time 10 --connect-timeout 5 \
+            local host_name payload
+            host_name="$(hostname -f 2> /dev/null || hostname)"
+            payload="$(
+                python3 - "restic-backup failed on ${host_name} with exit code ${exit_code}" << 'PYEOF'
+import json
+import sys
+print(json.dumps({"text": sys.argv[1]}))
+PYEOF
+            )"
+            curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --connect-timeout 5 \
                 -H "Content-Type: application/json" \
-                -d "{\"text\":\"restic-backup failed on $(hostname -f 2> /dev/null || hostname) with exit code ${exit_code}\"}" \
+                -d "${payload}" \
                 "${RESTIC_FAILURE_WEBHOOK_URL}" > /dev/null 2>&1 || \
                 echo "WARN: Failed to send restic failure webhook notification." >&2
         fi

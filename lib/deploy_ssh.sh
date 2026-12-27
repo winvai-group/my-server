@@ -51,7 +51,8 @@ probe_tcp_port() {
     # cannot falsely report closed ports as active SSH endpoints.
     if command -v python3 &> /dev/null; then
         python3 -c '
-import socket, sys
+import socket
+import sys
 host, port, timeout_s = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 try:
     with socket.create_connection((host, port), timeout=timeout_s) as sock:
@@ -106,7 +107,8 @@ append_ssh_extra_opts() {
     local parsed=()
     mapfile -d '' -t parsed < <(
         python3 - "${raw_opts}" << 'PYEOF'
-import shlex, sys
+import shlex
+import sys
 for tok in shlex.split(sys.argv[1]):
     sys.stdout.buffer.write(tok.encode("utf-8") + b"\0")
 PYEOF

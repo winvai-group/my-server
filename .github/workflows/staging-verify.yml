@@ -96,24 +96,35 @@ jobs:
           if [[ -n "${STAGING_SSH_PRIVATE_KEY:-}" ]]; then
             STAGING_SSH_PRIVATE_KEY="$(printf '%s' "${STAGING_SSH_PRIVATE_KEY}" | tr -d '\r')"
             KEY_PATH="${HOME}/.ssh/staging_deploy_key"
-            printf '%s\n' "${STAGING_SSH_PRIVATE_KEY}" > "${KEY_PATH}"
-            chmod 600 "${KEY_PATH}"
+            (umask 077 && printf '%s\n' "${STAGING_SSH_PRIVATE_KEY}" > "${KEY_PATH}")
           fi
 
           STAGING_SSH_KNOWN_HOSTS="$(printf '%s' "${STAGING_SSH_KNOWN_HOSTS}" | tr -d '\r')"
-          printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts"
-          chmod 600 "${HOME}/.ssh/staging_known_hosts"
+          (umask 077 && printf '%s\n' "${STAGING_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/staging_known_hosts")
           # lib/deploy_ssh.sh parses SSH_EXTRA_OPTS via shlex.split and supplies ConnectTimeout/ServerAlive* first.
-          QUOTED_KNOWN_HOSTS="$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "${HOME}/.ssh/staging_known_hosts")"
+          QUOTED_KNOWN_HOSTS="$(
+            python3 - "${HOME}/.ssh/staging_known_hosts" << 'PYEOF'
+          import shlex
+          import sys
+          print(shlex.quote(sys.argv[1]))
+          PYEOF
+          )"
           EXTRA_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${QUOTED_KNOWN_HOSTS}"
 
           ADMIN_KEY="${STAGING_ADMIN_PUBKEY:-}"
           if [[ -n "${ADMIN_KEY}" ]]; then
             ADMIN_KEY="$(printf '%s' "${ADMIN_KEY}" | tr -d '\r')"
+            echo "::add-mask::${ADMIN_KEY}"
           elif [[ -n "${KEY_PATH}" ]]; then
             ADMIN_KEY="$(ssh-keygen -y -f "${KEY_PATH}")"
             if [[ -n "${ADMIN_KEY}" ]]; then
               echo "::add-mask::${ADMIN_KEY}"
+            fi
+          fi
+          if [[ -n "${ADMIN_KEY}" ]]; then
+            if ! printf '%s\n' "${ADMIN_KEY}" | ssh-keygen -l -f - > /dev/null 2>&1; then
+              echo "::error::Invalid STAGING_ADMIN_PUBKEY format (expected OpenSSH public key)."
+              exit 1
             fi
           fi
 
@@ -153,7 +164,8 @@ jobs:
           KEY_PATH="${KEY_PATH}" \
           ADMIN_KEY="${ADMIN_KEY}" \
           python3 - << 'PYEOF' | .agents/scripts/generate-test-conf.sh --output config/server.conf --json-stdin
-          import json, os
+          import json
+          import os
           d = {
               "SERVER_IP": os.environ["STAGING_SERVER_IP"],
               "SSH_PORT": os.environ["EFFECTIVE_PORT"],

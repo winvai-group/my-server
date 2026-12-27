@@ -23,7 +23,7 @@ if [[ "${CURRENT_BRANCH}" == "main" ]]; then
 fi
 
 # 1. Validate Bash Syntax across all scripts and hooks
-if ! find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" -exec bash -c '
+if ! find "${REPO_ROOT}" \( -name "*.sh" -o -name "*.sh.template" -o -path "*/.agents/hooks/git-hooks/*" \) -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" -exec bash -c '
     status=0
     for file; do
         if ! bash -n "${file}"; then
@@ -66,7 +66,7 @@ if ! command -v shellcheck > /dev/null 2>&1; then
     echo "=== [PRE-COMMIT HOOK ERROR] shellcheck is required (fail-closed)! ===" >&2
     exit 1
 fi
-find "${REPO_ROOT}" \( -name "*.sh" -o -path "*/.agents/hooks/git-hooks/*" \) \
+find "${REPO_ROOT}" \( -name "*.sh" -o -name "*.sh.template" -o -path "*/.agents/hooks/git-hooks/*" \) \
     -not -path "*/.git/*" -not -path "*/coverage/*" -not -name "*.sample" -print0 \
     | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
 
@@ -77,5 +77,10 @@ if ! command -v yamllint > /dev/null 2>&1; then
 fi
 yamllint -c "${REPO_ROOT}/.yamllint.yml" \
     "${REPO_ROOT}/.github" "${REPO_ROOT}/.yamllint.yml" "${REPO_ROOT}/.pre-commit-config.yaml"
+
+# 9. Inline Python AST + Ruff (E,F,B,S) (fail-closed)
+if [[ -x "${AGENTS_SCRIPTS}/audit-inline-python.sh" ]]; then
+    "${AGENTS_SCRIPTS}/audit-inline-python.sh"
+fi
 
 echo "=== [PRE-COMMIT HOOK] All checks passed successfully! ==="

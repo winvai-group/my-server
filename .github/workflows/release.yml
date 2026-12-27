@@ -27,9 +27,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify Tag Matches VERSION File
+      - name: Verify Tag Matches VERSION File (Strict SemVer First)
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "${TAG_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) is not a valid SemVer string."
+            exit 1
+          fi
           FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
           if [[ "${TAG_VERSION}" != "${FILE_VERSION}" ]]; then
             echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
@@ -47,7 +51,7 @@ jobs:
       - name: Verify Cryptographic Tag Signature
         run: |
           set -euo pipefail
-          GNUPGHOME="$(mktemp -d)"
+          GNUPGHOME="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
           export GNUPGHOME
           chmod 700 "${GNUPGHOME}"
           trap 'rm -rf "${GNUPGHOME}"' EXIT
@@ -55,10 +59,16 @@ jobs:
             echo "::error::Missing or invalid .github/release-gpg-pubkey.asc on origin/main."
             exit 1
           fi
-          EXPECTED_GPG_FPR="073BA262A7FF303753050B3CBEE4B93A8BCF8C57"
+          EXPECTED_GPG_FPR="E6C8B455577EF998BF014A224C4451BC505A4BF3"
+          EXPECTED_RELEASE_SUB_FPR="C3FF21576D42F6F946C49DF5211D1713DE8A6D02"
           PRIMARY_FPRS="$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
+          SUBKEY_FPRS="$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "sub" { s = 1; next } s && $1 == "fpr" { print $10; s = 0 }')"
           if [[ "${PRIMARY_FPRS}" != "${EXPECTED_GPG_FPR}" ]]; then
             echo "::error::Expected solely pinned primary GPG key ${EXPECTED_GPG_FPR} in .github/release-gpg-pubkey.asc."
+            exit 1
+          fi
+          if [[ "${SUBKEY_FPRS}" != "${EXPECTED_RELEASE_SUB_FPR}" ]]; then
+            echo "::error::Expected solely pinned release subkey ${EXPECTED_RELEASE_SUB_FPR} in .github/release-gpg-pubkey.asc."
             exit 1
           fi
           # actions/checkout may write the dereferenced commit SHA to refs/tags/<tag>;
@@ -78,9 +88,24 @@ jobs:
             echo "::error::Tag '${GITHUB_REF_NAME}' failed GPG signature verification (git verify-tag)."
             exit 1
           fi
-          VALIDSIG_PRIMARY="$(git verify-tag --raw "${GITHUB_REF_NAME}" 2>&1 | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $12 }')"
+          RAW_SIG="$(git verify-tag --raw "${GITHUB_REF_NAME}" 2>&1)"
+          if grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG)\b' <<< "${RAW_SIG}"; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' reported invalid/expired/revoked GPG status."
+            exit 1
+          fi
+          VALIDSIG_COUNT="$(grep -cE '^\[GNUPG:\] VALIDSIG ' <<< "${RAW_SIG}" || true)"
+          if [[ "${VALIDSIG_COUNT}" -ne 1 ]]; then
+            echo "::error::Expected exactly 1 VALIDSIG line for tag '${GITHUB_REF_NAME}', got ${VALIDSIG_COUNT}."
+            exit 1
+          fi
+          VALIDSIG_SUBKEY="$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3 }' <<< "${RAW_SIG}")"
+          VALIDSIG_PRIMARY="$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $12 }' <<< "${RAW_SIG}")"
           if [[ "${VALIDSIG_PRIMARY}" != "${EXPECTED_GPG_FPR}" ]]; then
             echo "::error::Tag '${GITHUB_REF_NAME}' VALIDSIG primary key '${VALIDSIG_PRIMARY:-missing}' does not match pinned key ${EXPECTED_GPG_FPR}."
+            exit 1
+          fi
+          if [[ "${VALIDSIG_SUBKEY}" != "${EXPECTED_RELEASE_SUB_FPR}" ]]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' subkey '${VALIDSIG_SUBKEY:-missing}' != pinned ${EXPECTED_RELEASE_SUB_FPR}."
             exit 1
           fi
 
@@ -125,7 +150,17 @@ jobs:
 
       - name: Verify Main Branch Gatekeeper
         run: |
-          .agents/scripts/gatekeeper-main.sh --branch main --commit "${GITHUB_SHA}"
+          set -euo pipefail
+          TRUSTED_WT="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}" gatekeeper-main.XXXXXX)"
+          trap 'git worktree remove --force "${TRUSTED_WT}" > /dev/null 2>&1 || rm -rf "${TRUSTED_WT}"' EXIT
+          git worktree add --detach "${TRUSTED_WT}" origin/main
+          MATRIX_STATE_FILE="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json" \
+          MATRIX_ATTESTATION_SIG="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json.asc" \
+          MATRIX_ATTESTOR_PUBKEY="${TRUSTED_WT}/.github/matrix-attestor-pubkey.asc" \
+            "${TRUSTED_WT}/.agents/scripts/gatekeeper-main.sh" \
+            --branch main \
+            --commit "${GITHUB_SHA}" \
+            --repo-root "${GITHUB_WORKSPACE}"
 
   build-and-release:
     name: Build, Attest & Publish Release
@@ -167,37 +202,11 @@ jobs:
           ARCHIVE_VERSIONED="linux-hardening-setup-${VERSION}.tar.gz"
           ARCHIVE_CANONICAL="linux-hardening-setup.tar.gz"
           SBOM_FILE="linux-hardening-setup-${VERSION}.sbom.cdx.json"
-          SBOM_STAGE_DIR="$(mktemp -d)"
-          TMP_ARCHIVE="$(mktemp)"
-          trap 'rm -f "${TMP_ARCHIVE}"' EXIT
-          # Strict allowlist of runtime files only (excludes .git, .github, .agents, tests, coverage, *.conf, secrets)
-          # Pipe through gzip -n to omit build timestamp from gzip header for reproducible SHA-256 digests.
-          tar \
-            --sort=name \
-            --mtime='UTC 1970-01-01' \
-            --owner=0 \
-            --group=0 \
-            --numeric-owner \
-            --exclude='*.conf' \
-            --exclude='.env' \
-            --exclude='id_*' \
-            --exclude='*.pem' \
-            --exclude='*.key' \
-            -cf - \
-            deploy.sh \
-            setup.sh \
-            VERSION \
-            LICENSE \
-            README.md \
-            README_RU.md \
-            config/server.conf.example \
-            lib \
-            templates \
-            | gzip -n > "${TMP_ARCHIVE}"
-          mv "${TMP_ARCHIVE}" "./${ARCHIVE_VERSIONED}"
-          trap - EXIT
-          cp "${ARCHIVE_VERSIONED}" "${ARCHIVE_CANONICAL}"
-          tar -xzf "./${ARCHIVE_VERSIONED}" -C "${SBOM_STAGE_DIR}"
+          SBOM_STAGE_DIR="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
+          .agents/scripts/build-release-bundle.sh \
+            --output "./${ARCHIVE_VERSIONED}" \
+            --canonical "./${ARCHIVE_CANONICAL}" \
+            --stage-dir "${SBOM_STAGE_DIR}"
           {
             echo "ARCHIVE_VERSIONED=${ARCHIVE_VERSIONED}"
             echo "ARCHIVE_CANONICAL=${ARCHIVE_CANONICAL}"
@@ -217,17 +226,43 @@ jobs:
           REPO_SLUG: ${{ github.repository }}
           TARGET_COMMIT_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           .agents/scripts/enrich-sbom.sh \
             --sbom "${SBOM_FILE}" \
             --version "${RELEASE_VERSION}" \
             --archive "${ARCHIVE_VERSIONED}" \
             --commit "${TARGET_COMMIT_SHA}" \
             --repo "${REPO_SLUG}"
+          SBOM_BYTES="$(wc -c < "${SBOM_FILE}")"
+          if ((SBOM_BYTES > 16777216)); then
+            echo "::error::SBOM size (${SBOM_BYTES} bytes) exceeds GitHub attestation limit (16777216 bytes)."
+            exit 1
+          fi
+          python3 - "${SBOM_FILE}" << 'PYEOF'
+          import json
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              sbom = json.load(f)
+          comps = sbom.get("components", [])
+          if not isinstance(comps, list) or len(comps) < 1:
+              sys.stderr.write("::error::Release SBOM contains 0 components (fail-closed).\n")
+              sys.exit(1)
+          print(f"Release SBOM verified: {len(comps)} component(s).")
+          PYEOF
+
+      - name: Scan Release SBOM with Trivy (Pre-Publish Gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: ${{ env.SBOM_FILE }}
+          severity: CRITICAL,HIGH
+          exit-code: "1"
 
       - name: Cleanup SBOM Staging Directory
         if: always()
         run: |
-          if [[ -n "${SBOM_STAGE_DIR:-}" && "${SBOM_STAGE_DIR}" == /tmp/* ]]; then
+          if [[ -n "${SBOM_STAGE_DIR:-}" && "${SBOM_STAGE_DIR}" == "${RUNNER_TEMP:-/tmp}/"* ]]; then
             rm -rf "${SBOM_STAGE_DIR}"
           fi
 
@@ -245,14 +280,26 @@ jobs:
             ${{ env.SBOM_FILE }}
             SHA256SUMS
 
+      - name: Attest CycloneDX SBOM (Public Repositories)
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: |
+            ${{ env.ARCHIVE_VERSIONED }}
+            ${{ env.ARCHIVE_CANONICAL }}
+            SHA256SUMS
+          sbom-path: ${{ env.SBOM_FILE }}
+
       - name: Extract Release Notes from CHANGELOG.md
         id: release_notes
         run: |
           VERSION="${RELEASE_VERSION}"
-          NOTES_FILE="$(mktemp)"
+          NOTES_FILE="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
           export VERSION NOTES_FILE
           python3 - << 'PYEOF'
-          import os, re, sys
+          import os
+          import re
+          import sys
 
           ver = os.environ["VERSION"]
           notes_file = os.environ["NOTES_FILE"]
@@ -293,6 +340,6 @@ jobs:
       - name: Cleanup Temporary Release Notes
         if: always()
         run: |
-          if [[ -n "${NOTES_FILE:-}" && "${NOTES_FILE}" == /tmp/* ]]; then
+          if [[ -n "${NOTES_FILE:-}" && "${NOTES_FILE}" == "${RUNNER_TEMP:-/tmp}/"* ]]; then
             rm -f "${NOTES_FILE}"
           fi

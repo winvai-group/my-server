@@ -34,7 +34,9 @@ fi
 CLI_FLAGS=()
 mapfile -t CLI_FLAGS < <(
     python3 - "${REPO_ROOT}/setup.sh" "${REPO_ROOT}/deploy.sh" << 'PYEOF'
-import re, sys
+import re
+import sys
+
 flags = set()
 for path in sys.argv[1:]:
     with open(path, "r", encoding="utf-8") as f:
@@ -82,7 +84,33 @@ if [[ -x "${SCRIPT_DIR}/sync-docs.sh" ]]; then
     fi
 fi
 
-# 5. Git Pre-Commit Sync Invariant Check (fail-closed if git diff fails)
+# 5. Regression check: forbid stale 2/2 matrix wording in active templates, scripts, and docs (WP-9)
+STALE_MATRIX_HITS=""
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+    STALE_MATRIX_HITS="$(
+        git -C "${REPO_ROOT}" grep -nE '2/2 (docker_smoke|real_host_e2e|VMware)' -- \
+            .github/ .agents/scripts/ CONTRIBUTING.md docs/adr/ README.md README_RU.md \
+            ':(exclude).agents/scripts/audit-doc-sync.sh' \
+            ':(exclude)CHANGELOG.md' 2> /dev/null || true
+    )"
+else
+    STALE_MATRIX_HITS="$(
+        grep -rnE '2/2 (docker_smoke|real_host_e2e|VMware)' \
+            "${REPO_ROOT}/.github" "${REPO_ROOT}/.agents/scripts" \
+            "${REPO_ROOT}/CONTRIBUTING.md" "${REPO_ROOT}/docs/adr" \
+            "${REPO_ROOT}/README.md" "${REPO_ROOT}/README_RU.md" \
+            --exclude='audit-doc-sync.sh' 2> /dev/null || true
+    )"
+fi
+if [[ -n "${STALE_MATRIX_HITS}" ]]; then
+    log_warn "Stale '2/2' matrix wording detected (expected '8/8' for 2 OS x 4 profiles):"
+    while IFS= read -r hit; do
+        [[ -n "${hit}" ]] && log_warn "  ${hit}"
+        VIOLATIONS=$((VIOLATIONS + 1))
+    done <<< "${STALE_MATRIX_HITS}"
+fi
+
+# 6. Git Pre-Commit Sync Invariant Check (fail-closed if git diff fails)
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
     code_changes=""
     doc_changes=""

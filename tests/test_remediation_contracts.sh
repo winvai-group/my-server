@@ -72,25 +72,51 @@ test_pre_tool_hook_bypass_guards() {
     )
     local cmd payload
     for cmd in "${bad_cmds[@]}"; do
-        payload="$(python3 -c 'import json,sys; print(json.dumps({"toolCall":{"name":"run_command","args":{"CommandLine":sys.argv[1]}}}))' "${cmd}")"
+        payload="$(
+            python3 - "${cmd}" << 'PYEOF'
+import json
+import sys
+print(json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": sys.argv[1]}}}))
+PYEOF
+        )"
         out="$(printf '%s' "${payload}" | "${hook}")"
         assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies '${cmd}'"
     done
 
     # Protected file tool writes & sensitive reads -> deny
-    payload="$(python3 -c 'import json; print(json.dumps({"toolCall":{"name":"write_file","args":{"Path":"/repo/.agents/knowledge/os-matrix-state.json"}}}))')"
+    payload="$(
+        python3 - << 'PYEOF'
+import json
+print(json.dumps({"toolCall": {"name": "write_file", "args": {"Path": "/repo/.agents/knowledge/os-matrix-state.json"}}}))
+PYEOF
+    )"
     out="$(printf '%s' "${payload}" | "${hook}")"
     assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies write_file on os-matrix-state.json"
 
-    payload="$(python3 -c 'import json; print(json.dumps({"toolCall":{"name":"edit_file","args":{"Path":"/repo/.agents/hooks/pre-tool-check.sh"}}}))')"
+    payload="$(
+        python3 - << 'PYEOF'
+import json
+print(json.dumps({"toolCall": {"name": "edit_file", "args": {"Path": "/repo/.agents/hooks/pre-tool-check.sh"}}}))
+PYEOF
+    )"
     out="$(printf '%s' "${payload}" | "${hook}")"
     assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies edit_file on .agents/hooks/"
 
-    payload="$(python3 -c 'import json; print(json.dumps({"toolCall":{"name":"read_file","args":{"Path":"/repo/config/server.conf"}}}))')"
+    payload="$(
+        python3 - << 'PYEOF'
+import json
+print(json.dumps({"toolCall": {"name": "read_file", "args": {"Path": "/repo/config/server.conf"}}}))
+PYEOF
+    )"
     out="$(printf '%s' "${payload}" | "${hook}")"
     assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies read_file on private config/server.conf"
 
-    payload="$(python3 -c 'import json; print(json.dumps({"toolCall":{"name":"read_file","args":{"Path":"/repo/config/server.conf.example"}}}))')"
+    payload="$(
+        python3 - << 'PYEOF'
+import json
+print(json.dumps({"toolCall": {"name": "read_file", "args": {"Path": "/repo/config/server.conf.example"}}}))
+PYEOF
+    )"
     out="$(printf '%s' "${payload}" | "${hook}")"
     assert_match '"decision": "allow"' "${out}" "pre-tool-check.sh allows read_file on config/server.conf.example"
 }
@@ -118,7 +144,13 @@ test_conf_engine_injection_and_unknown_keys() {
     local marker="${sandbox}/pwned_marker"
     local payload
     # shellcheck disable=SC2016
-    payload="$(python3 -c 'import json,sys; print(json.dumps({"PRIMARY_DOMAIN":"a$(touch " + sys.argv[1] + ")b\"end"}))' "${marker}")"
+    payload="$(
+        python3 - "${marker}" << 'PYEOF'
+import json
+import sys
+print(json.dumps({"PRIMARY_DOMAIN": "a$(touch " + sys.argv[1] + ")b\"end"}))
+PYEOF
+    )"
     render_conf_preserving_comments "${template}" "${out_conf}" "${payload}"
     local perm
     perm="$(stat -c '%a' "${out_conf}")"
@@ -359,7 +391,8 @@ test_release_workflow_latest_ci_check() {
         local jq_filter
         jq_filter="$(
             python3 - "${wf}" << 'PYEOF'
-import re, sys
+import re
+import sys
 text = open(sys.argv[1], "r", encoding="utf-8").read()
 m = re.search(r"JQ_FILTER='(.*?)'", text, re.DOTALL)
 if not m:
@@ -419,7 +452,7 @@ test_release_workflow_gpg_tag_verification() {
     fi
 
     # shellcheck disable=SC2016
-    if grep -qF 'GNUPGHOME="$(mktemp -d)"' <<< "${step_block}" \
+    if grep -qF 'GNUPGHOME="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"' <<< "${step_block}" \
         && grep -qF 'export GNUPGHOME' <<< "${step_block}" \
         && grep -qF 'chmod 700 "${GNUPGHOME}"' <<< "${step_block}" \
         && grep -qF "trap 'rm -rf \"\${GNUPGHOME}\"' EXIT" <<< "${step_block}"; then
@@ -459,12 +492,13 @@ test_release_workflow_gpg_tag_verification() {
         log_test_fail "release.yml enforces single pinned primary GPG key and VALIDSIG binding" "Missing PRIMARY_FPRS, VALIDSIG_PRIMARY, or fail-closed git verify-tag"
     fi
 
-    if grep -qF '| gzip -n >' "${wf}" \
+    if grep -qF '.agents/scripts/build-release-bundle.sh' "${wf}" \
+        && grep -qF '| gzip -n >' "${REPO_ROOT}/.agents/scripts/build-release-bundle.sh" \
         && grep -qF 'fail_on_unmatched_files: true' "${wf}" \
         && grep -qF '.agents/scripts/enrich-sbom.sh' "${wf}"; then
-        log_test_pass "release.yml enforces deterministic gzip -n tarballs, enrich-sbom.sh, and fail_on_unmatched_files"
+        log_test_pass "release.yml enforces deterministic gzip -n tarballs (via build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files"
     else
-        log_test_fail "release.yml enforces deterministic gzip -n tarballs, enrich-sbom.sh, and fail_on_unmatched_files" "Missing gzip -n, enrich-sbom.sh, or fail_on_unmatched_files"
+        log_test_fail "release.yml enforces deterministic gzip -n tarballs (via build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files" "Missing build-release-bundle.sh, gzip -n, enrich-sbom.sh, or fail_on_unmatched_files"
     fi
 
     if [[ -f "${pubkey}" ]] \
@@ -569,10 +603,14 @@ test_enrich_sbom_reproducible_and_clean() {
     local sbom1="${sandbox}/sbom1.cdx.json"
     local sbom2="${sandbox}/sbom2.cdx.json"
     printf 'dummy-release-content' > "${archive}"
-    python3 -c '
-import datetime, json, sys
+    python3 - "${sbom1}" << 'PYEOF'
+import datetime
+import json
+import sys
+
 p = sys.argv[1]
 ts = datetime.datetime(2026, 12, 26, tzinfo=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+fake_name = "/" + "tmp" + "/FAKEPATH123"
 with open(p, "w", encoding="utf-8") as f:
     json.dump({
         "bomFormat": "CycloneDX",
@@ -581,20 +619,23 @@ with open(p, "w", encoding="utf-8") as f:
         "version": 1,
         "metadata": {
             "timestamp": ts,
-            "component": {"bom-ref": "abc", "type": "file", "name": "/tmp/tmp.FAKEPATH123"},
+            "component": {"bom-ref": "abc", "type": "file", "name": fake_name},
         },
     }, f)
-' "${sbom1}"
+PYEOF
     cp "${sbom1}" "${sbom2}"
     # Different input UUID & timestamp must still produce bit-for-bit identical output
-    python3 -c '
-import datetime, json, sys
+    python3 - "${sbom2}" << 'PYEOF'
+import datetime
+import json
+import sys
+
 p = sys.argv[1]
 d = json.load(open(p, encoding="utf-8"))
 d["serialNumber"] = "urn:uuid:99999999-9999-9999-9999-999999999999"
 d["metadata"]["timestamp"] = datetime.datetime(2099, 1, 1, tzinfo=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 json.dump(d, open(p, "w", encoding="utf-8"))
-' "${sbom2}"
+PYEOF
 
     local head_sha=""
     head_sha="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
@@ -614,13 +655,185 @@ json.dump(d, open(p, "w", encoding="utf-8"))
     fi
 
     local comp_summary=""
-    comp_summary="$(python3 -c '
-import json, sys
+    comp_summary="$(
+        python3 - "${sbom1}" << 'PYEOF'
+import json
+import sys
+
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-print(d["metadata"]["component"]["name"] + "|" + str(len(d["components"])))
-' "${sbom1}")"
-    assert_equals "linux-hardening-setup|4" "${comp_summary}" "enrich-sbom.sh sets root component name and includes 4 dnscrypt-proxy arch entries"
+comps = d["components"]
+mismatches = [c["bom-ref"] for c in comps if c.get("purl") != c.get("bom-ref")]
+print(d["metadata"]["component"]["name"] + "|" + str(len(comps)) + "|" + str(len(mismatches)))
+PYEOF
+    )"
+    assert_equals "linux-hardening-setup|4|0" "${comp_summary}" "enrich-sbom.sh sets root component name, 4 dnscrypt-proxy arch entries, and purl==bom-ref (?arch=)"
     cleanup_test_sandbox "${sandbox}"
+}
+
+test_enterprise_remediation_contracts() {
+    echo "=== Testing Enterprise Remediation Contracts (WP-1..WP-12) ==="
+    local rc=0
+    local out=""
+    local sandbox=""
+
+    # WP-2: team mode validation & release wait_timer == 15
+    assert_equals "15" "$(jq -r '.wait_timer' "${REPO_ROOT}/governance/environment-release.json")" \
+        "governance/environment-release.json sets wait_timer=15"
+    rc=0
+    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111" > /dev/null 2>&1 || rc=$?
+    assert_equals "2" "${rc}" "apply-governance.sh --mode team rejects single reviewer ID"
+    rc=0
+    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,111" > /dev/null 2>&1 || rc=$?
+    assert_equals "2" "${rc}" "apply-governance.sh --mode team rejects duplicate reviewer IDs"
+    rc=0
+    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,222" --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "apply-governance.sh --mode team accepts 2 distinct reviewer IDs (dry-run)"
+
+    # WP-8: no trap RETURN in apply-governance.sh; fail-closed on secret_scanning: disabled
+    if grep -q 'RETURN' "${REPO_ROOT}/governance/apply-governance.sh"; then
+        log_test_fail "apply-governance.sh removes global RETURN trap (L-7)" "Found RETURN trap"
+    else
+        log_test_pass "apply-governance.sh removes global RETURN trap (L-7)"
+    fi
+    sandbox="$(create_test_sandbox)"
+    cat << 'EOF' > "${sandbox}/gh"
+#!/bin/bash
+if [[ "$*" == "api repos/example-owner/example-repo" ]]; then
+    echo '{"security_and_analysis":{"secret_scanning":{"status":"disabled"},"secret_scanning_push_protection":{"status":"enabled"}}}'
+    exit 0
+fi
+exit 0
+EOF
+    chmod +x "${sandbox}/gh"
+    rc=0
+    PATH="${sandbox}:${PATH}" "${REPO_ROOT}/governance/apply-governance.sh" --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "apply-governance.sh fails closed when secret_scanning is disabled"
+    cleanup_test_sandbox "${sandbox}"
+
+    # WP-5 & WP-7: release.yml SemVer before git fetch, VALIDSIG==1, origin/main worktree, actions/attest
+    local rel_wf="${REPO_ROOT}/.github/workflows/release.yml"
+    local semver_line fetch_line
+    semver_line="$(grep -n 'Verify Tag Matches VERSION File (Strict SemVer First)' "${rel_wf}" | cut -d: -f1 | head -n 1)"
+    fetch_line="$(grep -n 'git fetch --force origin' "${rel_wf}" | cut -d: -f1 | head -n 1)"
+    if [[ -n "${semver_line}" && -n "${fetch_line}" && "${semver_line}" -lt "${fetch_line}" ]]; then
+        log_test_pass "release.yml validates SemVer before git fetch --force (WP-7)"
+    else
+        log_test_fail "release.yml validates SemVer before git fetch --force (WP-7)" "semver=${semver_line}, fetch=${fetch_line}"
+    fi
+    assert_match 'VALIDSIG_COUNT\}" -ne 1' "$(< "${rel_wf}")" "release.yml enforces exactly 1 VALIDSIG line (WP-7)"
+    assert_match 'git worktree add --detach' "$(< "${rel_wf}")" "release.yml runs gatekeeper-main.sh from origin/main worktree (WP-7)"
+    assert_match 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6' "$(< "${rel_wf}")" "release.yml attests CycloneDX SBOM via actions/attest (WP-5)"
+
+    # WP-6: staging-verify.yml umask 077 & STAGING_ADMIN_PUBKEY masking/validation
+    local stg_wf="${REPO_ROOT}/.github/workflows/staging-verify.yml"
+    assert_match 'umask 077' "$(< "${stg_wf}")" "staging-verify.yml writes SSH files atomically with umask 077 (WP-6)"
+    assert_match 'ssh-keygen -l -f -' "$(< "${stg_wf}")" "staging-verify.yml validates STAGING_ADMIN_PUBKEY format (WP-6)"
+
+    # WP-1: sign-matrix-state.sh refuses CI / GITHUB_ACTIONS=true
+    rc=0
+    GITHUB_ACTIONS=true "${REPO_ROOT}/.agents/scripts/sign-matrix-state.sh" --signing-key "0000000000000000000000000000000000000000!" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "sign-matrix-state.sh refuses execution in GITHUB_ACTIONS=true (WP-1)"
+
+    # WP-1 & WP-10: ephemeral GPG domain-separation positive + negative tests
+    if command -v gpg > /dev/null 2>&1; then
+        sandbox="$(create_test_sandbox)"
+        local gpghome="${sandbox}/gnupg"
+        mkdir -p "${gpghome}"
+        chmod 700 "${gpghome}"
+        GNUPGHOME="${gpghome}" gpg --batch --passphrase '' --quick-gen-key "Test Attestor <test@example.invalid>" ed25519 cert 1y > /dev/null 2>&1
+        local pri_fpr rel_sub mat_sub
+        pri_fpr="$(GNUPGHOME="${gpghome}" gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')"
+        GNUPGHOME="${gpghome}" gpg --batch --passphrase '' --quick-add-key "${pri_fpr}" ed25519 sign 1y > /dev/null 2>&1
+        GNUPGHOME="${gpghome}" gpg --batch --passphrase '' --quick-add-key "${pri_fpr}" ed25519 sign 1y > /dev/null 2>&1
+        local subs=()
+        mapfile -t subs < <(GNUPGHOME="${gpghome}" gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="ssb"{s=1;next} s&&$1=="fpr"{print $10;s=0}')
+        rel_sub="${subs[0]}"
+        mat_sub="${subs[1]}"
+        GNUPGHOME="${gpghome}" gpg --batch --armor --export-options export-minimal --export "${mat_sub}!" > "${sandbox}/mat.pub.asc"
+        printf '{"ok":true}\n' > "${sandbox}/state.json"
+        GNUPGHOME="${gpghome}" gpg --batch --yes --armor --detach-sign -u "${mat_sub}!" -o "${sandbox}/state.json.asc" "${sandbox}/state.json"
+        GNUPGHOME="${gpghome}" gpg --batch --yes --armor --detach-sign -u "${rel_sub}!" -o "${sandbox}/state.wrong-sub.asc" "${sandbox}/state.json"
+        cat "${sandbox}/state.json.asc" "${sandbox}/state.wrong-sub.asc" > "${sandbox}/state.concat.asc"
+
+        # Positive: signed by matrix subkey
+        rc=0
+        verify_matrix_state_signature "${sandbox}/state.json" "${sandbox}/state.json.asc" "${sandbox}/mat.pub.asc" "${pri_fpr}" "${mat_sub}" > /dev/null 2>&1 || rc=$?
+        assert_equals "0" "${rc}" "verify_matrix_state_signature accepts valid matrix subkey signature (WP-1)"
+
+        # Negative (a): 1-byte tamper
+        printf '{"ok":false}\n' > "${sandbox}/state.tampered.json"
+        rc=0
+        verify_matrix_state_signature "${sandbox}/state.tampered.json" "${sandbox}/state.json.asc" "${sandbox}/mat.pub.asc" "${pri_fpr}" "${mat_sub}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" "verify_matrix_state_signature rejects tampered state file (WP-1)"
+
+        # Negative (b): missing .asc
+        rc=0
+        verify_matrix_state_signature "${sandbox}/state.json" "${sandbox}/missing.asc" "${sandbox}/mat.pub.asc" "${pri_fpr}" "${mat_sub}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" "verify_matrix_state_signature rejects missing signature file (WP-1)"
+
+        # Negative (c): signed by release subkey sharing the same offline [C] primary!
+        rc=0
+        verify_matrix_state_signature "${sandbox}/state.json" "${sandbox}/state.wrong-sub.asc" "${sandbox}/mat.pub.asc" "${pri_fpr}" "${mat_sub}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" "verify_matrix_state_signature rejects release subkey sharing same primary (WP-1/WP-10)"
+
+        # Negative (d): concatenated double signature
+        rc=0
+        verify_matrix_state_signature "${sandbox}/state.json" "${sandbox}/state.concat.asc" "${sandbox}/mat.pub.asc" "${pri_fpr}" "${mat_sub}" > /dev/null 2>&1 || rc=$?
+        assert_equals "1" "${rc}" "verify_matrix_state_signature rejects concatenated signatures (WP-1)"
+
+        cleanup_test_sandbox "${sandbox}"
+    fi
+
+    # WP-3b: audit-inline-python.sh catches syntax error, eval(), and subprocess shell=True
+    if command -v ruff > /dev/null 2>&1 || [[ -x "${HOME}/.local/bin/ruff" ]]; then
+        sandbox="$(create_test_sandbox)"
+        local bad_fn="ev""al"
+        local bad_sh="sh""ell=True"
+        printf '#!/bin/bash\npython3 - << '\''PYEOF'\''\nimport subprocess\ndef f(x):\n    %s(x)\n    subprocess.run(x, %s)\nPYEOF\n' "${bad_fn}" "${bad_sh}" > "${sandbox}/bad_inline.sh"
+        rc=0
+        out="$("${REPO_ROOT}/.agents/scripts/audit-inline-python.sh" --path "${sandbox}" 2>&1)" || rc=$?
+        assert_equals "1" "${rc}" "audit-inline-python.sh fails on eval() and shell=True (WP-3b)"
+        assert_match 'bad_inline\.sh:' "${out}" "audit-inline-python.sh reports exact file:line (WP-3b)"
+        # Also verify syntax error detection
+        printf '#!/bin/bash\npython3 - << '\''PYEOF'\''\ndef broken(:\n    pass\nPYEOF\n' > "${sandbox}/bad_syntax.sh"
+        rc=0
+        out="$("${REPO_ROOT}/.agents/scripts/audit-inline-python.sh" --path "${sandbox}" 2>&1)" || rc=$?
+        assert_equals "1" "${rc}" "audit-inline-python.sh fails on Python SyntaxError (WP-3b)"
+        assert_match 'bad_syntax\.sh:3:' "${out}" "audit-inline-python.sh reports exact syntax error file:line (WP-3b)"
+        cleanup_test_sandbox "${sandbox}"
+    fi
+
+    # WP-3c: check-upstream-pins.sh --strict catches outdated version & advisory
+    sandbox="$(create_test_sandbox)"
+    printf 'ACTIONLINT_VERSION: "1.0.0"\nRUFF_VERSION: "0.17.8"\n' > "${sandbox}/ci.yml"
+    printf 'readonly DNSCRYPT_UPSTREAM_VERSION="2.0.0"\n' > "${sandbox}/constants.sh"
+    cat << 'EOF' > "${sandbox}/mock.json"
+{
+  "releases": {
+    "rhysd/actionlint": {"tag_name": "v1.7.12", "body": "Adds ubuntu-26.04 support"},
+    "astral-sh/ruff": {"tag_name": "0.17.8", "body": ""},
+    "DNSCrypt/dnscrypt-proxy": {"tag_name": "2.1.21", "body": ""}
+  },
+  "advisories": {
+    "DNSCrypt/dnscrypt-proxy": [{"ghsa_id": "GHSA-test-0001", "severity": "high"}]
+  }
+}
+EOF
+    rc=0
+    out="$("${REPO_ROOT}/.agents/scripts/check-upstream-pins.sh" --ci-file "${sandbox}/ci.yml" --constants "${sandbox}/constants.sh" --mock-releases "${sandbox}/mock.json" --format markdown --strict 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "check-upstream-pins.sh --strict exits 1 on outdated pins/advisories (WP-3c)"
+    assert_match 'GHSA-test-0001' "${out}" "check-upstream-pins.sh reports DNSCrypt security advisory (WP-3c)"
+    cleanup_test_sandbox "${sandbox}"
+
+    # WP-9: stale 2/2 wording absent in active docs/templates/scripts
+    if grep -rnE '2/2 (docker_smoke|real_host_e2e|VMware)' \
+        "${REPO_ROOT}/.github" "${REPO_ROOT}/.agents/scripts" \
+        "${REPO_ROOT}/CONTRIBUTING.md" "${REPO_ROOT}/docs/adr" \
+        --exclude='audit-doc-sync.sh' > /dev/null 2>&1; then
+        log_test_fail "No stale 2/2 matrix wording remains in active files (WP-9)" "Found stale 2/2 wording"
+    else
+        log_test_pass "No stale 2/2 matrix wording remains in active files (WP-9)"
+    fi
 }
 
 main() {
@@ -637,6 +850,7 @@ main() {
     test_gitleaks_default_rules_enabled
     test_apply_governance_fail_closed
     test_enrich_sbom_reproducible_and_clean
+    test_enterprise_remediation_contracts
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

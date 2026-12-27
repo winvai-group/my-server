@@ -18,8 +18,11 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+
+GIT_BIN = shutil.which("git") or "/usr/bin/git"
 
 payload_raw = sys.argv[1]
 repo_root = sys.argv[2]
@@ -60,7 +63,9 @@ def is_protected_write_path(path):
     np = norm_path(path)
     protected_markers = (
         ".agents/knowledge/os-matrix-state.json",
+        ".agents/knowledge/os-matrix-state.json.asc",
         ".agents/knowledge/matrix-profiles.json",
+        ".github/matrix-attestor-pubkey.asc",
         "/.agents/hooks/",
         "/.agents/rules/",
     )
@@ -103,8 +108,8 @@ if not isinstance(cmd, str):
     deny("FAIL-CLOSED: CommandLine must be a string.")
 
 def get_current_branch(repo_dir):
-    res = subprocess.run(
-        ["git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "HEAD"],
+    res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_dir, "rev-parse", "--abbrev-ref", "HEAD"],
         capture_output=True,
         text=True,
     )
@@ -124,7 +129,7 @@ BLOCKED_PATTERNS = [
     (r"--skip-gatekeeper\b", "--skip-gatekeeper bypass is prohibited."),
     (r"--no-verify\b", "--no-verify hook bypass is prohibited."),
     (r"\bgh\s+pr\s+merge\b", "Automated 'gh pr merge' is prohibited; PR merges require human review."),
-    (r"\brm\b[^;&|\n]*os-matrix-state\.json\b", "Deleting os-matrix-state.json is prohibited."),
+    (r"\brm\b[^;&|\n]*(os-matrix-state\.json(\.asc)?|matrix-attestor-pubkey\.asc)\b", "Deleting matrix state, attestation signature, or attestor pubkey is prohibited."),
     (r"\b(cat|grep|egrep|fgrep|rg|head|tail|less|more|awk|sed|python3?)\b[^;&|\n]*(hosts\.yml|\bconfig/([^\s'\"]*/)?[^/\s'\"]*\.conf(\s|$|['\";|&]))", "Direct inspection of private config/*.conf or hosts.yml is prohibited."),
     (r"\bgh\s+auth\s+token\b", "Printing 'gh auth token' is strictly prohibited (Rule 09)."),
 ]
@@ -141,19 +146,38 @@ def split_shell_segments(command_line):
     while i < len(normalized):
         ch = normalized[i]
         if escaped:
-            buf.append(ch); escaped = False; i += 1; continue
+            buf.append(ch)
+            escaped = False
+            i += 1
+            continue
         if ch == "\\" and not in_single:
-            buf.append(ch); escaped = True; i += 1; continue
+            buf.append(ch)
+            escaped = True
+            i += 1
+            continue
         if ch == "'" and not in_double:
-            in_single = not in_single; buf.append(ch); i += 1; continue
+            in_single = not in_single
+            buf.append(ch)
+            i += 1
+            continue
         if ch == '"' and not in_single:
-            in_double = not in_double; buf.append(ch); i += 1; continue
+            in_double = not in_double
+            buf.append(ch)
+            i += 1
+            continue
         if not in_single and not in_double:
             if normalized[i:i + 2] in ("&&", "||"):
-                segments.append("".join(buf)); buf = []; i += 2; continue
+                segments.append("".join(buf))
+                buf = []
+                i += 2
+                continue
             if ch in (";", "\n", "|"):
-                segments.append("".join(buf)); buf = []; i += 1; continue
-        buf.append(ch); i += 1
+                segments.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
     if buf:
         segments.append("".join(buf))
     return segments
@@ -259,7 +283,7 @@ if push_kind == "TAG":
 if push_kind == "MAIN":
     if not os.path.isfile(gatekeeper_script) or not os.access(gatekeeper_script, os.X_OK):
         deny("FAIL-CLOSED: gatekeeper-main.sh is missing or not executable.")
-    res = subprocess.run([gatekeeper_script, "--branch", "main"], cwd=repo_root, capture_output=True, text=True)
+    res = subprocess.run([gatekeeper_script, "--branch", "main"], cwd=repo_root, capture_output=True, text=True)  # noqa: S603  # justified: validated repo gatekeeper script, shell=False
     if res.returncode != 0:
         deny(
             "BLOCKED BY GATEKEEPER: Both Ubuntu LTS targets (24.04 & 26.04 Docker + VMware E2E) "

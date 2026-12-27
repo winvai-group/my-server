@@ -20,7 +20,8 @@ source "${REPO_ROOT}/.agents/scripts/lib/os_matrix_def.sh"
 write_synthetic_manifest() {
     local dest="$1"
     python3 - "${dest}" << 'PYEOF'
-import json, sys
+import json
+import sys
 
 data = {
     "schema_version": 1,
@@ -92,9 +93,10 @@ test_manifest_validation_contracts() {
     # Forbidden key -> fail-closed
     local bad_secret="${sandbox}/bad-secret.json"
     python3 - "${manifest}" "${bad_secret}" << 'PYEOF'
-import json, sys
+import json
+import sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-d["profiles"]["standalone-web"]["overrides"]["INITIAL_PASSWORD"] = "nope"
+d["profiles"]["standalone-web"]["overrides"]["INITIAL_PASSWORD"] = "nope"  # noqa: S105  # justified: synthetic test fixture verifying forbidden key rejection
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"))
 PYEOF
     rc=0
@@ -105,7 +107,8 @@ PYEOF
     # Unknown key -> fail-closed
     local bad_unknown="${sandbox}/bad-unknown.json"
     python3 - "${manifest}" "${bad_unknown}" << 'PYEOF'
-import json, sys
+import json
+import sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 d["profiles"]["vpn-gateway"]["overrides"]["NOT_IN_TEMPLATE_KEY"] = "x"
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"))
@@ -118,7 +121,8 @@ PYEOF
     # Invalid enum value -> fail-closed
     local bad_enum="${sandbox}/bad-enum.json"
     python3 - "${manifest}" "${bad_enum}" << 'PYEOF'
-import json, sys
+import json
+import sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 d["profiles"]["vpn-nftables"]["overrides"]["FAIL2BAN_BANACTION"] = "invalid-backend"
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"))
@@ -131,7 +135,8 @@ PYEOF
     # Removing a required profile -> fail-closed
     local bad_req="${sandbox}/bad-req.json"
     python3 - "${manifest}" "${bad_req}" << 'PYEOF'
-import json, sys
+import json
+import sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 d["required_profiles"] = ["standalone-web", "supabase-stack", "vpn-gateway"]
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"))
@@ -148,7 +153,8 @@ PYEOF
     local h1 h2
     h1="$(compute_code_tree_hash "${hash_repo}")"
     python3 - "${hash_repo}/.agents/knowledge/matrix-profiles.json" << 'PYEOF'
-import json, sys
+import json
+import sys
 p = sys.argv[1]
 d = json.load(open(p, encoding="utf-8"))
 d["profiles"]["standalone-web"]["overrides"]["RP_FILTER_MODE"] = "strict"

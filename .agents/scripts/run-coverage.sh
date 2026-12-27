@@ -56,8 +56,20 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Strict path validation: OUTPUT_DIR must resolve to a proper subdirectory INSIDE REPO_ROOT before any rm -rf
-REAL_REPO_ROOT="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${REPO_ROOT}")"
-REAL_OUTPUT_DIR="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${OUTPUT_DIR}")"
+REAL_REPO_ROOT="$(
+    python3 - "${REPO_ROOT}" << 'PYEOF'
+import os
+import sys
+print(os.path.realpath(sys.argv[1]))
+PYEOF
+)"
+REAL_OUTPUT_DIR="$(
+    python3 - "${OUTPUT_DIR}" << 'PYEOF'
+import os
+import sys
+print(os.path.realpath(sys.argv[1]))
+PYEOF
+)"
 if [[ "${REAL_OUTPUT_DIR}" == "${REAL_REPO_ROOT}" || "${REAL_OUTPUT_DIR}" != "${REAL_REPO_ROOT}/"* ]]; then
     log_fatal "SAFETY GUARD: Refusing coverage cleanup outside repository root: '${OUTPUT_DIR}' -> '${REAL_OUTPUT_DIR}' (repo: '${REAL_REPO_ROOT}')."
 fi
@@ -113,7 +125,8 @@ fi
 
 if [[ -f "${COV_JSON}" ]]; then
     python3 - "${COV_JSON}" "${MIN_COVERAGE}" << 'PYEOF'
-import json, sys
+import json
+import sys
 
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     data = json.load(f)
@@ -139,6 +152,30 @@ print("=" * 65 + "\n")
 
 if min_cov > 0 and total_pct < min_cov:
     sys.stderr.write(f"ERROR: Overall coverage {total_pct:.2f}% is below required threshold {min_cov:.2f}%.\n")
+    sys.exit(1)
+
+# Per-module floor ratchet for security-critical modules (WP-4)
+module_floors = {
+    "lib/common.sh": 53.0,
+    "lib/phase1_iam.sh": 32.0,
+    "lib/phase2_ssh.sh": 64.0,
+    "lib/phase3_perimeter.sh": 83.0,
+    "lib/phase4_kernel.sh": 74.0,
+    "lib/phase6_audit.sh": 90.0,
+}
+floor_failures = []
+for mod_suffix, floor in module_floors.items():
+    matches = [item for item in files if item.get("file", "").endswith(mod_suffix)]
+    if not matches:
+        floor_failures.append(f"{mod_suffix}: missing from coverage report (floor >= {floor:.1f}%)")
+        continue
+    actual = float(matches[0].get("percent_covered", "0.00"))
+    if actual < floor:
+        floor_failures.append(f"{mod_suffix}: {actual:.2f}% < floor {floor:.1f}%")
+if floor_failures:
+    sys.stderr.write("ERROR: Per-module coverage floor(s) violated:\n")
+    for ff in floor_failures:
+        sys.stderr.write(f"  - {ff}\n")
     sys.exit(1)
 PYEOF
     log_success "Code coverage reports generated successfully in: ${REAL_OUTPUT_DIR}"

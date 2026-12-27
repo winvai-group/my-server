@@ -22,7 +22,7 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
    - `develop`: Integration and release-candidate line.
    - `main`: Canonical, immutable production source. Direct commits and force-pushes are strictly blocked.
    - Worktree / Feature / Bugfix branches: created from up-to-date `origin/develop`, merged via **Squash & Merge** PR into `develop` (auto-deleted after merge).
-   - Release promotion: `develop -> main` via **Merge Commit** PR after 2/2 Ubuntu LTS VMware verification.
+   - Release promotion: `develop -> main` via **Merge Commit** PR after 8/8 Ubuntu LTS VMware verification (2 OS × 4 profiles, reboot + live).
    - Production hotfixes: `hotfix/<fix-name>` branched from `main`.
 
 2. **Automated DX Workflow & Local Verification**:
@@ -56,4 +56,4 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
 3. **Submitting Changes**:
    - Stage synchronized documentation (`README.md` and `README_RU.md`) whenever flags, variables, or behavior change.
    - Submit a pull request targeting `develop` (Squash & Merge).
-   - Merges into `main` are reserved exclusively for validated releases cleared by `.agents/scripts/gatekeeper-main.sh` (`2/2 docker_smoke` + `2/2 real_host_e2e` on VMware).
+   - Merges into `main` are reserved exclusively for validated releases cleared by `.agents/scripts/gatekeeper-main.sh` (`8/8 docker_smoke` + `8/8 real_host_e2e`, 2 OS × 4 profiles, reboot + live, on VMware).

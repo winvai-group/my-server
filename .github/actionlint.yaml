@@ -1,5 +1,8 @@
 # Temporary runner-label recognition until actionlint bundles ubuntu-26.04.
 # ubuntu-26.04 is a standard GitHub-hosted runner (not self-hosted).
+# Automated check: .github/workflows/upstream-pins-check.yml (WP-3c) monitors
+# rhysd/actionlint release notes for native ubuntu-26.04 support so this file
+# can be removed once upstream adds it.
 self-hosted-runner:
   labels:
     - "ubuntu-26.04"

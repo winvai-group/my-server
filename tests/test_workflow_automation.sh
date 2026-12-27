@@ -51,11 +51,13 @@ test_sync_docs_russian_localization() {
     cp "${REPO_ROOT}/README_RU.md" "${sandbox}/README_RU.md"
 
     # Case A: untranslated *(empty)* marker in README_RU.md fails --check
-    python3 -c '
-p = "'"${sandbox}"'/README_RU.md"
+    python3 - "${sandbox}/README_RU.md" << 'PYEOF'
+import sys
+
+p = sys.argv[1]
 txt = open(p, encoding="utf-8").read().replace("*(пусто)*", "*(empty)*", 1)
 open(p, "w", encoding="utf-8").write(txt)
-'
+PYEOF
     rc=0
     out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "sync-docs.sh --check fails when README_RU.md contains *(empty)*"
@@ -63,26 +65,30 @@ open(p, "w", encoding="utf-8").write(txt)
 
     # Case B: raw English description in README_RU.md fails --check
     cp "${REPO_ROOT}/README_RU.md" "${sandbox}/README_RU.md"
-    python3 -c '
+    python3 - "${sandbox}/README_RU.md" << 'PYEOF'
 import re
-p = "'"${sandbox}"'/README_RU.md"
+import sys
+
+p = sys.argv[1]
 bt = chr(96)
 txt = open(p, encoding="utf-8").read()
 txt = re.sub(rf"(\| {bt}BACKUP_RETENTION_DAYS{bt} \| {bt}30{bt} \| )[^|]+(\|)", r"\1Retention duration for snapshots in days. \2", txt, count=1)
 open(p, "w", encoding="utf-8").write(txt)
-'
+PYEOF
     rc=0
     out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "sync-docs.sh --check fails when README_RU.md contains raw English description"
 
     # Case C: sync-docs.sh --sync preserves literal backslashes (\1, \n) and pipes (|) via lambda replacement
-    python3 -c '
+    python3 - "${sandbox}/.agents/knowledge/server-conf-descriptions-ru.json" << 'PYEOF'
 import json
-p = "'"${sandbox}"'/.agents/knowledge/server-conf-descriptions-ru.json"
+import sys
+
+p = sys.argv[1]
 d = json.load(open(p, encoding="utf-8"))
 d["BACKUP_RETENTION_DAYS"] = r"Срок хранения (тест \1 | \n) в днях."
 json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-'
+PYEOF
     rc=0
     out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --sync 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "sync-docs.sh --sync handles backslashes and pipes safely"
@@ -227,7 +233,13 @@ test_release_and_hook_guards() {
             "git push origin develop:main" \
             "git push --force origin +develop:refs/heads/main"; do
             local payload=""
-            payload="$(python3 -c 'import json,sys; print(json.dumps({"toolCall":{"args":{"CommandLine":sys.argv[1]}}}))' "${cmd}")"
+            payload="$(
+                python3 - "${cmd}" << 'PYEOF'
+import json
+import sys
+print(json.dumps({"toolCall": {"args": {"CommandLine": sys.argv[1]}}}))
+PYEOF
+            )"
             out="$(printf '%s' "${payload}" | "${hook_script}")"
             assert_match '"decision": "deny"' "${out}" "pre-tool-check.sh denies '${cmd}'"
         done
@@ -237,7 +249,12 @@ test_release_and_hook_guards() {
 
     # pre-tool-check.sh allows push to develop
     local allow_payload=""
-    allow_payload="$(python3 -c 'import json; print(json.dumps({"toolCall":{"args":{"CommandLine":"git push origin develop"}}}))')"
+    allow_payload="$(
+        python3 - << 'PYEOF'
+import json
+print(json.dumps({"toolCall": {"args": {"CommandLine": "git push origin develop"}}}))
+PYEOF
+    )"
     out="$(printf '%s' "${allow_payload}" | "${hook_script}")"
     assert_match '"decision": "allow"' "${out}" "pre-tool-check.sh allows 'git push origin develop'"
 
@@ -361,12 +378,16 @@ EOF
     assert_equals "0" "${rc}" "release-version.sh --bump patch succeeds on chore/release-v2.2.4"
     assert_equals "2.2.4" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "VERSION bumped to 2.2.4 on chore/release-v2.2.4"
     local section
-    section="$(python3 -c '
-import re, sys
+    section="$(
+        python3 - "${sandbox}/CHANGELOG.md" << 'PYEOF'
+import re
+import sys
+
 txt = open(sys.argv[1], encoding="utf-8").read()
 m = re.search(r"## \[2\.2\.4\][^\n]*\n(.*?)(?=\n## |\Z)", txt, re.DOTALL)
 print(m.group(1).strip() if m else "")
-' "${sandbox}/CHANGELOG.md")"
+PYEOF
+    )"
     assert_match 'fix\(ci\): new change after v2\.2\.3' "${section}" "CHANGELOG [2.2.4] includes new commit after non-ancestor v2.2.3"
     if grep -q "already released in v2.2.3" <<< "${section}"; then
         log_test_fail "CHANGELOG [2.2.4] excludes commits already released in v2.2.3" "Found stale pre-v2.2.3 commit"
