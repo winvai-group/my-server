@@ -184,6 +184,13 @@ if sbom.get("bomFormat") != "CycloneDX":
     sys.stderr.write(f"ERROR: Expected bomFormat 'CycloneDX', got {sbom.get('bomFormat')!r}\n")
     sys.exit(1)
 
+# Normalize CycloneDX specVersion 1.7 -> 1.6 for compatibility with Trivy SBOM decoder
+# (all emitted fields strictly conform to CycloneDX 1.4-1.6).
+if sbom.get("specVersion") == "1.7":
+    sbom["specVersion"] = "1.6"
+    if isinstance(sbom.get("$schema"), str) and "bom-1.7.schema.json" in sbom["$schema"]:
+        sbom["$schema"] = sbom["$schema"].replace("bom-1.7.schema.json", "bom-1.6.schema.json")
+
 sbom["serialNumber"] = f"urn:uuid:{serial_uuid}"
 sbom["version"] = 1
 

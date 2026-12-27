@@ -453,10 +453,13 @@ EOF
     assert_equals "700" "${perm}" "setup_auth_wrapper sets mode 700 on askpass script"
     rm -f "${ASKPASS_SCRIPT}"
 
-    # cleanup_stale_hostkeys invokes ssh-keygen -R for both ports
+    # cleanup_stale_hostkeys invokes ssh-keygen -R for both ports (hermetic HOME/.ssh/known_hosts)
     local test_port=2222
+    local ssh_home="${sandbox}/ssh-home"
+    mkdir -p "${ssh_home}/.ssh"
+    touch "${ssh_home}/.ssh/known_hosts"
     : > "${trace}"
-    PATH="${mock_bin}:${PATH}" MOCK_SSH_TRACE="${trace}" \
+    HOME="${ssh_home}" PATH="${mock_bin}:${PATH}" MOCK_SSH_TRACE="${trace}" \
         SERVER_IP="203.0.113.10" CONNECT_PORT="${test_port}" INITIAL_SSH_PORT="${PORT_SSH_DEFAULT}" TARGET_SSH_PORT="${test_port}" \
         cleanup_stale_hostkeys > /dev/null 2>&1 || rc=$?
     assert_match 'keygen -R 203\.0\.113\.10' "$(< "${trace}")" "cleanup_stale_hostkeys removes base host key"
