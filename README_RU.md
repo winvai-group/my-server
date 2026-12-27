@@ -41,7 +41,7 @@ linux-hardening-setup/
 ├── deploy.sh                         # Оркестратор удалённого развёртывания (с автоопределением повторных запусков)
 ├── setup.sh                          # Основной оркестратор (для локального запуска на сервере)
 ├── Makefile                          # Единые команды DX и автоматизации рабочего процесса
-├── VERSION                           # Единый источник версии SemVer (2.2.4)
+├── VERSION                           # Единый источник версии SemVer
 ├── CHANGELOG.md                      # История релизов (Keep a Changelog)
 ├── CONTRIBUTING.md                   # Руководство по участию и dual-branch разработке
 ├── SECURITY.md                       # Поддерживаемые версии и политика раскрытия уязвимостей
@@ -485,12 +485,13 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — единая локальная проверка: `bash -n`, `shellcheck`, `shfmt`, YAML, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check` и `audit-secrets.sh`. |
 | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — выполняет `rebase` на `origin/develop`, запускает `check`, пушит ветку и создаёт/обновляет PR -> `develop`. |
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — безопасно удаляет смердженные worktree и локальные ветки. |
-| `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу, бамп SemVer и открывает Release PR `develop -> main` (останавливается для Merge Commit человеком). |
+| `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу, создаёт `chore/release-v<NEW_VER>` от `origin/develop` (fail-closed при коллизии), коммитит состояние матрицы и бамп SemVer и открывает PR `chore/release-v<NEW_VER> -> develop`. |
+| `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — проверяет чистый `develop`, `VERSION`, `CHANGELOG.md` и `gatekeeper-main.sh --branch main --commit HEAD` (без пересборки ВМ/Docker) и открывает/обновляет Release PR `develop -> main` (останавливается для Merge Commit человеком). |
 | `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--record\|--no-record] [--dry-run]` — контейнерные smoke-проверки и unit-тесты для Ubuntu 24.04 и 26.04. |
 | `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--cd] [--verify-only] [--verify-reboot] [--verify-live] [--colocated] [--dry-run]` — последовательный E2E-прогон на VMware (1 ВМ за раз, с опциональной проверкой после перезагрузки, внешними live-пробами и контейнерным профилем) или CD-доставка. |
 | `.agents/scripts/verify-live-server.sh` | `--config <путь> [--dry-run]` (или `make verify-live CD_CONFIG=<путь>`) — недеструктивные внешние пробы SSH/forwarding и запуск `deploy.sh --verify` на сервере. |
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--summary]` — проверяет наличие `2/2 docker_smoke` + `2/2 real_host_e2e` PASS для активного `code_tree_hash`. |
-| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits на `develop`; ставит теги на `main`. |
+| `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--print-next <patch\|minor\|major>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits (от старшего SemVer-тега) на `chore/release-v*`/`develop`; ставит теги на `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — синхронизирует и проверяет русскоязычную (`README_RU.md`) и англоязычную (`README.md`) таблицы параметров через `server-conf-descriptions-ru.json`. |
 | `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
@@ -537,5 +538,5 @@ flowchart TD
 
 ### Стандартные операционные процедуры (SOP)
 - **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge с автоудалением ветки) -> `make worktree-prune`.
-- **SOP-2: Промоушен релиза и CD**: `make release-pr BUMP=<тип>` (выполняет `check`, Docker + последовательный VMware E2E, бамп `VERSION`/`CHANGELOG.md`, открывает Release PR `develop -> main`) -> Merge Commit после проверки Gatekeeper -> `release-version.sh --tag` на `main` -> CD деплой на целевой сервер (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` или `make cd CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
+- **SOP-2: Промоушен релиза и CD**: `make release-pr BUMP=<тип>` (выполняет `check`, Docker + последовательный VMware E2E, создаёт `chore/release-v<NEW_VER>`, обновляет `VERSION`/`CHANGELOG.md`, открывает PR `chore/release-v<NEW_VER> -> develop`) -> Squash & Merge в `develop` -> `make promote-main` (проверяет `VERSION`/`CHANGELOG.md` и Gatekeeper без перезапуска ВМ, открывает Release PR `develop -> main`) -> Merge Commit человеком -> `release-version.sh --tag` на `main` -> CD деплой на целевой сервер (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` или `make cd CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
 - **SOP-3: Продакшн хотфикс**: Ответвление `hotfix/*` от `main` -> исправление и проверка Docker + VMware -> бамп патч-версии -> PR в `main` (Merge Commit) и тег -> обратный PR в `develop`.

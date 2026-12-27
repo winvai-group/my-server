@@ -48,7 +48,8 @@ Commands:
   check           Run unified local quality gate (doctor, lint, test, audit, audit-secrets, trivy, sync-docs)
   pr-develop      Rebase onto origin/develop, run check, push, and open/update PR -> develop
   worktree-prune  Prune merged or stale worktrees via worktree-cleanup.sh --prune
-  release-pr      Run check + Docker/VMware matrix + SemVer bump and open Release PR -> main
+  release-pr      Run check + Docker/VMware matrix + SemVer bump on chore/release-v<NEW_VER> -> develop PR
+  promote-main    Verify active VERSION, CHANGELOG & Gatekeeper on develop and open Release PR -> main
 
 Options:
   -b, --branch <name>       Target branch name for worktree-new (e.g. feat/my-change)
@@ -68,6 +69,7 @@ Examples:
   $0 pr-develop --auto-squash
   $0 worktree-prune
   $0 release-pr --bump patch --reuse-valid-matrix
+  $0 promote-main --dry-run
 EOF
     exit "${exit_code}"
 }
@@ -79,7 +81,7 @@ parse_args() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            doctor | worktree-new | check | pr-develop | worktree-prune | release-pr)
+            doctor | worktree-new | check | pr-develop | worktree-prune | release-pr | promote-main)
                 if [[ -n "${SUBCOMMAND}" ]]; then
                     log_error "Unexpected extra command '$1' (already selected '${SUBCOMMAND}')."
                     usage "${EXIT_CODE_INVALID_ARGS}"
@@ -238,7 +240,7 @@ cmd_check() {
             echo "[DRY-RUN] ${SCRIPT_DIR}/sync-docs.sh --sync"
         fi
         echo "[DRY-RUN] Validate bash -n across all shell scripts and hooks"
-        echo "[DRY-RUN] shellcheck -x -e SC1090,SC1091 deploy.sh setup.sh lib/*.sh tests/*.sh .agents/scripts/*.sh .agents/scripts/lib/*.sh .agents/hooks/*.sh .agents/hooks/git-hooks/*"
+        echo "[DRY-RUN] shellcheck -x -e SC1090,SC1091 (recursive find across *.sh and .agents/hooks/git-hooks/*)"
         echo "[DRY-RUN] ${SCRIPT_DIR}/format-code.sh --check"
         echo "[DRY-RUN] yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml"
         echo "[DRY-RUN] actionlint"
@@ -280,12 +282,9 @@ cmd_check() {
     fi
     (
         cd "${REPO_ROOT}"
-        shopt -s nullglob
-        printf '%s\0' \
-            deploy.sh setup.sh lib/*.sh tests/*.sh \
-            .agents/scripts/*.sh .agents/scripts/lib/*.sh \
-            .agents/hooks/*.sh .agents/hooks/git-hooks/* \
-            | xargs -0 -P 2 -n 1 shellcheck -x -e SC1090,SC1091
+        find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+            -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
+            | xargs -0 -P "$(nproc 2> /dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
     )
 
     "${SCRIPT_DIR}/format-code.sh" --check
@@ -345,6 +344,10 @@ cmd_release_pr() {
         "${BUMP_TYPE}" "${VMWARE_MODE}" "${REUSE_VALID_MATRIX}" "cmd_check"
 }
 
+cmd_promote_main() {
+    execute_promote_main_flow "${REPO_ROOT}" "${SCRIPT_DIR}" "${DRY_RUN}"
+}
+
 main() {
     parse_args "$@"
 
@@ -355,6 +358,7 @@ main() {
         pr-develop) cmd_pr_develop ;;
         worktree-prune) cmd_worktree_prune ;;
         release-pr) cmd_release_pr ;;
+        promote-main) cmd_promote_main ;;
         *)
             log_error "Unsupported subcommand: ${SUBCOMMAND}"
             usage "${EXIT_CODE_INVALID_ARGS}"

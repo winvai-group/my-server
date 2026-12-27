@@ -24,7 +24,8 @@ description: >-
 | 2. Local gate | `make check` | `.agents/scripts/dev-workflow.sh check [--fix]` | Run `lint`, `test`, `audit`, `audit-secrets`, and `sync-docs.sh --check` |
 | 3. PR to develop | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash]` | Rebase onto `origin/develop`, run `check`, push, open/update PR -> `develop` |
 | 4. Prune | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune` | Remove merged clean worktrees and local branches |
-| 5. Release PR | `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <type>` | Run `check`, Docker + VMware matrix, SemVer bump, and open Release PR `develop -> main` |
+| 5. Release prep PR | `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <type>` | Run `check`, Docker + VMware matrix, branch `chore/release-v<NEW_VER>`, bump `VERSION`/`CHANGELOG.md`, open PR `chore/release-v<NEW_VER> -> develop` |
+| 6. Promote to main | `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main` | Verify `VERSION`/`CHANGELOG.md` and `gatekeeper-main.sh` on `develop` (zero VM rebuilds), open/update Release PR `develop -> main` |
 
 All `dev-workflow.sh` subcommands support `--dry-run` for safe command preview.
 
@@ -51,22 +52,29 @@ All `dev-workflow.sh` subcommands support `--dry-run` for safe command preview.
    ```
 
 ### SOP-2: Sequential VMware E2E & Release Promotion (`develop -> main -> CD`)
-1. On clean `develop`, run the automated release promotion up to Release PR creation:
+1. On clean `develop`, prepare the release-prep PR (`chore/release-v<NEW_VER> -> develop`):
    ```bash
    make release-pr BUMP=patch
    # Optional flags:
    # .agents/scripts/dev-workflow.sh release-pr --bump minor --snapshot-revert
    # .agents/scripts/dev-workflow.sh release-pr --bump patch --reuse-valid-matrix
    ```
-   This runs `check`, `.agents/scripts/run-docker-matrix.sh --record`, `.agents/scripts/run-vmware-matrix.sh --reclone`, `gatekeeper-main.sh --branch main`, `.agents/scripts/release-version.sh --bump <type>` (without `--tag`), commits `VERSION`/`CHANGELOG.md`/`os-matrix-state.json`, pushes `develop`, and opens/updates the Release PR `develop -> main` — stopping for human review & **Merge Commit**.
-2. Merge the Release PR `develop -> main` via **Merge Commit** after `Main Branch Gatekeeper` passes.
-3. Pull `main`, create and push annotated tag `v$(cat VERSION)` to publish GitHub Release + SBOM:
+   This checks for branch collisions (fail-closed), runs `check`, `.agents/scripts/run-docker-matrix.sh --record`, `.agents/scripts/run-vmware-matrix.sh --reclone --verify-reboot --verify-live`, pre-bump `gatekeeper-main.sh --branch main`, creates `chore/release-v<NEW_VER>` directly from `origin/develop` (leaving local `develop` untouched), commits `os-matrix-state.json` (if modified) and `.agents/scripts/release-version.sh --bump <type>` (`VERSION` + `CHANGELOG.md` only), verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes `chore/release-v<NEW_VER>` (no force), and opens PR `chore/release-v<NEW_VER> -> develop`.
+2. Wait for green CI and **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`.
+3. Pull `develop` and open the Release PR `develop -> main` (zero VM/Docker rebuilds):
+   ```bash
+   git checkout develop && git pull origin develop
+   make promote-main
+   ```
+   This validates `VERSION`, `CHANGELOG.md`, and `gatekeeper-main.sh --branch main --commit HEAD`, then creates or updates the Release PR `develop -> main` — stopping for human review & **Merge Commit**.
+4. Merge the Release PR `develop -> main` via **Merge Commit** after `Main Branch Gatekeeper` passes.
+5. Pull `main`, create and push annotated tag `v$(cat VERSION)` to publish GitHub Release + SBOM:
    ```bash
    git checkout main && git pull origin main
    .agents/scripts/release-version.sh --tag
    git push origin "v$(tr -d '[:space:]' < VERSION)"
    ```
-4. Deploy to any target CD server (VPS, bare-metal, cloud VM, or local VM) using the exact same `*.conf` for initial and repeat runs:
+6. Deploy to any target CD server (VPS, bare-metal, cloud VM, or local VM) using the exact same `*.conf` for initial and repeat runs:
    ```bash
    .agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>
    # Or via Makefile: make cd CD_CONFIG=<path/to/server.conf>

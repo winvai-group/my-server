@@ -14,5 +14,6 @@ The project adheres strictly to **Semantic Versioning 2.0.0** (`vMAJOR.MINOR.PAT
 ## 3. Automation
 Use `.agents/scripts/release-version.sh` for all version management:
 - Display current version: `.agents/scripts/release-version.sh --current`
-- Bump version on `develop`: `.agents/scripts/release-version.sh --bump patch`
+- Print next version (no changes): `.agents/scripts/release-version.sh --print-next patch`
+- Bump version on `chore/release-v<NEW_VER>`/`develop` (updates only `VERSION` & `CHANGELOG.md` from highest SemVer tag): `.agents/scripts/release-version.sh --bump patch`
 - Create annotated tag on `main`: `.agents/scripts/release-version.sh --tag`

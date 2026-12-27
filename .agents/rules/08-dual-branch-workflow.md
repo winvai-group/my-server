@@ -14,9 +14,9 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
 [ develop (Integration / Release Candidate) ]
         |
         v (VMware Sequential Matrix: 1 clean clone-test-* VM at a time)
-[ 2/2 real_host_e2e PASS + release-version.sh bump ]
+[ 2/2 real_host_e2e PASS + PR chore/release-v<NEW_VER> -> develop (Squash & Merge) ]
         |
-        v (PR develop -> main via Merge Commit + Gatekeeper Check)
+        v (make promote-main -> PR develop -> main via Merge Commit + Gatekeeper Check)
 [ main (Production Immutable) ] ---> Tag vX.Y.Z ---> GitHub Release + SBOM ---> CD (*.conf / clone-dev-*)
 ```
 
@@ -43,11 +43,16 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
 
 ## 2. Semantic Versioning, Tagging, Releases & CD
 
-1. Bump version on `develop` (after 2/2 VMware verification):
+1. Run release preparation from clean `develop` (opens PR `chore/release-v<NEW_VER> -> develop`, fail-closed on branch collision):
    ```bash
-   .agents/scripts/release-version.sh --bump <major|minor|patch>
+   make release-pr BUMP=<major|minor|patch>
    ```
-2. Open and merge Release PR `develop -> main` (Merge Commit) once `Main Branch Gatekeeper` passes.
+   Squash & Merge that PR into `develop` after green CI.
+2. Pull `develop` and open/update Release PR `develop -> main` (zero VM/Docker rebuilds), then merge via **Merge Commit** once `Main Branch Gatekeeper` passes:
+   ```bash
+   git checkout develop && git pull origin develop
+   make promote-main
+   ```
 3. Pull `main` and push annotated SemVer tag `vMAJOR.MINOR.PATCH` -> triggers `.github/workflows/release.yml` (tarball + CycloneDX SBOM + `SHA256SUMS` + GitHub Release).
 4. Deploy verified production build to any target Content Delivery server (VPS, bare-metal, cloud VM, or local VM) using its `*.conf` file:
    ```bash
@@ -75,11 +80,8 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
 
 ### SOP-2: Staging Verification & Release Promotion (`develop -> main -> CD`)
 1. Ensure local `develop` is up to date (`git checkout develop && git pull origin develop`).
-2. Record Ubuntu 24.04 & 26.04 Docker status (`run-docker-matrix.sh --record` or from CI validation) and run sequential real-VM verification (1 clean `clone-test-*` VM at a time):
-   ```bash
-   .agents/scripts/run-vmware-matrix.sh --reclone
-   ```
-3. Bump SemVer on `develop` (`release-version.sh --bump <type>`), push `develop`, open PR `develop -> main`, verify `gatekeeper-main.sh --branch main`, and merge via **Merge Commit**.
+2. Run `make release-pr BUMP=<patch|minor|major>` (executes `check`, `run-docker-matrix.sh --record`, sequential `run-vmware-matrix.sh --reclone --verify-reboot --verify-live`, branches `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `VERSION`/`CHANGELOG.md`, verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes without `--force`, and opens PR `chore/release-v<NEW_VER> -> develop`).
+3. After green CI, **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`, then run `git checkout develop && git pull origin develop && make promote-main` to open/update Release PR `develop -> main` (zero VM/Docker rebuilds) and merge via **Merge Commit**.
 4. Tag `main` (`v$(cat VERSION)`) and push tag to trigger `.github/workflows/release.yml`.
 5. Deliver to CD server: `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (or `make cd CD_CONFIG=<path/to/server.conf>`; optional VMware lab CD: `.agents/scripts/run-vmware-matrix.sh --cd`).
 
