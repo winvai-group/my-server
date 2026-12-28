@@ -19,7 +19,8 @@ probe_ssh_banner() {
 
     if command -v python3 > /dev/null 2>&1; then
         python3 -c '
-import socket, sys
+import socket
+import sys
 host, port, timeout_s = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 try:
     with socket.create_connection((host, port), timeout=timeout_s) as sock:
@@ -76,7 +77,8 @@ build_live_ssh_opts() {
         local parsed=()
         mapfile -d '' -t parsed < <(
             python3 - "${SSH_EXTRA_OPTS}" << 'PYEOF'
-import shlex, sys
+import shlex
+import sys
 for tok in shlex.split(sys.argv[1]):
     sys.stdout.buffer.write(tok.encode("utf-8") + b"\0")
 PYEOF
@@ -96,7 +98,8 @@ readonly LIVE_FALLBACK_PORT_SPAN=1000
 allocate_free_local_port() {
     if command -v python3 > /dev/null 2>&1; then
         python3 - "${LOOPBACK_IPV4}" << 'PYEOF'
-import socket, sys
+import socket
+import sys
 s = socket.socket()
 s.bind((sys.argv[1], 0))
 print(s.getsockname()[1])

@@ -202,7 +202,10 @@ EOF
         python3 - "${REPO_ROOT}" "${CHANGELOG_FILE}" "${NEW_VER}" "${DATE_STR}" << 'PYEOF'
 import re
 import subprocess
+import shutil
 import sys
+
+GIT_BIN = shutil.which("git") or "/usr/bin/git"
 
 repo_root, cl_path, new_ver, date_str = sys.argv[1:5]
 
@@ -211,14 +214,14 @@ def get_commits_since_prev_tag(repo_dir, target_new_ver):
 
     skip_fetch = os.environ.get("RELEASE_SKIP_FETCH_TAGS", "").lower() == "true"
     if not skip_fetch:
-        remote_res = subprocess.run(
-            ["git", "-C", repo_dir, "remote", "get-url", "origin"],
+        remote_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+            [GIT_BIN, "-C", repo_dir, "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
         )
         if remote_res.returncode == 0 and remote_res.stdout.strip():
-            fetch_res = subprocess.run(
-                ["git", "-C", repo_dir, "fetch", "origin", "--tags", "--quiet"],
+            fetch_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+                [GIT_BIN, "-C", repo_dir, "fetch", "origin", "--tags", "--quiet"],
                 capture_output=True,
                 text=True,
             )
@@ -230,9 +233,9 @@ def get_commits_since_prev_tag(repo_dir, target_new_ver):
     exclude_tag = f"v{target_new_ver}"
     prev_tag = ""
 
-    tags_res = subprocess.run(
+    tags_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
         [
-            "git",
+            GIT_BIN,
             "-C",
             repo_dir,
             "-c",
@@ -252,8 +255,8 @@ def get_commits_since_prev_tag(repo_dir, target_new_ver):
                 continue
             if not semver_tag_re.match(candidate):
                 continue
-            verify_res = subprocess.run(
-                ["git", "-C", repo_dir, "rev-parse", "--verify", f"{candidate}^{{commit}}"],
+            verify_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+                [GIT_BIN, "-C", repo_dir, "rev-parse", "--verify", f"{candidate}^{{commit}}"],
                 capture_output=True,
                 text=True,
             )
@@ -262,8 +265,8 @@ def get_commits_since_prev_tag(repo_dir, target_new_ver):
                 break
 
     if not prev_tag:
-        tag_res = subprocess.run(
-            ["git", "-C", repo_dir, "describe", "--tags", "--abbrev=0"],
+        tag_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+            [GIT_BIN, "-C", repo_dir, "describe", "--tags", "--abbrev=0"],
             capture_output=True,
             text=True,
         )
@@ -273,15 +276,15 @@ def get_commits_since_prev_tag(repo_dir, target_new_ver):
 
     rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
 
-    log_res = subprocess.run(
-        ["git", "-C", repo_dir, "log", "--no-merges", "--pretty=format:%s", rev_range],
+    log_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_dir, "log", "--no-merges", "--pretty=format:%s", rev_range],
         capture_output=True,
         text=True,
     )
     lines = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()] if log_res.returncode == 0 else []
     if not lines:
-        log_res = subprocess.run(
-            ["git", "-C", repo_dir, "log", "--pretty=format:%s", rev_range],
+        log_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+            [GIT_BIN, "-C", repo_dir, "log", "--pretty=format:%s", rev_range],
             capture_output=True,
             text=True,
         )

@@ -23,4 +23,4 @@ Provide a concise explanation of the changes introduced in this pull request and
   - [ ] `ubuntu-24.04` (`clone-test-u2404ser64b`)
   - [ ] `ubuntu-26.04` (`clone-test-u2604ser64b`)
 - [ ] **Release Metadata**: `VERSION` and `CHANGELOG.md` updated via `.agents/scripts/release-version.sh`.
-- [ ] **Gatekeeper Clearance**: `.agents/scripts/gatekeeper-main.sh --branch main` returns PASS (`2/2 docker_smoke` + `2/2 real_host_e2e` for active `code_tree_hash`).
+- [ ] **Gatekeeper Clearance**: `.agents/scripts/gatekeeper-main.sh --branch main` returns PASS (`8/8 docker_smoke` + `8/8 real_host_e2e`, 2 OS × 4 profiles, reboot + live, for active `code_tree_hash`).

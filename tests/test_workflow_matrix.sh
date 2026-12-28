@@ -55,7 +55,8 @@ test_dual_tier_gatekeeper_hash() {
     local tmp_manifest
     tmp_manifest="$(mktemp)"
     python3 - "${tmp_manifest}" << 'PYEOF'
-import json, sys
+import json
+import sys
 data = {
     "schema_version": 1,
     "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],
@@ -152,7 +153,8 @@ PYEOF
 
     # Simulate spoofed/missing attested_by on 1 profile
     python3 - "${tmp_state}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -166,7 +168,8 @@ PYEOF
 
     # Simulate empty attested_by on 1 profile
     python3 - "${tmp_state}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p = sys.argv[1]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -180,7 +183,8 @@ PYEOF
 
     # Restore valid attestor, then simulate per-profile commit_sha mismatch
     python3 - "${tmp_state}" "${prev_sha}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p, prev_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -195,7 +199,8 @@ PYEOF
 
     # Restore matching commit_sha, then simulate stale hash on 1 profile
     python3 - "${tmp_state}" "${head_sha}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p, head_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -210,7 +215,8 @@ PYEOF
 
     # Restore valid state attested at head_sha, then add metadata-only commits (VERSION/CHANGELOG)
     python3 - "${tmp_state}" "${tree_hash}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p, tree_hash = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -235,7 +241,8 @@ PYEOF
     local side_sha
     side_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     python3 - "${tmp_state}" "${side_sha}" << 'PYEOF'
-import json, sys
+import json
+import sys
 p, side_sha = sys.argv[1:3]
 with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
@@ -276,7 +283,8 @@ test_vmware_safety_guards() {
     local tmp_dry_manifest
     tmp_dry_manifest="$(mktemp)"
     python3 - "${tmp_dry_manifest}" << 'PYEOF'
-import json, sys
+import json
+import sys
 json.dump({
     "schema_version": 1,
     "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],

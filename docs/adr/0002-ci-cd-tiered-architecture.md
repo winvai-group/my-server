@@ -15,4 +15,5 @@ Adopt **Tier 2 (Production / Team)** SDLC standards combined with **selective Ti
 
 ## Consequences
 - **Positive**: Fast PR feedback, tamper-resistant CI/release artifacts, zero hardcoded secrets, and right-sized automation without web/K8s bloat.
-- **Trade-off**: Maintainers must periodically merge Dependabot updates for SHA-pinned GitHub Actions and pre-commit hooks.
+- **Trade-off**: Maintainers must periodically merge Dependabot updates for SHA-pinned GitHub Actions and pre-commit hooks, and act on `.github/workflows/upstream-pins-check.yml` reports for non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, and container `@sha256:` digests).
+- **OS Package (`apt-get`) Pinning Policy (L-4)**: System `.deb` packages installed inside Ubuntu CI jobs (`shellcheck`, `shfmt`, `yamllint`, `kcov`, `git`, `jq`, `python3`) are intentionally **not** pinned to exact patch versions because Ubuntu archive mirrors routinely delete superseded `.deb` revisions on security updates, which breaks CI builds deterministically. Reproducibility of the base environment is enforced via `@sha256:` container image digests and SHA-256 checksum verification of directly downloaded binaries (`actionlint`, `ruff`, `dnscrypt-proxy`).

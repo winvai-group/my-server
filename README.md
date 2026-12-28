@@ -446,31 +446,33 @@ For operator-side external verification safe against Fail2ban lockouts, run `mak
 The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci.yml`), supply-chain release integrity (`.github/workflows/release.yml`), and opt-in Staging VPS verification (`.github/workflows/staging-verify.yml`):
 
 1. **Stage 1 — Fast Lint & Security Audits**:
-   - **Bash Syntax & Style**: `bash -n`, `shfmt` Google Shell Style check (`.agents/scripts/format-code.sh --check`), and `shellcheck -x -e SC1090,SC1091` across all scripts and `tests/*.sh`.
+   - **Bash Syntax & Style**: `bash -n`, `shfmt` Google Shell Style check (`.agents/scripts/format-code.sh --check`), and `shellcheck -x -e SC1090,SC1091` across all scripts, `*.sh.template` files, hooks, and `tests/*.sh`.
+   - **Inline Python SAST**: `.agents/scripts/audit-inline-python.sh` extracts inline `python3` heredoc and `-c` blocks and runs `ast.parse` plus `ruff check` (`E,F,B,S`).
    - **YAML & Workflow Validation**: `yamllint` (`.yamllint.yml`) and `actionlint` across `.github/workflows/`.
-   - **Secret & Invariant Audits**: Gitleaks credential scan (`.agents/scripts/audit-secrets.sh`), Zero Magic Numbers (`.agents/scripts/audit-magic-numbers.sh`), Documentation Sync (`.agents/scripts/audit-doc-sync.sh`), and GitHub Readiness (`.agents/scripts/audit-github.sh`).
+   - **Secret & Invariant Audits**: Gitleaks credential scan (`.agents/scripts/audit-secrets.sh` runs both `dir` and `git` history scans in default `full` mode), Zero Magic Numbers (`.agents/scripts/audit-magic-numbers.sh`), Documentation Sync (`.agents/scripts/audit-doc-sync.sh`), and GitHub Readiness (`.agents/scripts/audit-github.sh`).
 2. **Stage 2 — Unit Tests, Coverage & Security Scan**:
-   - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`), with `kcov` line coverage uploaded as a CI artifact and gated at `>= 40%` (`.agents/scripts/run-coverage.sh --min-coverage 40`).
-   - **Trivy Scan**: Filesystem, misconfiguration, and secret scan (`--scanners vuln,misconfig,secret`) across the repository; note that for a pure Bash codebase without package lockfiles or IaC manifests, `secret` is the primary active scanner alongside Gitleaks (while `vuln`/`misconfig` guard any future manifests/configs).
+   - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`, asserting zero `readonly variable` errors), with `kcov` line coverage uploaded as a CI artifact and gated at `>= 48%` overall (`.agents/scripts/run-coverage.sh --min-coverage 48`) plus per-module floors for `lib/common.sh`, `lib/phase1_iam.sh`, `lib/phase2_ssh.sh`, `lib/phase3_perimeter.sh`, `lib/phase4_kernel.sh`, and `lib/phase6_audit.sh`.
+   - **Trivy SBOM & Secondary Secret Scan**: Builds the allowlisted bundle via `.agents/scripts/build-release-bundle.sh`, generates/enriches the CycloneDX SBOM (`components >= 1`), scans it via `trivy sbom --severity CRITICAL,HIGH` (fail-closed SARIF gate), and runs `trivy fs --scanners secret` as a secondary secret scan. Upstream `dnscrypt-proxy` security advisories and non-Dependabot pins are monitored weekly via `.github/workflows/upstream-pins-check.yml`.
 3. **Stage 3 — Ubuntu LTS Docker Matrix & Sequential VMware Gatekeeper**:
    - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
    - **PR `develop -> main`**: Sequential E2E verification across clean Ubuntu LTS VMware clones (`.agents/scripts/run-vmware-matrix.sh`), cleared by `.agents/scripts/gatekeeper-main.sh --branch main`.
 
 ### Local Prerequisites & DevSecOps Tooling Installation
 
-All **9** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
+All **10** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
 
 | # | Tool | Purpose | Ubuntu 24.04 / 26.04 LTS Installation | Verification Command |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | `shellcheck` | Static analysis of Bash scripts | `sudo apt-get install -y --no-install-recommends shellcheck` (directives kept compatible with Ubuntu 24.04 CI `shellcheck`) | `shellcheck --version` |
+| 1 | `shellcheck` | Static analysis of Bash scripts & `*.sh.template` | `sudo apt-get install -y --no-install-recommends shellcheck` (directives kept compatible with Ubuntu 24.04 CI `shellcheck`) | `shellcheck --version` |
 | 2 | `shfmt` | Google Shell Style formatting & checks | `apt` (`3.8.0` on Ubuntu 24.04 CI) or official GitHub release binary verified via SHA-256 into `${HOME}/.local/bin` (kept compatible with both `3.8.0` and `3.15+`) | `shfmt --version` |
 | 3 | `actionlint` | GitHub Actions workflow validation | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `actionlint -version` |
 | 4 | `yamllint` | YAML linting enforcing `.yamllint.yml` | `sudo apt-get install -y --no-install-recommends yamllint` | `yamllint --version` |
-| 5 | `gitleaks` | Secret & credential scanning (`.gitleaks.toml`) | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `gitleaks version` |
-| 6 | `kcov` | Bash line coverage reporting | `sudo apt-get install -y --no-install-recommends kcov` (or pinned `kcov/kcov` container via `.agents/scripts/run-coverage.sh`) | `kcov --version` |
-| 7 | `trivy` | Filesystem, misconfig & secret scanning | Official Aqua Security signed APT repository or SHA-256-verified release tarball into `${HOME}/.local/bin` | `trivy --version` |
-| 8 | `docker` | Tier-1 `ubuntu:24.04` / `26.04` smoke & unit matrix | Official Docker Engine signed APT repository (add operator to `docker` group) | `docker --version && docker info` |
-| 9 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+| 5 | `ruff` | Inline Python SAST (`E,F,B,S`) via `audit-inline-python.sh` | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `ruff --version` |
+| 6 | `gitleaks` | Secret & credential scanning (`.gitleaks.toml`) | Official GitHub release tarball verified via SHA-256 into `${HOME}/.local/bin` | `gitleaks version` |
+| 7 | `kcov` | Bash line coverage reporting | `sudo apt-get install -y --no-install-recommends kcov` (or pinned `kcov/kcov` container via `.agents/scripts/run-coverage.sh`) | `kcov --version` |
+| 8 | `trivy` | SBOM vulnerability & secondary secret scanning | Official Aqua Security signed APT repository or SHA-256-verified release tarball into `${HOME}/.local/bin` | `trivy --version` |
+| 9 | `docker` | Tier-1 `ubuntu:24.04` / `26.04` smoke & unit matrix | Official Docker Engine signed APT repository (add operator to `docker` group) | `docker --version && docker info` |
+| 10 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
 
 - **Non-Ubuntu workstations:**
   - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop or OrbStack, and `kcov` via Homebrew or the pinned Docker fallback.
@@ -492,7 +494,10 @@ All **9** tools below are mandatory for running `make doctor` and `make check` (
 | `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (2 OS × 4 profiles = 8 runs, clean-baseline revert before each profile, reboot & live probes enabled by default) or CD deployment. |
 | `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <dir>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (or `make export-profiles`) — exports git-ignored `0600` local `config/profiles/*.conf` files from `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <path> [--dry-run]` (or `make verify-live CD_CONFIG=<path>`) — non-destructive external SSH/forwarding probes + on-host `deploy.sh --verify`. |
-| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--profiles-manifest <path>] [--summary]` — enforces schema v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` with `verify_reboot=true` & `verify_live=true`) for active `code_tree_hash`. |
+| `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--repo-root <dir>] [--profiles-manifest <path>] [--summary]` — enforces schema v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` with `verify_reboot=true` & `verify_live=true`) plus detached GPG attestation signature (`os-matrix-state.json.asc`) for active `code_tree_hash`. |
+| `.agents/scripts/sign-matrix-state.sh` | `--signing-key <MATRIX_SUB_FPR!> [--commit <sha>]` — operator-only utility (blocked in CI/GitHub Actions) creating `.agents/knowledge/os-matrix-state.json.asc` after fail-closed `8/8` verification. |
+| `.agents/scripts/audit-inline-python.sh` | `[--path <dir>]` (or `make lint-python`) — extracts inline `python3` heredoc and `-c` blocks and enforces `ast.parse` + `ruff check` (`E,F,B,S`). |
+| `.agents/scripts/check-upstream-pins.sh` | `[--format text\|markdown] [--strict]` (or `make check-pins`) — audits non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, published security advisories, container `@sha256:` digests). |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--print-next <patch\|minor\|major>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` (highest SemVer tag baseline) on `chore/release-v*`/`develop`; tags on `main`. |
 | `.agents/scripts/sync-docs.sh` | `[--check\|--sync\|--dump]` — syncs and verifies English (`README.md`) & Russian (`README_RU.md`) parameter tables via `server-conf-descriptions-ru.json`. |
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
@@ -516,7 +521,7 @@ flowchart TD
     subgraph ReleasePromotion ["VMware Sequential E2E & Release Promotion"]
         DEV --> REL_PREP["Release Preparation<br/>1. VMware Ubuntu 24.04 & 26.04 Sequential E2E (1 VM at a time)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
         REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
-        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (2/2 Docker + 2/2 VMware)<br/>• code_tree_hash verified"]
+        PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• code_tree_hash + GPG signature verified"]
         GATE --> MAIN["main Branch<br/>(Production Immutable Source)"]
     end
 
@@ -529,13 +534,18 @@ flowchart TD
 
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
-- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require 2/2 `docker_smoke` + 2/2 `real_host_e2e` PASS via `.agents/scripts/gatekeeper-main.sh`.
-- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, and `release`/`staging` Environments. Legacy `.agents/scripts/configure-branch-protection.sh` (classic branch protection) is deprecated and only invoked via `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Note: pinned container digests (`ubuntu:24.04`, `ubuntu:26.04`, `gitleaks`, `kcov`, `shfmt`), `ACTIONLINT_*`, and `DNSCRYPT_*` constants are not tracked by Dependabot `github-actions`/`pre-commit` ecosystems and should be refreshed periodically (e.g., quarterly or on security advisories).
+- **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require `8/8 docker_smoke` + `8/8 real_host_e2e` PASS (2 OS × 4 profiles, reboot + live) plus verified GPG matrix attestation via `.agents/scripts/gatekeeper-main.sh`.
+- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, `release` Environment with a **15-minute `wait_timer`** cancellation window before artifact publication, `staging` Environment, and ready-to-enable `--mode team` profiles (`ruleset-*.team.json`, `environment-staging.team.json`). Legacy `.agents/scripts/configure-branch-protection.sh` (classic branch protection) is deprecated and only invoked via `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, and container `@sha256:` digests) are monitored weekly by `.github/workflows/upstream-pins-check.yml`.
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates SemVer format and `VERSION` parity, verifies the tag's GPG signature strictly against the single pinned primary key in `origin/main:.github/release-gpg-pubkey.asc` (`VALIDSIG`) inside an isolated temporary `GNUPGHOME` (fail-closed), packages deterministic `linux-hardening-setup.tar.gz` (`gzip -n`), generates and enriches a bit-for-bit reproducible CycloneDX SBOM via `.agents/scripts/enrich-sbom.sh` (no ephemeral `/tmp/*` paths, includes pinned `dnscrypt-proxy` runtime dependencies from `lib/constants.sh`), computes `SHA-256` checksums into `SHA256SUMS`, attests build provenance (for public repositories), and publishes the immutable GitHub Release.
+- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates strict SemVer format before `git fetch --force`, verifies `VERSION` parity, verifies the tag's GPG signature (`VALIDSIG` count == 1) strictly against `origin/main:.github/release-gpg-pubkey.asc` inside an isolated temporary `GNUPGHOME`, executes `gatekeeper-main.sh` from a detached `origin/main` worktree, packages deterministic `linux-hardening-setup.tar.gz` via `.agents/scripts/build-release-bundle.sh` (`gzip -n`), generates and enriches a bit-for-bit reproducible CycloneDX SBOM via `.agents/scripts/enrich-sbom.sh` (covering the allowlisted bundle and pinned `dnscrypt-proxy` runtime artifacts; OS `.deb` packages are managed by the target Ubuntu LTS), runs `trivy sbom` pre-publish gate, waits for the 15-minute `environment: release` window, computes `SHA256SUMS`, attests both **SLSA build provenance** and **typed CycloneDX SBOM** (`actions/attest`, public repos), and publishes the immutable GitHub Release.
+  Verify released artifacts locally (modern `gh` CLI):
+  ```bash
+  gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server
+  gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
+  ```
 - Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
 
 ### Standard Operating Procedures (SOP)

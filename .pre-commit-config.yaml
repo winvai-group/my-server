@@ -27,6 +27,8 @@ repos:
     hooks:
       - id: shellcheck
         args: ["-x", "-e", "SC1090,SC1091"]
+        types_or: [shell, file]
+        files: (\.sh(\.template)?$|^\.agents/hooks/git-hooks/)
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1

@@ -34,7 +34,110 @@ readonly REQUIRED_MATRIX_PROFILES=(
 get_matrix_state_file() {
     local repo_root
     repo_root="$(get_repo_root)"
-    echo "${repo_root}/.agents/knowledge/os-matrix-state.json"
+    echo "${MATRIX_STATE_FILE:-${repo_root}/.agents/knowledge/os-matrix-state.json}"
+}
+
+# Pinned matrix-attestor GPG fingerprints (WP-10 key ceremony completed 2026-12-27).
+# Both PRIMARY_FPR ($12) and SUBKEY_FPR ($3) are verified to strictly separate domains
+# from the release-signing subkey sharing the same offline [C] root key.
+readonly EXPECTED_MATRIX_ATTESTOR_PRIMARY_FPR="E6C8B455577EF998BF014A224C4451BC505A4BF3"
+readonly EXPECTED_MATRIX_ATTESTOR_SUB_FPR="77FCFE3EA400D986FC185F0947565564760A4143"
+
+verify_matrix_state_signature() {
+    local state_file="${1:-}"
+    if [[ -z "${state_file}" ]]; then
+        state_file="$(get_matrix_state_file)"
+    fi
+    local sig_file="${2:-${MATRIX_ATTESTATION_SIG:-${state_file}.asc}}"
+    local pubkey_file="${3:-${MATRIX_ATTESTOR_PUBKEY:-}}"
+    local expected_primary="${4:-${EXPECTED_MATRIX_ATTESTOR_PRIMARY_FPR}}"
+    local expected_subkey="${5:-${EXPECTED_MATRIX_ATTESTOR_SUB_FPR}}"
+    local repo_root
+    repo_root="$(get_repo_root)"
+
+    if [[ -z "${expected_primary}" || -z "${expected_subkey}" ]]; then
+        log_error "Matrix attestor GPG fingerprints are not pinned (complete WP-10 operator key ceremony first)."
+        return 1
+    fi
+    if [[ ! -f "${state_file}" ]]; then
+        log_error "Matrix state file missing: '${state_file}' (fail-closed)."
+        return 1
+    fi
+    if [[ ! -f "${sig_file}" ]]; then
+        log_error "Matrix attestation signature missing: '${sig_file}' (fail-closed)."
+        return 1
+    fi
+    if ! command -v gpg > /dev/null 2>&1; then
+        log_error "gpg is required to verify matrix attestation signature (fail-closed)."
+        return 1
+    fi
+
+    local gnupghome
+    gnupghome="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
+    chmod 700 "${gnupghome}"
+
+    local import_rc=0
+    if [[ -n "${pubkey_file}" ]]; then
+        if [[ ! -f "${pubkey_file}" ]]; then
+            log_error "Matrix attestor public key file missing: '${pubkey_file}' (fail-closed)."
+            rm -rf "${gnupghome}"
+            return 1
+        fi
+        GNUPGHOME="${gnupghome}" gpg --batch --import "${pubkey_file}" > /dev/null 2>&1 || import_rc=$?
+    else
+        # Default strictly to origin/main (never trust PR HEAD working tree copy!)
+        git -C "${repo_root}" show origin/main:.github/matrix-attestor-pubkey.asc 2> /dev/null \
+            | GNUPGHOME="${gnupghome}" gpg --batch --import > /dev/null 2>&1 || import_rc=$?
+    fi
+    if [[ "${import_rc}" -ne 0 ]]; then
+        log_error "Failed to import matrix-attestor public key (expected origin/main:.github/matrix-attestor-pubkey.asc)."
+        rm -rf "${gnupghome}"
+        return 1
+    fi
+
+    # Require strictly 1 primary [C] key and 1 [S] subkey matching pinned fingerprints
+    local pub_fprs sub_fprs
+    pub_fprs="$(GNUPGHOME="${gnupghome}" gpg --batch --with-colons --list-keys \
+        | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
+    sub_fprs="$(GNUPGHOME="${gnupghome}" gpg --batch --with-colons --list-keys \
+        | awk -F: '$1 == "sub" { s = 1; next } s && $1 == "fpr" { print $10; s = 0 }')"
+    if [[ "${pub_fprs}" != "${expected_primary}" ]]; then
+        log_error "Matrix attestor pubkey primary FPR mismatch (expected solely '${expected_primary}', got '${pub_fprs:-empty}')."
+        rm -rf "${gnupghome}"
+        return 1
+    fi
+    if [[ "${sub_fprs}" != "${expected_subkey}" ]]; then
+        log_error "Matrix attestor pubkey subkey FPR mismatch (expected solely '${expected_subkey}', got '${sub_fprs:-empty}')."
+        rm -rf "${gnupghome}"
+        return 1
+    fi
+
+    local raw_out=""
+    local verify_rc=0
+    raw_out="$(GNUPGHOME="${gnupghome}" gpg --batch --status-fd 1 --verify "${sig_file}" "${state_file}" 2>&1)" || verify_rc=$?
+    rm -rf "${gnupghome}"
+
+    if [[ "${verify_rc}" -ne 0 ]]; then
+        log_error "Matrix state GPG signature verification failed (rc=${verify_rc})."
+        return 1
+    fi
+    if grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG)\b' <<< "${raw_out}"; then
+        log_error "Matrix state GPG verification reported invalid/expired/revoked signature status."
+        return 1
+    fi
+    local validsig_count validsig_sub validsig_pri
+    validsig_count="$(grep -cE '^\[GNUPG:\] VALIDSIG ' <<< "${raw_out}" || true)"
+    if [[ "${validsig_count}" -ne 1 ]]; then
+        log_error "Expected exactly 1 VALIDSIG line for matrix attestation, got ${validsig_count}."
+        return 1
+    fi
+    validsig_sub="$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3 }' <<< "${raw_out}")"
+    validsig_pri="$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $12 }' <<< "${raw_out}")"
+    if [[ "${validsig_sub}" != "${expected_subkey}" || "${validsig_pri}" != "${expected_primary}" ]]; then
+        log_error "Matrix attestation domain-separation mismatch (subkey='${validsig_sub:-missing}', primary='${validsig_pri:-missing}')."
+        return 1
+    fi
+    return 0
 }
 
 get_matrix_profiles_file() {
@@ -270,8 +373,11 @@ compute_code_tree_hash() {
     python3 - "${repo_root}" "${commit_sha}" << 'PYEOF'
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
+
+GIT_BIN = shutil.which("git") or "/usr/bin/git"
 
 repo_root = os.path.abspath(sys.argv[1])
 commit_sha = sys.argv[2].strip()
@@ -305,8 +411,8 @@ hasher = hashlib.sha256()
 
 if commit_sha:
     # Hash strictly from committed Git tree objects (immune to dirty working tree)
-    ls_res = subprocess.run(
-        ["git", "-C", repo_root, "ls-tree", "-r", "-z", commit_sha],
+    ls_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_root, "ls-tree", "-r", "-z", commit_sha],
         capture_output=True,
     )
     if ls_res.returncode != 0:
@@ -332,8 +438,8 @@ if commit_sha:
         sys.exit(1)
 
     for rel, oid in sorted(entries, key=lambda x: x[0]):
-        cat_res = subprocess.run(
-            ["git", "-C", repo_root, "cat-file", "blob", oid],
+        cat_res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+            [GIT_BIN, "-C", repo_root, "cat-file", "blob", oid],
             capture_output=True,
         )
         if cat_res.returncode != 0:
@@ -609,8 +715,11 @@ verify_all_targets_passed() {
 
     python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
 import json
+import shutil
 import subprocess
 import sys
+
+GIT_BIN = shutil.which("git") or "/usr/bin/git"
 
 state_file, manifest_path, expected_commit, current_tree_hash, repo_root = sys.argv[1:6]
 
@@ -652,20 +761,20 @@ def commit_matches_expected(recorded_sha):
         return False, "missing"
     if recorded_sha == expected_commit:
         return True, ""
-    exists = subprocess.run(
-        ["git", "-C", repo_root, "cat-file", "-e", f"{recorded_sha}^{{commit}}"],
+    exists = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_root, "cat-file", "-e", f"{recorded_sha}^{{commit}}"],
         capture_output=True,
     )
     if exists.returncode != 0:
         return False, f"unknown:{recorded_sha}"
-    anc = subprocess.run(
-        ["git", "-C", repo_root, "merge-base", "--is-ancestor", recorded_sha, expected_commit],
+    anc = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_root, "merge-base", "--is-ancestor", recorded_sha, expected_commit],
         capture_output=True,
     )
     if anc.returncode != 0:
         return False, f"not-ancestor:{recorded_sha}"
-    diff = subprocess.run(
-        ["git", "-C", repo_root, "diff", "--quiet", recorded_sha, expected_commit, "--", *CODE_TREE_PATHS],
+    diff = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
+        [GIT_BIN, "-C", repo_root, "diff", "--quiet", recorded_sha, expected_commit, "--", *CODE_TREE_PATHS],
         capture_output=True,
     )
     if diff.returncode != 0:

@@ -134,7 +134,13 @@ else
     TARGETS_TO_RUN=("${TARGET_CHOICE}")
 fi
 
-ABS_MANIFEST="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${PROFILES_MANIFEST}")"
+ABS_MANIFEST="$(
+    python3 - "${PROFILES_MANIFEST}" << 'PYEOF'
+import os
+import sys
+print(os.path.abspath(sys.argv[1]))
+PYEOF
+)"
 PROFILE_CSV="$(
     IFS=,
     echo "${SELECTED_PROFILES[*]}"
@@ -189,7 +195,14 @@ echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOn
 IFS="," read -r -a PROFS <<< "${MATRIX_PROFILE_CSV}"
 for pid in "${PROFS[@]}"; do
     tmp_conf="/tmp/matrix-${MATRIX_OS_ID}-${pid}.conf"
-    ov_json="$(python3 -c "import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding=\"utf-8\"))[\"profiles\"][sys.argv[2]][\"overrides\"]))" /tmp/matrix-profiles.json "${pid}")"
+    ov_json="$(python3 - /tmp/matrix-profiles.json "${pid}" << PYEOF
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    print(json.dumps(json.load(f)["profiles"][sys.argv[2]]["overrides"]))
+PYEOF
+)"
     printf "%s" "${ov_json}" | .agents/scripts/generate-test-conf.sh --output "${tmp_conf}" --json-stdin
     ./setup.sh --config "${tmp_conf}" --dry-run
     ./deploy.sh --local --config "${tmp_conf}" --dry-run

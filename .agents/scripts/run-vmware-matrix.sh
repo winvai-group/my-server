@@ -375,7 +375,8 @@ run_single_vm_profile() {
         VM_CONF_TARGET_ADMIN_USER="${VMWARE_TARGET_ADMIN_USER}" \
         VM_CONF_SSH_EXTRA_OPTS="${ssh_extra_opts}" \
         python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
-import json, os
+import json
+import os
 
 d = json.loads(os.environ["PROFILE_OVERRIDES_JSON"])
 runtime = {
@@ -417,7 +418,8 @@ PYEOF
             VM_CONF_TARGET_ADMIN_USER="${post_admin_user}" \
             VM_CONF_SSH_EXTRA_OPTS="${ssh_extra_opts}" \
             python3 - << 'PYEOF' | "${_RUN_VMWARE_DIR}/generate-test-conf.sh" --output "${tmp_conf}" --json-stdin
-import json, os
+import json
+import os
 
 d = json.loads(os.environ["PROFILE_OVERRIDES_JSON"])
 runtime = {

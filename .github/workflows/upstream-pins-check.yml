@@ -1,0 +1,42 @@
+name: Upstream Pins & Advisories Check
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream-pins-check
+  cancel-in-progress: true
+
+jobs:
+  check-pins:
+    name: Check Non-Dependabot Pins & Advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit Upstream Tool Versions, Advisories & Image Digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPORT_FILE="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
+          trap 'rm -f "${REPORT_FILE}"' EXIT
+          rc=0
+          .agents/scripts/check-upstream-pins.sh --format markdown --strict > "${REPORT_FILE}" || rc=$?
+          cat "${REPORT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+          cat "${REPORT_FILE}"
+          if [[ "${rc}" -ne 0 ]]; then
+            echo "::warning::One or more non-Dependabot pins are outdated or have published advisories. See step summary."
+            exit "${rc}"
+          fi

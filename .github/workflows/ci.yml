@@ -13,10 +13,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  # Periodically refresh ACTIONLINT_* and Ubuntu image digests below (not tracked by Dependabot).
+  # Periodically refresh ACTIONLINT_*, RUFF_*, and Ubuntu image digests (monitored by upstream-pins-check.yml).
   ACTIONLINT_VERSION: "1.7.12"
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
   ACTIONLINT_BIN_SHA256: "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4"
+  RUFF_VERSION: "0.17.8"
+  RUFF_SHA256: "eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5"
+  RUFF_BIN_SHA256: "fb2f2e382a5a9d4fa90bd76e9f7170a035f36a7ca69e2c63c6f1b137196d423b"
 
 jobs:
   fast-lint-and-audit:
@@ -36,7 +39,7 @@ jobs:
 
       - name: Validate Bash Syntax (bash -n)
         run: |
-          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+          find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) \
             -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" \
             -exec bash -c '
               status=0
@@ -61,14 +64,17 @@ jobs:
         run: |
           EXAMPLE_IP="$(awk -F= '/^SERVER_IP=/{gsub(/["'\''[:space:]]/, "", $2); print $2; exit}' config/server.conf.example)"
           test -n "${EXAMPLE_IP}"
-          .agents/scripts/generate-test-conf.sh --output /tmp/ci-test.conf --set "SERVER_IP=${EXAMPLE_IP}"
-          rm -f /tmp/ci-test.conf
+          TMP_CONF="$(mktemp -p "${RUNNER_TEMP:-/tmp}" ci-test.XXXXXX.conf)"
+          trap 'rm -f "${TMP_CONF}"' EXIT
+          .agents/scripts/generate-test-conf.sh --output "${TMP_CONF}" --set "SERVER_IP=${EXAMPLE_IP}"
 
       - name: Cache Static Analysis Tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: ~/.local/share/actionlint-bin
-          key: ${{ runner.os }}-ci-tools-actionlint-${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.ACTIONLINT_BIN_SHA256 }}
+          path: |
+            ~/.local/share/actionlint-bin
+            ~/.local/share/ruff-bin
+          key: ${{ runner.os }}-ci-tools-a${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_BIN_SHA256 }}-r${{ env.RUFF_VERSION }}-${{ env.RUFF_BIN_SHA256 }}
 
       - name: Install Lint Dependencies
         run: |
@@ -77,7 +83,7 @@ jobs:
           ACTIONLINT_DIR="${HOME}/.local/share/actionlint-bin"
           mkdir -p "${ACTIONLINT_DIR}"
           if [[ ! -x "${ACTIONLINT_DIR}/actionlint" ]]; then
-            tmp_archive="$(mktemp)"
+            tmp_archive="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
             trap 'rm -f "${tmp_archive}"' EXIT
             curl --proto '=https' --tlsv1.2 --max-time 20 --connect-timeout 5 -fsSL \
               "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
@@ -92,6 +98,25 @@ jobs:
           echo "${ACTIONLINT_BIN_SHA256}  ${ACTIONLINT_DIR}/actionlint" | sha256sum -c -
           echo "${ACTIONLINT_DIR}" >> "${GITHUB_PATH}"
 
+          RUFF_DIR="${HOME}/.local/share/ruff-bin"
+          mkdir -p "${RUFF_DIR}"
+          if [[ ! -x "${RUFF_DIR}/ruff" ]]; then
+            tmp_ruff="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
+            tmp_ruff_dir="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
+            trap 'rm -rf "${tmp_ruff}" "${tmp_ruff_dir}"' EXIT
+            curl --proto '=https' --tlsv1.2 --max-time 30 --connect-timeout 5 -fsSL \
+              "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-x86_64-unknown-linux-gnu.tar.gz" \
+              -o "${tmp_ruff}"
+            echo "${RUFF_SHA256}  ${tmp_ruff}" | sha256sum -c -
+            tar -xzf "${tmp_ruff}" -C "${tmp_ruff_dir}"
+            install -m 0755 "${tmp_ruff_dir}/ruff-x86_64-unknown-linux-gnu/ruff" "${RUFF_DIR}/ruff"
+            rm -rf "${tmp_ruff}" "${tmp_ruff_dir}"
+            trap - EXIT
+          fi
+          # Verify binary hash on every run (including cache-hit) to prevent cache poisoning
+          echo "${RUFF_BIN_SHA256}  ${RUFF_DIR}/ruff" | sha256sum -c -
+          echo "${RUFF_DIR}" >> "${GITHUB_PATH}"
+
       - name: Validate YAML Files (yamllint)
         run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
 
@@ -101,16 +126,19 @@ jobs:
       - name: Check Code Formatting (shfmt)
         run: .agents/scripts/format-code.sh --check
 
-      - name: Run ShellCheck (Scripts, Libraries, Hooks & Tests)
+      - name: Run ShellCheck (Scripts, Libraries, Templates, Hooks & Tests)
         run: |
-          find . \( -name "*.sh" -o -path "./.agents/hooks/git-hooks/*" \) \
+          find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) \
             -not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
             | xargs -0 -P "$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
+
+      - name: Audit Inline Python (AST + Ruff E,F,B,S)
+        run: .agents/scripts/audit-inline-python.sh
 
       - name: Audit Secrets (Gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   dependency-review:
     name: Dependency Review
@@ -161,11 +189,20 @@ jobs:
           chmod 644 "${HOME}/.ssh/id_ed25519.pub"
 
       - name: Run Automated Test Suite
-        run: tests/run_tests.sh
+        run: |
+          set -euo pipefail
+          TEST_LOG="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
+          trap 'rm -f "${TEST_LOG}"' EXIT
+          tests/run_tests.sh 2>&1 | tee "${TEST_LOG}"
+          ro_count="$(grep -c 'readonly variable' "${TEST_LOG}" || true)"
+          if [[ "${ro_count}" -ne 0 ]]; then
+            echo "::error::Test suite emitted ${ro_count} 'readonly variable' error(s) (expected 0)."
+            exit 1
+          fi
 
       - name: Measure Test Coverage (kcov)
         env:
-          MIN_COVERAGE: "40"
+          MIN_COVERAGE: "48"
         run: |
           .agents/scripts/run-coverage.sh --min-coverage "${MIN_COVERAGE}"
           cov_json=""
@@ -178,7 +215,8 @@ jobs:
           fi
           if [[ -n "${cov_json}" && -f "${cov_json}" ]]; then
             COV_JSON="${cov_json}" python3 - << 'PYEOF'
-          import json, os
+          import json
+          import os
 
           with open(os.environ["COV_JSON"], encoding="utf-8") as f:
               data = json.load(f)
@@ -223,17 +261,64 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Trivy Misconfiguration, Vulnerability & Secret Scan (SARIF)
+      - name: Build Allowlisted Bundle for SBOM Scan
+        run: |
+          set -euo pipefail
+          BUNDLE_ARCHIVE="${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz"
+          BUNDLE_STAGE="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
+          SBOM_FILE="${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
+          .agents/scripts/build-release-bundle.sh \
+            --output "${BUNDLE_ARCHIVE}" \
+            --stage-dir "${BUNDLE_STAGE}"
+          {
+            echo "BUNDLE_ARCHIVE=${BUNDLE_ARCHIVE}"
+            echo "BUNDLE_STAGE=${BUNDLE_STAGE}"
+            echo "SBOM_FILE=${SBOM_FILE}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Generate CycloneDX SBOM (Allowlisted Bundle Only)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          path: ${{ env.BUNDLE_STAGE }}
+          format: cyclonedx-json
+          output-file: ${{ env.SBOM_FILE }}
+
+      - name: Normalize & Enrich SBOM + Verify Non-Empty Components
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          TARGET_COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          .agents/scripts/enrich-sbom.sh \
+            --sbom "${SBOM_FILE}" \
+            --version "${VERSION}" \
+            --archive "${BUNDLE_ARCHIVE}" \
+            --commit "${TARGET_COMMIT_SHA}" \
+            --repo "${REPO_SLUG}"
+          python3 - "${SBOM_FILE}" << 'PYEOF'
+          import json
+          import sys
+
+          sbom_path = sys.argv[1]
+          with open(sbom_path, "r", encoding="utf-8") as f:
+              sbom = json.load(f)
+          comps = sbom.get("components", [])
+          if not isinstance(comps, list) or len(comps) < 1:
+              sys.stderr.write(f"::error::SBOM '{sbom_path}' contains 0 components (fail-closed).\n")
+              sys.exit(1)
+          print(f"SBOM verified: {len(comps)} component(s) present for Trivy SBOM scan.")
+          PYEOF
+
+      - name: Run Trivy SBOM Vulnerability Scan (SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,misconfig,secret
+          scan-type: sbom
+          scan-ref: ${{ env.SBOM_FILE }}
           severity: CRITICAL,HIGH
           exit-code: "0"
           format: sarif
           output: trivy-results.sarif
-          skip-dirs: .git,coverage
 
       - name: Upload Trivy SARIF to GitHub Security
         if: >-
@@ -246,10 +331,12 @@ jobs:
           sarif_file: trivy-results.sarif
           category: trivy
 
-      - name: Fail on CRITICAL or HIGH Trivy Findings
+      - name: Fail on CRITICAL or HIGH Trivy SBOM Findings
         run: |
           python3 - << 'PYEOF'
-          import json, os, sys
+          import json
+          import os
+          import sys
 
           sarif_path = "trivy-results.sarif"
           if not os.path.isfile(sarif_path):
@@ -284,8 +371,26 @@ jobs:
                   print(f"  - {item}")
               sys.exit(1)
 
-          print("Trivy SARIF gate passed: 0 CRITICAL/HIGH findings.")
+          print("Trivy SBOM SARIF gate passed: 0 CRITICAL/HIGH findings.")
           PYEOF
+
+      - name: Secret Scan (Trivy secondary)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          skip-dirs: .git,coverage
+
+      - name: Cleanup Temporary SBOM Artifacts
+        if: always()
+        run: |
+          if [[ -n "${BUNDLE_STAGE:-}" && "${BUNDLE_STAGE}" == "${RUNNER_TEMP:-/tmp}/"* ]]; then
+            rm -rf "${BUNDLE_STAGE}"
+          fi
+          rm -f "${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz" "${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
 
   matrix-os-smoke:
     name: Ubuntu LTS Matrix Smoke (${{ matrix.target }})

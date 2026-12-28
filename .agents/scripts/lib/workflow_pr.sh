@@ -14,7 +14,13 @@ readonly _AGENTS_LIB_WORKFLOW_PR_LOADED=1
 has_valid_vmware_pass() {
     local repo_root="$1"
     python3 - "${repo_root}" << 'PYEOF'
-import json, os, subprocess, sys
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+BASH_BIN = shutil.which("bash") or "/bin/bash"
 repo = sys.argv[1]
 state_path = os.path.join(repo, ".agents/knowledge/os-matrix-state.json")
 manifest_path = os.environ.get(
@@ -23,8 +29,8 @@ manifest_path = os.environ.get(
 )
 if not os.path.isfile(state_path) or not os.path.isfile(manifest_path):
     sys.exit(1)
-res = subprocess.run(
-    ["bash", "-c", 'source "$1/.agents/scripts/lib/os_matrix_def.sh" && compute_code_tree_hash "$1"', "_", repo],
+res = subprocess.run(  # noqa: S603  # justified: resolved bash binary with fixed sourcing command, shell=False
+    [BASH_BIN, "-c", 'source "$1/.agents/scripts/lib/os_matrix_def.sh" && compute_code_tree_hash "$1"', "_", repo],
     capture_output=True, text=True
 )
 if res.returncode != 0:
@@ -102,7 +108,8 @@ extract_release_notes_from_changelog() {
     local changelog_path="$1"
     local version="$2"
     python3 - "${changelog_path}" "${version}" << 'PYEOF'
-import re, sys
+import re
+import sys
 cl_path, ver = sys.argv[1:3]
 with open(cl_path, "r", encoding="utf-8") as f:
     content = f.read()
@@ -362,7 +369,13 @@ execute_release_pr_flow() {
 
     if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json")" ]]; then
         local matrix_hash=""
-        matrix_hash="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("code_tree_hash", "")[:8])' "${repo_root}/.agents/knowledge/os-matrix-state.json" 2> /dev/null || echo "current")"
+        matrix_hash="$(
+            python3 - "${repo_root}/.agents/knowledge/os-matrix-state.json" << 'PYEOF' 2> /dev/null || echo "current"
+import json
+import sys
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("code_tree_hash", "")[:8])
+PYEOF
+        )"
         git -C "${repo_root}" add "${repo_root}/.agents/knowledge/os-matrix-state.json"
         git -C "${repo_root}" commit -m "chore(matrix): record Ubuntu 24.04 & 26.04 matrix state for ${matrix_hash}"
     fi

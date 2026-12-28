@@ -1,5 +1,5 @@
 {
-  "wait_timer": 0,
+  "wait_timer": 15,
   "deployment_branch_policy": {
     "protected_branches": false,
     "custom_branch_policies": true

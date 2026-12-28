@@ -28,6 +28,7 @@ Usage: $0 [OPTIONS]
 Options:
   -b, --branch <name>             Target branch to check (default: current branch)
   -c, --commit <sha>              Specific commit SHA to reference (default: HEAD)
+      --repo-root <dir>           Override repository root for trusted worktree checks
       --profiles-manifest <path>  Path to matrix-profiles.json (default: .agents/knowledge/matrix-profiles.json)
   -s, --summary                   Display Ubuntu LTS x 4-profile matrix state without blocking
   -h, --help                      Show this help message
@@ -51,6 +52,14 @@ while [[ $# -gt 0 ]]; do
                 usage "${EXIT_CODE_INVALID_ARGS}"
             fi
             COMMIT_SHA="$2"
+            shift 2
+            ;;
+        --repo-root)
+            if [[ $# -lt 2 ]]; then
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            fi
+            REPO_ROOT="$2"
             shift 2
             ;;
         --profiles-manifest)
@@ -126,8 +135,8 @@ if os.path.isfile(manifest_path):
     try:
         with open(manifest_path, "r", encoding="utf-8") as mf:
             required_profiles = json.load(mf).get("required_profiles", required_profiles)
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError) as exc:
+        sys.stderr.write(f"WARN: Failed to read manifest '{manifest_path}': {exc}\n")
 
 print(f"Schema Version    : {data.get('schema_version', 1)}")
 print(f"Last State Update : {data.get('last_updated', 'unknown')}")
@@ -179,8 +188,9 @@ fi
 log_info "Evaluating Main Gatekeeper invariant for branch 'main' (Commit: ${COMMIT_SHA:0:8})..."
 display_summary
 
-if verify_all_targets_passed "${COMMIT_SHA}" "${PROFILES_MANIFEST}"; then
-    log_success "MAIN BRANCH GATEWAY CLEARED! All Ubuntu LTS x 4 profiles (8/8) passed Docker + VMware E2E (reboot + live) for active code tree."
+if verify_all_targets_passed "${COMMIT_SHA}" "${PROFILES_MANIFEST}" \
+    && verify_matrix_state_signature "${STATE_FILE}" "${MATRIX_ATTESTATION_SIG:-${STATE_FILE}.asc}" "${MATRIX_ATTESTOR_PUBKEY:-}"; then
+    log_success "MAIN BRANCH GATEWAY CLEARED! All Ubuntu LTS x 4 profiles (8/8) passed Docker + VMware E2E (reboot + live) with verified GPG matrix attestation."
     exit "${EXIT_CODE_SUCCESS}"
 else
     echo -e "${COLOR_RED}${COLOR_BOLD}================================================================================${COLOR_RESET}"

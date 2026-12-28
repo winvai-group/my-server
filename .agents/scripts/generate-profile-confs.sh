@@ -153,7 +153,13 @@ if [[ "${#SELECTED_TARGETS[@]}" -eq 0 ]]; then
 fi
 
 # Validate output dir resolves cleanly (reject empty / root path)
-ABS_OUT_DIR="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${OUTPUT_DIR}")"
+ABS_OUT_DIR="$(
+    python3 - "${OUTPUT_DIR}" << 'PYEOF'
+import os
+import sys
+print(os.path.abspath(sys.argv[1]))
+PYEOF
+)"
 if [[ "${ABS_OUT_DIR}" == "/" ]]; then
     log_fatal "Refusing to export profiles into '/'."
 fi
@@ -176,7 +182,13 @@ for entry in "${SELECTED_TARGETS[@]}"; do
         overrides_json="$(get_matrix_profile_overrides_json "${PROFILES_MANIFEST}" "${profile_id}")"
 
         if [[ "${DRY_RUN}" == true ]]; then
-            keys_list="$(python3 -c 'import json, sys; print(", ".join(sorted(json.loads(sys.argv[1]).keys())))' "${overrides_json}")"
+            keys_list="$(
+                python3 - "${overrides_json}" << 'PYEOF'
+import json
+import sys
+print(", ".join(sorted(json.loads(sys.argv[1]).keys())))
+PYEOF
+            )"
             echo "[DRY-RUN] Would generate '${out_file}' (mode 0600, os=${os_id}, profile=${profile_id}, override_keys=[${keys_list}], force=${FORCE})"
             generated=$((generated + 1))
             continue
@@ -203,7 +215,8 @@ for entry in "${SELECTED_TARGETS[@]}"; do
             VM_CONF_INITIAL_PASSWORD="${init_pass}" \
             VM_CONF_TARGET_ADMIN_USER="${VMWARE_TARGET_ADMIN_USER}" \
             python3 - << 'PYEOF' | "${SCRIPT_DIR}/generate-test-conf.sh" --output "${out_file}" --json-stdin
-import json, os
+import json
+import os
 
 d = json.loads(os.environ["PROFILE_OVERRIDES_JSON"])
 runtime = {
