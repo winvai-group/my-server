@@ -212,7 +212,7 @@ jobs:
 
       - name: Measure Test Coverage (kcov)
         env:
-          MIN_COVERAGE: "50"
+          MIN_COVERAGE: "60"
         run: |
           .agents/scripts/run-coverage.sh --min-coverage "${MIN_COVERAGE}"
           cov_json=""
