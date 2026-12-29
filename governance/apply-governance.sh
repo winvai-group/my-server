@@ -309,6 +309,7 @@ apply_actions_policies() {
 }
 JSONEOF
     )"
+    # Note: aquasecurity/setup-trivy@* is required as a transitive dependency of aquasecurity/trivy-action.
     local selected_payload
     selected_payload="$(
         cat << 'JSONEOF'
@@ -317,6 +318,7 @@ JSONEOF
   "verified_allowed": false,
   "patterns_allowed": [
     "anchore/sbom-action@*",
+    "aquasecurity/setup-trivy@*",
     "aquasecurity/trivy-action@*",
     "gitleaks/gitleaks-action@*",
     "softprops/action-gh-release@*"
