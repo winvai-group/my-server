@@ -28,6 +28,13 @@ These declarative payloads implement the Enterprise governance profile for `winv
 - `secret_scanning` and `secret_scanning_push_protection` are **enabled and verified fail-closed**.
 - `secret_scanning_non_provider_patterns` and `secret_scanning_validity_checks` require paid GitHub Secret Protection (Team/Enterprise orgs) and are **unavailable on personal GitHub Free**; `apply-governance.sh` reports their state as `[INFO]` without attempting unsupported API mutations.
 
+## Solo Maintainer Governance Decision (GitHub Free / Public)
+This repository intentionally operates in **`solo` mode** on a personal GitHub Free account (`winvai-group`); organization/team migration is out of scope. The `*.team.json` files are retained strictly as inactive reserves. Compensating controls enforced in production:
+- Hardware-backed 2FA/passkeys on the personal GitHub account.
+- Air-gapped offline Ed25519 `[C]` root GPG key with separate annual `[S]` subkeys (`RELEASE_SUB_FPR`, `MATRIX_SUB_FPR`); **zero** private keys stored in GitHub Secrets.
+- Prohibition of `self-hosted` runners on public repositories; VMware E2E runs out-of-band with verified detached GPG attestation.
+- Repository Rulesets (`bypass_actors: []`, `required_signatures`), `sha_pinning_required: true`, `allowed_actions: selected`, and `immutable-releases`.
+
 ## Release & Matrix Attestation GPG Key Rotation (WP-1 / WP-10)
 - **Legacy key (retain for historical tags `<= v2.3.0`):** Ed25519 `[SC]` fingerprint `073BA262A7FF303753050B3CBEE4B93A8BCF8C57` (expires `2028-12-22`). Do **not** remove this key from GitHub account settings so `v2.3.0` remains `Verified`.
 - **Active hierarchy (rotated `2026-12-27`, cutover tag `v2.4.0`):**

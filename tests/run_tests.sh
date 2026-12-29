@@ -37,6 +37,7 @@ main() {
         "${TEST_DIR}/test_multiprofile_matrix.sh"
         "${TEST_DIR}/test_workflow_automation.sh"
         "${TEST_DIR}/test_remediation_contracts.sh"
+        "${TEST_DIR}/test_coverage_deep.sh"
         "${TEST_DIR}/test_security_modules.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
