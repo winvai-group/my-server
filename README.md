@@ -394,12 +394,15 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ## 6. Atomic Backup & Rollback Subsystem
 
-Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
+Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
 
 - Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (timestamp includes 3-digit millisecond resolution).
+- Existing UFW state (`/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`) is snapshotted before `ufw --force reset`.
 - Full file hierarchy, permissions, and ownership are preserved via directory-independent atomic tree replication.
-- Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps.
+- Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps: pre-existing files record their `SHA-256` digest, while newly created paths are recorded once with a `NEW` marker so rollback cleanly removes them (refusing to delete directories).
+- `restore_backup()` verifies every regular file's `SHA-256` digest before overwriting, validates absolute paths without `..` traversal segments, runs `sshd -t` / `nginx -t` preflight checks, and selectively reloads/restarts only affected subsystems (`ssh`, `nginx`, `ufw`, `sysctl`, `fail2ban`, `auditd`, `systemd-journald`, `dnscrypt-proxy`, `systemd-resolved`, `NetworkManager`, `restic-backup.timer`, `apport`).
 - Repeated `backup_config_file()` calls for the same path within a single run preserve the initial pre-run snapshot (avoiding overwrites and dangling-symlink `cp` errors on files like `/etc/resolv.conf`).
+- Remote deployment (`deploy.sh`) strips `INITIAL_PASSWORD` and `SUDO_PASSWORD` from the bundled `config/server.conf`, escapes embedded `TARGET_ADMIN_SSH_PUBKEY` / `TARGET_ADMIN_USER` values, and stages artifacts in an atomic `mktemp -d /tmp/hardening.XXXXXX` directory cleaned up on exit.
 
 ### Performing a Rollback:
 ```bash

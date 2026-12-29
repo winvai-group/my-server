@@ -978,6 +978,48 @@ PYEOF
     assert_equals "0" "${rc}" "build-and-scan-sbom composite action is SHA-pinned, injection-free, and used by CI & Release"
 }
 
+test_pr3_deploy_bundle_hardening() {
+    echo "=== Testing PR-3 deploy.sh Password Stripping, Escaping & Atomic mktemp ==="
+
+    local deploy_sh="${REPO_ROOT}/deploy.sh"
+    if grep -qF 'date +%s%3N' "${deploy_sh}"; then
+        log_test_fail "deploy.sh removes predictable /tmp/hardening-\$(date +%s%3N) path" "Found date +%s%3N"
+    else
+        log_test_pass "deploy.sh removes predictable /tmp/hardening-\$(date +%s%3N) path"
+    fi
+    assert_match 'mktemp -d /tmp/hardening\.XXXXXX' "$(cat "${deploy_sh}")" \
+        "deploy.sh creates remote staging directory atomically via mktemp -d"
+
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    local bundle_conf="${sandbox}/server.conf"
+    cp "${REPO_ROOT}/config/server.conf.example" "${bundle_conf}"
+    chmod 600 "${bundle_conf}"
+    printf '\nINITIAL_PASSWORD="secret-init-value"\nSUDO_PASSWORD='\''secret-sudo-value'\''\n' >> "${bundle_conf}"
+
+    # Extract and invoke sanitize_bundle_config from deploy.sh without executing main()
+    local quoted_pub='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest "ops laptop"'
+    local rc=0
+    local sanitize_fn="${sandbox}/sanitize_fn.sh"
+    sed -n '/^sanitize_bundle_config() {/,/^}/p' "${deploy_sh}" > "${sanitize_fn}"
+    # Run in a clean subshell without tests/framework.sh COLOR_* readonly vars
+    # shellcheck disable=SC2016
+    env -i PATH="${PATH}" HOME="${HOME}" bash -c '
+        set -euo pipefail
+        source "$1/lib/constants.sh"
+        source "$1/lib/common.sh"
+        source "$2"
+        sanitize_bundle_config "$3" "$4" "secadmin"
+        load_config "$3"
+        [[ -z "${INITIAL_PASSWORD:-}" ]] || exit 10
+        [[ -z "${SUDO_PASSWORD:-}" ]] || exit 11
+        [[ "${TARGET_ADMIN_SSH_PUBKEY:-}" == "$4" ]] || exit 12
+        [[ "${TARGET_ADMIN_USER:-}" == "secadmin" ]] || exit 13
+    ' _ "${REPO_ROOT}" "${sanitize_fn}" "${bundle_conf}" "${quoted_pub}" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "sanitize_bundle_config clears INITIAL_PASSWORD/SUDO_PASSWORD and round-trips quoted pubkey"
+    cleanup_test_sandbox "${sandbox}"
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -994,6 +1036,7 @@ main() {
     test_enrich_sbom_reproducible_and_clean
     test_enterprise_remediation_contracts
     test_pr2_supply_chain_and_composite_action
+    test_pr3_deploy_bundle_hardening
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

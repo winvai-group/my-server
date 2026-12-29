@@ -179,6 +179,12 @@ run_phase3_perimeter() {
         preserve_doh_egress=true
     fi
 
+    # Snapshot existing UFW rules before destructive reset so rollback can restore them
+    local ufw_state_file
+    for ufw_state_file in /etc/ufw/ufw.conf /etc/ufw/user.rules /etc/ufw/user6.rules; do
+        backup_config_file "${ufw_state_file}"
+    done
+
     # Reset / default policy (fail-closed if reset fails)
     if ! ufw --force reset > /dev/null 2>&1; then
         log_fatal "ufw --force reset failed; aborting firewall perimeter reconfiguration."

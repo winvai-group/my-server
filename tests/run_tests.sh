@@ -23,6 +23,7 @@ main() {
 
     local test_modules=(
         "${TEST_DIR}/test_backup_timestamp.sh"
+        "${TEST_DIR}/test_rollback_integrity.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
         "${TEST_DIR}/test_hosts_and_append.sh"
         "${TEST_DIR}/test_config_generator.sh"
