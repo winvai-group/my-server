@@ -16,3 +16,16 @@ Security is paramount to this project. If you discover a vulnerability or securi
 3. Include a detailed description, affected version/commit, reproduction steps, and suggested remediation.
 4. Maintainers will acknowledge receipt within **48 hours**, provide an initial triage assessment within **5 business days**, and coordinate a verified patch and release advisory (target remediation: **14 days** for Critical/High, **30 days** for Medium).
 5. Coordinated public disclosure follows patch release (default grace window: **30 days** after fix publication, or earlier by mutual agreement).
+
+## Verifying Release Integrity
+Releases are protected by GPG-signed annotated tags (`v*`), GitHub Immutable Releases, `SHA256SUMS`, reproducible CycloneDX SBOMs, and Sigstore/GitHub Artifact Attestations (available on public repositories):
+
+```bash
+git verify-tag v<VERSION>
+sha256sum -c SHA256SUMS
+gh attestation verify linux-hardening-setup-<VERSION>.tar.gz -R winvai-group/my-server
+gh attestation verify linux-hardening-setup-<VERSION>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
+```
+
+> **Offline Verification Note:** Releases do not currently publish a detached `SHA256SUMS.asc` file; verification of build provenance and SBOM attestations requires `gh attestation verify` against GitHub's transparency log ([GitHub Docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)).
+

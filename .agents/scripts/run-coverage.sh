@@ -55,6 +55,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Validate MIN_COVERAGE is a numeric percentage in 0..100 before running tests (fail-closed)
+if [[ ! "${MIN_COVERAGE}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || awk -v v="${MIN_COVERAGE}" 'BEGIN { exit !(v >= 0 && v <= 100) ? 0 : 1 }'; then
+    log_fatal "Invalid --min-coverage value '${MIN_COVERAGE}'; expected a number between 0 and 100."
+fi
+
 # Strict path validation: OUTPUT_DIR must resolve to a proper subdirectory INSIDE REPO_ROOT before any rm -rf
 REAL_REPO_ROOT="$(
     python3 - "${REPO_ROOT}" << 'PYEOF'

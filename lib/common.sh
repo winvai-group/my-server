@@ -759,7 +759,16 @@ validate_config() {
     JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-${DEFAULT_JOURNALD_MAX_USE}}"
     BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-${DEFAULT_BACKUP_RETENTION_DAYS}}"
     ENABLE_IP_FORWARDING="${ENABLE_IP_FORWARDING:-false}"
+    if [[ "${ENABLE_IP_FORWARDING}" != "true" && "${ENABLE_IP_FORWARDING}" != "false" ]]; then
+        log_fatal "ENABLE_IP_FORWARDING must be 'true' or 'false' (got '${ENABLE_IP_FORWARDING}')."
+    fi
     RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
+    case "${RP_FILTER_MODE}" in
+        strict | loose | auto) ;;
+        *)
+            log_fatal "RP_FILTER_MODE must be 'strict', 'loose', or 'auto' (got '${RP_FILTER_MODE}')."
+            ;;
+    esac
     DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
     TEST_EXTERNAL_DNS_IP="${TEST_EXTERNAL_DNS_IP:-${DEFAULT_TEST_EXTERNAL_DNS_IP}}"
     ALLOW_PASSWORDLESS_SUDO="${ALLOW_PASSWORDLESS_SUDO:-${DEFAULT_ALLOW_PASSWORDLESS_SUDO}}"
