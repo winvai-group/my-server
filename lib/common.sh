@@ -221,12 +221,18 @@ init_backup_directory() {
 backup_config_file() {
     local target_file="$1"
 
-    if [[ ! -e "${target_file}" ]]; then
-        log_info "No prior file exists at ${target_file}; skipping backup."
+    init_backup_directory
+
+    if [[ ! -e "${target_file}" && ! -L "${target_file}" ]]; then
+        if ! awk -F'|' -v t="${target_file}" '$5 == t { found = 1 } END { exit !found }' "${BACKUP_RUN_DIR}/manifest.log"; then
+            local new_ts
+            new_ts="$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+            echo "${new_ts}|NEW|000|root:root|${target_file}" \
+                >> "${BACKUP_RUN_DIR}/manifest.log"
+            log_info "Recorded newly created target path for rollback cleanup: ${target_file}"
+        fi
         return 0
     fi
-
-    init_backup_directory
 
     # Preserve the initial pre-run snapshot if this path was already backed up
     # during the same run (also prevents cp failing on dangling relative symlinks
@@ -256,8 +262,15 @@ backup_config_file() {
     log_info "Backed up: ${target_file} -> ${BACKUP_RUN_DIR}${target_file}"
 }
 
+_unit_exists() {
+    local unit="$1"
+    systemctl list-unit-files "${unit}" --no-legend 2> /dev/null | grep -q "^${unit}"
+}
+
 #######################################
 # Restores files from an atomic backup snapshot in reverse order (LIFO).
+# Verifies SHA-256 digests before overwriting, removes files marked NEW, and
+# reloads/restarts only subsystems whose configuration paths were modified.
 # Globals:
 #   None
 # Arguments:
@@ -276,8 +289,22 @@ restore_backup() {
     log_warn "Starting rollback from backup snapshot: ${backup_dir}"
 
     local restore_errors=0
-    local _ts _orig_hash orig_perm orig_owner orig_file
-    while IFS='|' read -r _ts _orig_hash orig_perm orig_owner orig_file; do
+    local touch_ssh=false
+    local touch_nginx=false
+    local touch_ufw=false
+    local touch_sysctl=false
+    local touch_fail2ban=false
+    local touch_audit=false
+    local touch_journald=false
+    local touch_dnscrypt=false
+    local touch_resolved=false
+    local touch_nm=false
+    local touch_restic=false
+    local removed_restic_timer=false
+    local touch_apport=false
+
+    local _ts orig_hash orig_perm orig_owner orig_file
+    while IFS='|' read -r _ts orig_hash orig_perm orig_owner orig_file; do
         [[ -z "${orig_file}" ]] && continue
         # Validate absolute target path with no traversal segments
         if [[ "${orig_file}" != /* || "${orig_file}" =~ (^|/)\.\.(/|$) ]]; then
@@ -285,35 +312,172 @@ restore_backup() {
             restore_errors=$((restore_errors + 1))
             continue
         fi
-        local backup_source="${backup_dir}${orig_file}"
 
-        if [[ -f "${backup_source}" || -d "${backup_source}" ]]; then
-            log_info "Restoring ${orig_file} from backup..."
-            mkdir -p "$(dirname "${orig_file}")"
-            if ! cp -a "${backup_source}" "${orig_file}"; then
-                log_error "Failed to restore '${orig_file}' from '${backup_source}'."
+        local modified_ok=false
+        if [[ "${orig_hash}" == "NEW" ]]; then
+            if [[ -d "${orig_file}" && ! -L "${orig_file}" ]]; then
+                log_error "Refusing to remove directory marked NEW during rollback: '${orig_file}'"
                 restore_errors=$((restore_errors + 1))
                 continue
             fi
-            if ! chmod "${orig_perm}" "${orig_file}"; then
-                log_warn "Failed to restore permissions '${orig_perm}' on '${orig_file}'."
-                restore_errors=$((restore_errors + 1))
-            fi
-            if ! chown "${orig_owner}" "${orig_file}"; then
-                log_warn "Failed to restore ownership '${orig_owner}' on '${orig_file}'."
-                restore_errors=$((restore_errors + 1))
+            if [[ -e "${orig_file}" || -L "${orig_file}" ]]; then
+                log_info "Removing file created during hardening run: ${orig_file}"
+                if rm -f -- "${orig_file}"; then
+                    modified_ok=true
+                    if [[ "${orig_file}" == "/etc/systemd/system/restic-backup.timer" ]]; then
+                        removed_restic_timer=true
+                    fi
+                else
+                    log_error "Failed to remove NEW file '${orig_file}'."
+                    restore_errors=$((restore_errors + 1))
+                fi
             fi
         else
-            log_warn "Backup file ${backup_source} not found, skipping."
+            if [[ ! "${orig_hash}" =~ ^[0-9a-f]{64}$ ]]; then
+                log_error "Invalid SHA-256 hash '${orig_hash}' in manifest for '${orig_file}' (refusing restore)."
+                restore_errors=$((restore_errors + 1))
+                continue
+            fi
+            local backup_source="${backup_dir}${orig_file}"
+            if [[ -f "${backup_source}" && ! -L "${backup_source}" ]]; then
+                local actual_hash
+                actual_hash="$(sha256sum "${backup_source}" | awk '{print $1}')"
+                if [[ "${actual_hash}" != "${orig_hash}" ]]; then
+                    log_error "Backup integrity check FAILED for '${orig_file}' (expected ${orig_hash}, got ${actual_hash}). Refusing to restore."
+                    restore_errors=$((restore_errors + 1))
+                    continue
+                fi
+            fi
+
+            if [[ -f "${backup_source}" || -d "${backup_source}" || -L "${backup_source}" ]]; then
+                log_info "Restoring ${orig_file} from backup..."
+                mkdir -p "$(dirname "${orig_file}")"
+                if ! cp -a "${backup_source}" "${orig_file}"; then
+                    log_error "Failed to restore '${orig_file}' from '${backup_source}'."
+                    restore_errors=$((restore_errors + 1))
+                    continue
+                fi
+                modified_ok=true
+                if [[ ! -L "${orig_file}" ]]; then
+                    if ! chmod "${orig_perm}" "${orig_file}"; then
+                        log_warn "Failed to restore permissions '${orig_perm}' on '${orig_file}'."
+                        restore_errors=$((restore_errors + 1))
+                    fi
+                    if ! chown "${orig_owner}" "${orig_file}"; then
+                        log_warn "Failed to restore ownership '${orig_owner}' on '${orig_file}'."
+                        restore_errors=$((restore_errors + 1))
+                    fi
+                fi
+            else
+                log_warn "Backup file ${backup_source} not found, skipping."
+            fi
+        fi
+
+        if [[ "${modified_ok}" == "true" ]]; then
+            case "${orig_file}" in
+                /etc/ssh/*) touch_ssh=true ;;
+                /etc/nginx/*) touch_nginx=true ;;
+                /etc/ufw/*) touch_ufw=true ;;
+                /etc/sysctl.d/*) touch_sysctl=true ;;
+                /etc/fail2ban/*) touch_fail2ban=true ;;
+                /etc/audit/*) touch_audit=true ;;
+                /etc/systemd/journald.conf.d/*) touch_journald=true ;;
+                /etc/dnscrypt-proxy/* | /etc/systemd/system/dnscrypt-proxy.*) touch_dnscrypt=true ;;
+                /etc/systemd/resolved.conf.d/* | /etc/resolv.conf) touch_resolved=true ;;
+                /etc/NetworkManager/*) touch_nm=true ;;
+                /etc/systemd/system/restic-backup.*) touch_restic=true ;;
+                /etc/default/apport) touch_apport=true ;;
+            esac
         fi
     done < <(tac "${manifest}")
 
-    # Reload services whose configs may have been restored
+    # Reload/restart only subsystems whose configuration files were actually restored/removed
     if command -v systemctl &> /dev/null; then
-        systemctl daemon-reload 2> /dev/null || true
-        systemctl unmask ssh.socket apport.service 2> /dev/null || true
-        systemctl reload ssh 2> /dev/null || systemctl reload sshd 2> /dev/null || true
-        systemctl reload nginx 2> /dev/null || true
+        if [[ "${touch_dnscrypt}" == "true" || "${touch_restic}" == "true" || "${touch_ssh}" == "true" || "${touch_apport}" == "true" ]]; then
+            systemctl daemon-reload 2> /dev/null || true
+        fi
+        if [[ "${touch_apport}" == "true" ]]; then
+            systemctl unmask apport.service apport-autoreport.timer apport-autoreport.path 2> /dev/null || true
+        fi
+        if [[ "${touch_ssh}" == "true" ]]; then
+            systemctl unmask ssh.socket 2> /dev/null || true
+            if command -v sshd &> /dev/null && ! sshd -t; then
+                log_error "Restored SSH configuration failed 'sshd -t'; skipping SSH reload."
+                restore_errors=$((restore_errors + 1))
+            elif _unit_exists "ssh.service"; then
+                systemctl reload ssh || {
+                    log_error "Failed to reload ssh.service after rollback."
+                    restore_errors=$((restore_errors + 1))
+                }
+            elif _unit_exists "sshd.service"; then
+                systemctl reload sshd || {
+                    log_error "Failed to reload sshd.service after rollback."
+                    restore_errors=$((restore_errors + 1))
+                }
+            fi
+        fi
+        if [[ "${touch_nginx}" == "true" ]] && _unit_exists "nginx.service"; then
+            if command -v nginx &> /dev/null && ! nginx -t; then
+                log_error "Restored Nginx configuration failed 'nginx -t'; skipping Nginx reload."
+                restore_errors=$((restore_errors + 1))
+            else
+                systemctl reload nginx || {
+                    log_error "Failed to reload nginx.service after rollback."
+                    restore_errors=$((restore_errors + 1))
+                }
+            fi
+        fi
+        if [[ "${touch_sysctl}" == "true" ]] && command -v sysctl &> /dev/null; then
+            sysctl --system > /dev/null || {
+                log_error "Failed to reload kernel parameters via 'sysctl --system' after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_ufw}" == "true" ]] && command -v ufw &> /dev/null; then
+            ufw reload > /dev/null || {
+                log_error "Failed to reload UFW firewall rules after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_fail2ban}" == "true" ]] && _unit_exists "fail2ban.service"; then
+            systemctl restart fail2ban || {
+                log_error "Failed to restart fail2ban.service after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_audit}" == "true" ]] && _unit_exists "auditd.service"; then
+            systemctl restart auditd || service auditd restart || {
+                log_error "Failed to restart auditd after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_journald}" == "true" ]] && _unit_exists "systemd-journald.service"; then
+            systemctl restart systemd-journald || {
+                log_error "Failed to restart systemd-journald after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_dnscrypt}" == "true" ]] && _unit_exists "dnscrypt-proxy.service"; then
+            systemctl restart dnscrypt-proxy.service || {
+                log_error "Failed to restart dnscrypt-proxy.service after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_resolved}" == "true" ]] && _unit_exists "systemd-resolved.service"; then
+            systemctl restart systemd-resolved || {
+                log_error "Failed to restart systemd-resolved after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${touch_nm}" == "true" ]] && _unit_exists "NetworkManager.service"; then
+            systemctl reload NetworkManager || {
+                log_error "Failed to reload NetworkManager after rollback."
+                restore_errors=$((restore_errors + 1))
+            }
+        fi
+        if [[ "${removed_restic_timer}" == "true" ]]; then
+            systemctl disable --now restic-backup.timer 2> /dev/null || true
+        fi
     fi
 
     if ((restore_errors > 0)); then
@@ -595,7 +759,16 @@ validate_config() {
     JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-${DEFAULT_JOURNALD_MAX_USE}}"
     BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-${DEFAULT_BACKUP_RETENTION_DAYS}}"
     ENABLE_IP_FORWARDING="${ENABLE_IP_FORWARDING:-false}"
+    if [[ "${ENABLE_IP_FORWARDING}" != "true" && "${ENABLE_IP_FORWARDING}" != "false" ]]; then
+        log_fatal "ENABLE_IP_FORWARDING must be 'true' or 'false' (got '${ENABLE_IP_FORWARDING}')."
+    fi
     RP_FILTER_MODE="${RP_FILTER_MODE:-auto}"
+    case "${RP_FILTER_MODE}" in
+        strict | loose | auto) ;;
+        *)
+            log_fatal "RP_FILTER_MODE must be 'strict', 'loose', or 'auto' (got '${RP_FILTER_MODE}')."
+            ;;
+    esac
     DOH_LISTEN_PORT="${DOH_LISTEN_PORT:-${PORT_DNS_PLAINTEXT}}"
     TEST_EXTERNAL_DNS_IP="${TEST_EXTERNAL_DNS_IP:-${DEFAULT_TEST_EXTERNAL_DNS_IP}}"
     ALLOW_PASSWORDLESS_SUDO="${ALLOW_PASSWORDLESS_SUDO:-${DEFAULT_ALLOW_PASSWORDLESS_SUDO}}"

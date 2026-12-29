@@ -394,12 +394,15 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ## 6. Atomic Backup & Rollback Subsystem
 
-Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
+Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
 
 - Backups are stored in: `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (timestamp includes 3-digit millisecond resolution).
+- Existing UFW state (`/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`) is snapshotted before `ufw --force reset`.
 - Full file hierarchy, permissions, and ownership are preserved via directory-independent atomic tree replication.
-- Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps.
+- Each run maintains an audit trail in `manifest.log` with millisecond-accurate timestamps: pre-existing files record their `SHA-256` digest, while newly created paths are recorded once with a `NEW` marker so rollback cleanly removes them (refusing to delete directories).
+- `restore_backup()` verifies every regular file's `SHA-256` digest before overwriting, validates absolute paths without `..` traversal segments, runs `sshd -t` / `nginx -t` preflight checks, and selectively reloads/restarts only affected subsystems (`ssh`, `nginx`, `ufw`, `sysctl`, `fail2ban`, `auditd`, `systemd-journald`, `dnscrypt-proxy`, `systemd-resolved`, `NetworkManager`, `restic-backup.timer`, `apport`).
 - Repeated `backup_config_file()` calls for the same path within a single run preserve the initial pre-run snapshot (avoiding overwrites and dangling-symlink `cp` errors on files like `/etc/resolv.conf`).
+- Remote deployment (`deploy.sh`) strips `INITIAL_PASSWORD` and `SUDO_PASSWORD` from the bundled `config/server.conf`, escapes embedded `TARGET_ADMIN_SSH_PUBKEY` / `TARGET_ADMIN_USER` values, and stages artifacts in an atomic `mktemp -d /tmp/hardening.XXXXXX` directory cleaned up on exit.
 
 ### Performing a Rollback:
 ```bash
@@ -451,7 +454,7 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
    - **YAML & Workflow Validation**: `yamllint` (`.yamllint.yml`) and `actionlint` across `.github/workflows/`.
    - **Secret & Invariant Audits**: Gitleaks credential scan (`.agents/scripts/audit-secrets.sh` runs both `dir` and `git` history scans in default `full` mode), Zero Magic Numbers (`.agents/scripts/audit-magic-numbers.sh`), Documentation Sync (`.agents/scripts/audit-doc-sync.sh`), and GitHub Readiness (`.agents/scripts/audit-github.sh`).
 2. **Stage 2 — Unit Tests, Coverage & Security Scan**:
-   - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`, asserting zero `readonly variable` errors), with `kcov` line coverage uploaded as a CI artifact and gated at `>= 48%` overall (`.agents/scripts/run-coverage.sh --min-coverage 48`) plus per-module floors for `lib/common.sh`, `lib/phase1_iam.sh`, `lib/phase2_ssh.sh`, `lib/phase3_perimeter.sh`, `lib/phase4_kernel.sh`, and `lib/phase6_audit.sh`.
+   - **Automated Test Suite**: All test modules pass cleanly (`tests/run_tests.sh`, asserting zero `readonly variable` errors), with `kcov` line coverage uploaded as a CI artifact and gated at `>= 60%` overall (`.agents/scripts/run-coverage.sh --min-coverage 60`) plus per-module floors for `lib/common.sh`, `lib/phase1_iam.sh`, `lib/phase2_ssh.sh`, `lib/phase3_perimeter.sh`, `lib/phase4_kernel.sh`, and `lib/phase6_audit.sh`.
    - **Trivy SBOM & Secondary Secret Scan**: Builds the allowlisted bundle via `.agents/scripts/build-release-bundle.sh`, generates/enriches the CycloneDX SBOM (`components >= 1`), scans it via `trivy sbom --severity CRITICAL,HIGH` (fail-closed SARIF gate), and runs `trivy fs --scanners secret` as a secondary secret scan. Upstream `dnscrypt-proxy` security advisories and non-Dependabot pins are monitored weekly via `.github/workflows/upstream-pins-check.yml`.
 3. **Stage 3 — Ubuntu LTS Docker Matrix & Sequential VMware Gatekeeper**:
    - **PR -> `develop`**: Dry-run (`setup.sh --dry-run`, `deploy.sh --local --dry-run`) and unit test execution across both Ubuntu LTS container images (`ubuntu:24.04`, `ubuntu:26.04`).
@@ -503,7 +506,7 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
-- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub). Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
+- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub, `--prune-env-policies` to remove unexpected deployment branch/tag policies, and optional `--reviewer-ids <id>` in `--mode solo` for custom `--owner`). All toggles (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `release`, `staging`) are read-back verified fail-closed under `--apply`. Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
@@ -540,13 +543,16 @@ flowchart TD
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates strict SemVer format before `git fetch --force`, verifies `VERSION` parity, verifies the tag's GPG signature (`VALIDSIG` count == 1) strictly against `origin/main:.github/release-gpg-pubkey.asc` inside an isolated temporary `GNUPGHOME`, executes `gatekeeper-main.sh` from a detached `origin/main` worktree, packages deterministic `linux-hardening-setup.tar.gz` via `.agents/scripts/build-release-bundle.sh` (`gzip -n`), generates and enriches a bit-for-bit reproducible CycloneDX SBOM via `.agents/scripts/enrich-sbom.sh` (covering the allowlisted bundle and pinned `dnscrypt-proxy` runtime artifacts; OS `.deb` packages are managed by the target Ubuntu LTS), runs `trivy sbom` pre-publish gate, waits for the 15-minute `environment: release` window, computes `SHA256SUMS`, attests both **SLSA build provenance** and **typed CycloneDX SBOM** (`actions/attest`, public repos), and publishes the immutable GitHub Release.
-  Verify released artifacts locally (modern `gh` CLI):
+- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates strict SemVer format before `git fetch --force`, verifies `VERSION` parity, verifies the tag's GPG signature (`VALIDSIG` count == 1) strictly against `origin/main:.github/release-gpg-pubkey.asc` inside an isolated temporary `GNUPGHOME`, executes `gatekeeper-main.sh` from a detached `origin/main` worktree, delegates bundle creation, reproducible CycloneDX SBOM enrichment, SHA-256-verified `dnscrypt-proxy` binary vulnerability scanning, fail-closed upstream `security-advisories` gating, and `trivy sbom` pre-publish checks to `.github/actions/build-and-scan-sbom`, waits for the 15-minute `environment: release` window, computes `SHA256SUMS`, attests both **SLSA build provenance** and **typed CycloneDX SBOM** (`actions/attest`, public repos), and publishes the immutable GitHub Release.
+  Verify released artifacts locally (official [Artifact Attestations docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)):
   ```bash
+  git verify-tag v<VER>
+  sha256sum -c SHA256SUMS
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
   ```
-- Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`).
+- **Solo Maintainer Security Model (GitHub Free Public):** This repository intentionally operates as a solo-maintainer project on a personal GitHub Free account (team/organization profiles in `governance/*.team.json` remain inactive reserves). Compensating controls include hardware-backed 2FA/passkeys, an air-gapped offline `[C]` root GPG key with separate annual `[S]` subkeys (`RELEASE_SUB_FPR`, `MATRIX_SUB_FPR`), `self-hosted` runner prohibition, `sha_pinning_required: true`, and `immutable-releases`.
+- Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`, `workflow_dispatch` only — strictly enforces dedicated non-root `STAGING_SSH_USER`, `STAGING_SSH_PRIVATE_KEY`, `STAGING_INITIAL_AUTH_METHOD=key`, and `STAGING_PRIVILEGE_ESCALATION=sudo_nopasswd`; password secrets are prohibited fail-closed; not required when no external cloud Staging VPS is provisioned).
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (Squash & Merge, auto-delete branch) -> `make worktree-prune`.

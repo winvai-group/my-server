@@ -224,9 +224,11 @@ d["targets"]["ubuntu-26.04"]["real_host_e2e"]["profiles"]["standalone-web"]["cod
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
-    printf '2.2.0\n' > "${tmp_repo}/VERSION"
+    local next_meta_ver=""
+    next_meta_ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+    printf '%s\n' "${next_meta_ver}" > "${tmp_repo}/VERSION"
     git -C "${tmp_repo}" add VERSION
-    git -C "${tmp_repo}" commit -m "chore(release): bump version to 2.2.0" > /dev/null 2>&1
+    git -C "${tmp_repo}" commit -m "chore(release): bump version to ${next_meta_ver}" > /dev/null 2>&1
     local meta_sha
     meta_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     rc=0
@@ -430,11 +432,148 @@ test_generic_cd_orchestrator() {
     fi
 }
 
+test_pr1_enterprise_hardening_contracts() {
+    echo "=== Running PR-1 Gatekeeper Trusted Worktree, CodeQL & Upstream Pins Contracts ==="
+
+    local ci_yml="${REPO_ROOT}/.github/workflows/ci.yml"
+    local codeql_yml="${REPO_ROOT}/.github/workflows/codeql.yml"
+
+    # WP-01: ci.yml main-gatekeeper must run from detached origin/main trusted worktree
+    local gk_block=""
+    gk_block="$(sed -n '/^  main-gatekeeper:/,$p' "${ci_yml}")"
+    assert_match 'git worktree add --detach "\$\{TRUSTED_WT\}" origin/main' "${gk_block}" \
+        "ci.yml main-gatekeeper creates detached trusted worktree at origin/main"
+    assert_match '"\$\{TRUSTED_WT\}/\.agents/scripts/gatekeeper-main\.sh"' "${gk_block}" \
+        "ci.yml main-gatekeeper invokes gatekeeper-main.sh from trusted worktree"
+    assert_match 'MATRIX_ATTESTOR_PUBKEY="\$\{TRUSTED_WT\}/\.github/matrix-attestor-pubkey\.asc"' "${gk_block}" \
+        "ci.yml main-gatekeeper pins MATRIX_ATTESTOR_PUBKEY from trusted worktree"
+    assert_match '--profiles-manifest "\$\{TRUSTED_WT\}/\.agents/knowledge/matrix-profiles\.json"' "${gk_block}" \
+        "ci.yml main-gatekeeper pins profiles manifest from trusted worktree"
+
+    # WP-01 negative test: PR modifying gatekeeper-main.sh to 'exit 0' cannot bypass origin/main worktree
+    local sandbox_base=""
+    sandbox_base="$(mktemp -d)"
+    local origin_bare="${sandbox_base}/origin.git"
+    local work_repo="${sandbox_base}/work"
+    git init --bare -b main "${origin_bare}" > /dev/null 2>&1
+    git init -b main "${work_repo}" > /dev/null 2>&1
+    git -C "${work_repo}" config user.name "Test Runner"
+    git -C "${work_repo}" config user.email "test@example.invalid"
+    git -C "${work_repo}" config commit.gpgSign false
+    git -C "${work_repo}" config tag.gpgSign false
+    mkdir -p "${work_repo}/.agents/scripts" "${work_repo}/.agents/knowledge" "${work_repo}/.github"
+    cat << 'SH' > "${work_repo}/.agents/scripts/gatekeeper-main.sh"
+#!/bin/bash
+exit 1
+SH
+    chmod +x "${work_repo}/.agents/scripts/gatekeeper-main.sh"
+    printf 'DUMMY_KEY\n' > "${work_repo}/.github/matrix-attestor-pubkey.asc"
+    printf '{}\n' > "${work_repo}/.agents/knowledge/matrix-profiles.json"
+    printf '{}\n' > "${work_repo}/.agents/knowledge/os-matrix-state.json"
+    printf 'SIG\n' > "${work_repo}/.agents/knowledge/os-matrix-state.json.asc"
+    git -C "${work_repo}" add -A
+    git -C "${work_repo}" commit -m "trusted main" > /dev/null 2>&1
+    git -C "${work_repo}" remote add origin "${origin_bare}"
+    git -C "${work_repo}" push -u origin main > /dev/null 2>&1
+    git -C "${work_repo}" checkout -b pr-bypass > /dev/null 2>&1
+    cat << 'SH' > "${work_repo}/.agents/scripts/gatekeeper-main.sh"
+#!/bin/bash
+exit 0
+SH
+    chmod +x "${work_repo}/.agents/scripts/gatekeeper-main.sh"
+    git -C "${work_repo}" add .agents/scripts/gatekeeper-main.sh
+    git -C "${work_repo}" commit -m "attempt gatekeeper bypass" > /dev/null 2>&1
+    local pr_sha=""
+    pr_sha="$(git -C "${work_repo}" rev-parse HEAD)"
+    local trusted_wt="${sandbox_base}/trusted-wt"
+    git -C "${work_repo}" fetch --no-tags origin main > /dev/null 2>&1
+    git -C "${work_repo}" worktree add --detach "${trusted_wt}" origin/main > /dev/null 2>&1
+    local bypass_rc=0
+    MATRIX_STATE_FILE="${work_repo}/.agents/knowledge/os-matrix-state.json" \
+        MATRIX_ATTESTATION_SIG="${work_repo}/.agents/knowledge/os-matrix-state.json.asc" \
+        MATRIX_ATTESTOR_PUBKEY="${trusted_wt}/.github/matrix-attestor-pubkey.asc" \
+        "${trusted_wt}/.agents/scripts/gatekeeper-main.sh" \
+        --branch main \
+        --commit "${pr_sha}" \
+        --repo-root "${work_repo}" \
+        --profiles-manifest "${trusted_wt}/.agents/knowledge/matrix-profiles.json" > /dev/null 2>&1 || bypass_rc=$?
+    git -C "${work_repo}" worktree remove --force "${trusted_wt}" > /dev/null 2>&1 || true
+    assert_equals "1" "${bypass_rc}" "PR modifying gatekeeper-main.sh to exit 0 cannot bypass trusted origin/main worktree"
+    rm -rf "${sandbox_base}"
+
+    # WP-07: codeql.yml includes github.event_name in concurrency group & ci.yml validates JSON manifests
+    assert_match 'group: codeql-\$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref \}\}' \
+        "$(cat "${codeql_yml}")" "codeql.yml concurrency.group includes github.event_name"
+    assert_match 'jq empty "\$\{f\}"' "$(cat "${ci_yml}")" \
+        "ci.yml validates governance JSON manifests with jq empty"
+
+    # WP-03 negative test 1: cross-file image digest DRIFT must fail non-zero even with --mock-releases
+    local drift_repo=""
+    drift_repo="$(mktemp -d)"
+    mkdir -p "${drift_repo}/.github/workflows" "${drift_repo}/.agents/scripts"
+    local sha_a="1111111111111111111111111111111111111111111111111111111111111111"
+    local sha_b="2222222222222222222222222222222222222222222222222222222222222222"
+    printf 'image: "ubuntu:24.04@sha256:%s"\n' "${sha_a}" > "${drift_repo}/.github/workflows/a.yml"
+    printf 'image="ubuntu:24.04@sha256:%s"\n' "${sha_b}" > "${drift_repo}/.agents/scripts/b.sh"
+    local mock_json="${drift_repo}/mock.json"
+    python3 - "${mock_json}" << 'PYEOF'
+import json
+import sys
+json.dump({
+    "releases": {
+        "rhysd/actionlint": {"tag_name": "v1.7.12", "body": ""},
+        "astral-sh/ruff": {"tag_name": "0.17.8", "body": ""},
+        "DNSCrypt/dnscrypt-proxy": {"tag_name": "2.1.22", "body": ""},
+    },
+    "advisories": {},
+}, open(sys.argv[1], "w", encoding="utf-8"))
+PYEOF
+    cp -a "${REPO_ROOT}/.agents/scripts/check-upstream-pins.sh" "${drift_repo}/.agents/scripts/check-upstream-pins.sh"
+    mkdir -p "${drift_repo}/.agents/scripts/lib"
+    cp -a "${REPO_ROOT}/.agents/scripts/lib/common.sh" "${drift_repo}/.agents/scripts/lib/common.sh"
+    cp -a "${REPO_ROOT}/lib" "${drift_repo}/lib"
+    git -C "${drift_repo}" init -b develop > /dev/null 2>&1
+    local drift_out=""
+    local drift_rc=0
+    drift_out="$("${drift_repo}/.agents/scripts/check-upstream-pins.sh" \
+        --ci-file "${REPO_ROOT}/.github/workflows/ci.yml" \
+        --constants "${REPO_ROOT}/lib/constants.sh" \
+        --mock-releases "${mock_json}" \
+        --skip-images \
+        --format text 2>&1)" || drift_rc=$?
+    assert_equals "1" "${drift_rc}" "check-upstream-pins.sh fails non-zero on cross-file container digest drift"
+    assert_match "DRIFT" "${drift_out}" "check-upstream-pins.sh reports DRIFT status"
+    assert_match "\.github/workflows/a\.yml" "${drift_out}" "check-upstream-pins.sh reports first drifting file"
+    assert_match "\.agents/scripts/b\.sh" "${drift_out}" "check-upstream-pins.sh reports second drifting file"
+    rm -rf "${drift_repo}"
+
+    # WP-03 negative test 2: unsupported registry inspection failure fails closed under --strict
+    local reg_repo=""
+    reg_repo="$(mktemp -d)"
+    mkdir -p "${reg_repo}/.github/workflows" "${reg_repo}/.agents/scripts/lib"
+    printf 'image: "example.invalid/org/tool:1.0@sha256:%s"\n' "${sha_a}" > "${reg_repo}/.github/workflows/img.yml"
+    cp -a "${REPO_ROOT}/.agents/scripts/check-upstream-pins.sh" "${reg_repo}/.agents/scripts/check-upstream-pins.sh"
+    cp -a "${REPO_ROOT}/.agents/scripts/lib/common.sh" "${reg_repo}/.agents/scripts/lib/common.sh"
+    cp -a "${REPO_ROOT}/lib" "${reg_repo}/lib"
+    git -C "${reg_repo}" init -b develop > /dev/null 2>&1
+    local reg_out=""
+    local reg_rc=0
+    reg_out="$(PATH="/usr/bin:/bin" "${reg_repo}/.agents/scripts/check-upstream-pins.sh" \
+        --ci-file "${REPO_ROOT}/.github/workflows/ci.yml" \
+        --constants "${REPO_ROOT}/lib/constants.sh" \
+        --strict \
+        --format text 2>&1)" || reg_rc=$?
+    assert_equals "1" "${reg_rc}" "check-upstream-pins.sh fails closed on unsupported/unreachable registry under --strict"
+    assert_match "Registry digest check failed" "${reg_out}" "check-upstream-pins.sh logs registry inspection failure in errors"
+    rm -rf "${reg_repo}"
+}
+
 main() {
     test_ubuntu_lts_matrix_definition
     test_dual_tier_gatekeeper_hash
     test_vmware_safety_guards
     test_generic_cd_orchestrator
+    test_pr1_enterprise_hardening_contracts
 
     echo ""
     echo "Workflow & Matrix Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

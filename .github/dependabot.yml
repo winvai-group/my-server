@@ -21,6 +21,23 @@ updates:
       include: "scope"
     open-pull-requests-limit: 10
 
+  - package-ecosystem: "github-actions"
+    directory: "/.github/actions/build-and-scan-sbom"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-composite-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    open-pull-requests-limit: 5
+
   - package-ecosystem: "pre-commit"
     directory: "/"
     target-branch: "develop"

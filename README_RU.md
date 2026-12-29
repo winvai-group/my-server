@@ -394,11 +394,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ## 6. Подсистема атомарного резервного копирования и отката
 
-Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
+Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
 - Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (временная метка содержит миллисекунды).
+- Перед `ufw --force reset` сохраняется текущее состояние UFW (`/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`).
 - Сохраняются полная структура каталогов, права и владельцы через независимую от каталога репликацию дерева файлов.
-- В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд.
+- В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд: существующие файлы фиксируются с `SHA-256`, а ранее отсутствовавшие пути единожды отмечаются маркером `NEW` для последующего удаления при откате (каталоги не удаляются).
+- `restore_backup()` сверяет `SHA-256` каждого обычного файла до перезаписи, блокирует пути с `..`, выполняет предварительную проверку `sshd -t` / `nginx -t` и выборочно перезагружает только затронутые подсистемы (`ssh`, `nginx`, `ufw`, `sysctl`, `fail2ban`, `auditd`, `systemd-journald`, `dnscrypt-proxy`, `systemd-resolved`, `NetworkManager`, `restic-backup.timer`, `apport`).
 - Повторные вызовы `backup_config_file()` для одного и того же пути в рамках одного запуска сохраняют исходный снимок до изменений (предотвращая перезапись и ошибки `cp` на относительных симлинках вроде `/etc/resolv.conf`).
+- Удалённый деплой (`deploy.sh`) вырезает `INITIAL_PASSWORD` и `SUDO_PASSWORD` из упаковываемой копии `config/server.conf`, безопасно экранирует встраиваемые `TARGET_ADMIN_SSH_PUBKEY` / `TARGET_ADMIN_USER` и использует атомарный временный каталог `mktemp -d /tmp/hardening.XXXXXX` с очисткой при завершении.
 
 ### Выполнение отката:
 ```bash
@@ -450,7 +453,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
    - **Валидация YAML и workflow**: `yamllint` (`.yamllint.yml`) и `actionlint` для `.github/workflows/`.
    - **Поиск секретов и инварианты**: Gitleaks (`.agents/scripts/audit-secrets.sh` в режиме по умолчанию `full` выполняет оба прохода: `dir` и историю `git`), отсутствие магических чисел (`.agents/scripts/audit-magic-numbers.sh`), синхронизация документации (`.agents/scripts/audit-doc-sync.sh`) и стандарты GitHub (`.agents/scripts/audit-github.sh`).
 2. **Этап 2 — Модульные тесты, покрытие и сканирование безопасности**:
-   - **Автоматизированные тесты**: прохождение всех тестовых модулей (`tests/run_tests.sh` с проверкой 0 ошибок `readonly variable`), отчёт покрытия `kcov` в виде артефакта CI и обязательный порог `>= 48%` (`.agents/scripts/run-coverage.sh --min-coverage 48`) плюс per-module минимумы для `lib/common.sh`, `lib/phase1_iam.sh`, `lib/phase2_ssh.sh`, `lib/phase3_perimeter.sh`, `lib/phase4_kernel.sh` и `lib/phase6_audit.sh`.
+   - **Автоматизированные тесты**: прохождение всех тестовых модулей (`tests/run_tests.sh` с проверкой 0 ошибок `readonly variable`), отчёт покрытия `kcov` в виде артефакта CI и обязательный порог `>= 60%` (`.agents/scripts/run-coverage.sh --min-coverage 60`) плюс per-module минимумы для `lib/common.sh`, `lib/phase1_iam.sh`, `lib/phase2_ssh.sh`, `lib/phase3_perimeter.sh`, `lib/phase4_kernel.sh` и `lib/phase6_audit.sh`.
    - **Trivy SBOM и вторичный поиск секретов**: сборка allowlisted-бандла через `.agents/scripts/build-release-bundle.sh`, генерация и обогащение CycloneDX SBOM (`components >= 1`), проверка `trivy sbom --severity CRITICAL,HIGH` (fail-closed SARIF) и вторичный скан секретов `trivy fs --scanners secret`. Актуальность `dnscrypt-proxy` security advisories и не-Dependabot пинов отслеживается еженедельно в `.github/workflows/upstream-pins-check.yml`.
 3. **Этап 3 — Docker-матрица Ubuntu LTS и последовательный VMware-гейткипер**:
    - **PR -> `develop`**: проверка `--dry-run` (`setup.sh`, `deploy.sh --local`) и запуск тестов в обоих целевых контейнерах (`ubuntu:24.04`, `ubuntu:26.04`).
@@ -502,7 +505,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
-- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения). Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
+- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения, `--prune-env-policies` для удаления лишних политик окружений и опционально `--reviewer-ids <id>` в `--mode solo` для нестандартного `--owner`). Все настройки (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, активные rulesets, `release`, `staging`) проходят read-back верификацию fail-closed при `--apply`. Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
@@ -539,13 +542,16 @@ flowchart TD
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: проверяет строгий формат SemVer до `git fetch --force`, совпадение с `VERSION`, верифицирует GPG-подпись тега (ровно 1 строка `VALIDSIG`) строго по ключу `origin/main:.github/release-gpg-pubkey.asc` во временном изолированном `GNUPGHOME`, запускает `gatekeeper-main.sh` из отдельного detached worktree `origin/main`, собирает детерминированный `linux-hardening-setup.tar.gz` через `.agents/scripts/build-release-bundle.sh` (`gzip -n`), генерирует и обогащает бит-в-бит воспроизводимый CycloneDX SBOM через `.agents/scripts/enrich-sbom.sh` (покрывает allowlisted-бандл и закреплённые runtime-артефакты `dnscrypt-proxy`; системные `.deb`-пакеты управляются целевой Ubuntu LTS), выполняет предпубликационную проверку `trivy sbom`, ожидает 15-минутное окно `environment: release`, вычисляет `SHA256SUMS`, формирует аттестации **SLSA build provenance** и **типизированного CycloneDX SBOM** (`actions/attest`, для публичных репозиториев) и публикует неизменяемый релиз на GitHub.
-  Локальная проверка выпущенных артефактов (современный `gh` CLI):
+- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: проверяет строгий формат SemVer до `git fetch --force`, совпадение с `VERSION`, верифицирует GPG-подпись тега (ровно 1 строка `VALIDSIG`) строго по ключу `origin/main:.github/release-gpg-pubkey.asc` во временном изолированном `GNUPGHOME`, запускает `gatekeeper-main.sh` из отдельного detached worktree `origin/main`, делегирует сборку бандла, обогащение воспроизводимого CycloneDX SBOM, проверку уязвимостей реального SHA-256-верифицированного бинарника `dnscrypt-proxy`, fail-closed проверку `security-advisories` и `trivy sbom` локальному composite action `.github/actions/build-and-scan-sbom`, ожидает 15-минутное окно `environment: release`, вычисляет `SHA256SUMS`, формирует аттестации **SLSA build provenance** и **типизированного CycloneDX SBOM** (`actions/attest`, для публичных репозиториев) и публикует неизменяемый релиз на GitHub.
+  Локальная проверка выпущенных артефактов (официальная [документация Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)):
   ```bash
+  git verify-tag v<VER>
+  sha256sum -c SHA256SUMS
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
   ```
-- Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`), последовательный прогон VMware и опциональный VMware CD (`.agents/scripts/run-vmware-matrix.sh`) дополняются проверкой Staging VPS (`.github/workflows/staging-verify.yml`).
+- **Модель безопасности Solo-разработки (GitHub Free Public):** репозиторий намеренно поддерживается в режиме одного мейнтейнера на персональном аккаунте GitHub Free (командные профили `governance/*.team.json` сохраняются как неактивный резерв). Компенсирующие контроли: аппаратный 2FA/passkey, оффлайн корневой GPG-ключ `[C]` с раздельными ежегодными `[S]`-сабключами (`RELEASE_SUB_FPR`, `MATRIX_SUB_FPR`), запрет `self-hosted` раннеров, `sha_pinning_required: true` и `immutable-releases`.
+- Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`), последовательный прогон VMware и опциональный VMware CD (`.agents/scripts/run-vmware-matrix.sh`) дополняются опциональной ручной проверкой Staging VPS (`.github/workflows/staging-verify.yml`, только `workflow_dispatch` — строго требует выделенного non-root `STAGING_SSH_USER`, `STAGING_SSH_PRIVATE_KEY`, `STAGING_INITIAL_AUTH_METHOD=key` и `STAGING_PRIVILEGE_ESCALATION=sudo_nopasswd`; парольные секреты запрещены fail-closed; при отсутствии внешнего облачного Staging VPS не требуется).
 
 ### Стандартные операционные процедуры (SOP)
 - **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge с автоудалением ветки) -> `make worktree-prune`.

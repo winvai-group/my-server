@@ -234,7 +234,9 @@ for comp in existing_components:
 
 for arch in sorted(dnscrypt_hashes):
     digest = dnscrypt_hashes[arch]
-    tarball_name = f"dnscrypt-proxy-{arch}-{dnscrypt_ver}.tar.gz"
+    # Upstream dnscrypt-proxy release archives use underscore (linux_x86_64), matching lib/phase5_doh_nginx.sh.
+    tarball_arch = arch.replace("linux-", "linux_", 1)
+    tarball_name = f"dnscrypt-proxy-{tarball_arch}-{dnscrypt_ver}.tar.gz"
     cleaned.append(
         {
             "bom-ref": f"pkg:github/DNSCrypt/dnscrypt-proxy@{dnscrypt_ver}?arch={arch}",
@@ -261,9 +263,12 @@ sbom["components"] = sorted(cleaned, key=lambda c: (c.get("name", ""), c.get("bo
 
 serialized = json.dumps(sbom, indent=2, sort_keys=True) + "\n"
 
-# Fail-closed validation: no ephemeral /tmp paths, non-empty components, clean root component
+# Fail-closed validation: no ephemeral /tmp paths, valid dnscrypt-proxy archive URLs, non-empty components
 if "/tmp/" in serialized:  # noqa: S108  # justified: validation check forbidding ephemeral paths in SBOM output
     sys.stderr.write("ERROR: Enriched SBOM still contains ephemeral '/tmp/' path.\n")
+    sys.exit(1)
+if "dnscrypt-proxy-linux-" in serialized:
+    sys.stderr.write("ERROR: Enriched SBOM contains broken hyphenated dnscrypt-proxy archive URL (expected linux_).\n")
     sys.exit(1)
 if not sbom["components"]:
     sys.stderr.write("ERROR: Enriched SBOM has zero components (fail-closed).\n")

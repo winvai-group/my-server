@@ -49,7 +49,7 @@ cleanup() {
         rm -f "${CM_SOCK}" 2> /dev/null || true
     fi
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 print_usage() {
     cat << EOF
@@ -251,6 +251,63 @@ verify_post_hardening_ssh() {
     fi
 }
 
+sanitize_bundle_config() {
+    local conf_path="$1"
+    local embed_pubkey="${2:-}"
+    local embed_admin_user="${3:-}"
+
+    if ! command -v python3 > /dev/null 2>&1; then
+        log_fatal "python3 is required to sanitize deployment bundle config safely."
+    fi
+
+    EMBED_PUBKEY="${embed_pubkey}" \
+        EMBED_ADMIN_USER="${embed_admin_user}" \
+        python3 - "${conf_path}" << 'PYEOF'
+import os
+import re
+import sys
+
+conf_path = sys.argv[1]
+embed_pubkey = os.environ.get("EMBED_PUBKEY", "")
+embed_admin_user = os.environ.get("EMBED_ADMIN_USER", "")
+
+def dq_escape(val):
+    for ch in ("\n", "\r", "\0"):
+        if ch in val:
+            raise SystemExit("ERROR: Control character forbidden in embedded configuration value.")
+    return val.replace("\\", "\\\\").replace('"', '\\"')
+
+strip_keys = {"INITIAL_PASSWORD", "SUDO_PASSWORD"}
+key_re = re.compile(r"^(\s*)([A-Z_][A-Z0-9_]*)\s*=.*$")
+
+with open(conf_path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+out_lines = []
+for raw in lines:
+    m = key_re.match(raw)
+    if m and m.group(2) in strip_keys:
+        out_lines.append(f'{m.group(1)}{m.group(2)}=""\n')
+    else:
+        out_lines.append(raw)
+
+if embed_pubkey:
+    out_lines.append("\n# Auto-embedded by deploy.sh from local operator workstation\n")
+    out_lines.append(f'TARGET_ADMIN_SSH_PUBKEY="{dq_escape(embed_pubkey)}"\n')
+    out_lines.append('TARGET_ADMIN_SSH_PUBKEY_FILE=""\n')
+
+if embed_admin_user:
+    out_lines.append("\n# Auto-embedded by deploy.sh from remote user resolution\n")
+    out_lines.append(f'TARGET_ADMIN_USER="{dq_escape(embed_admin_user)}"\n')
+
+tmp_out = f"{conf_path}.tmp"
+with open(tmp_out, "w", encoding="utf-8") as f:
+    f.writelines(out_lines)
+os.chmod(tmp_out, 0o600)
+os.replace(tmp_out, conf_path)
+PYEOF
+}
+
 main() {
     parse_arguments "$@"
 
@@ -290,26 +347,13 @@ main() {
     cp -a "${CONFIG_FILE}" "${local_bundle_dir}/config/server.conf"
     chmod "${PERM_SECURE_CONFIG}" "${local_bundle_dir}/config/server.conf"
 
-    # Embed local admin public key if set via file so remote machine has the exact key
+    # Embed local admin public key (if set via file), resolved TARGET_ADMIN_USER,
+    # and strip local SSH/sudo passwords so plaintext secrets never enter the remote tarball.
+    local embed_pubkey=""
     if [[ -z "${TARGET_ADMIN_SSH_PUBKEY:-}" && -n "${TARGET_ADMIN_SSH_PUBKEY_FILE:-}" && -f "${TARGET_ADMIN_SSH_PUBKEY_FILE}" ]]; then
-        local pubkey_content
-        pubkey_content="$(cat "${TARGET_ADMIN_SSH_PUBKEY_FILE}")"
-        {
-            echo ""
-            echo "# Auto-embedded by deploy.sh from local operator workstation"
-            printf 'TARGET_ADMIN_SSH_PUBKEY="%s"\n' "${pubkey_content}"
-            echo 'TARGET_ADMIN_SSH_PUBKEY_FILE=""'
-        } >> "${local_bundle_dir}/config/server.conf"
+        embed_pubkey="$(cat "${TARGET_ADMIN_SSH_PUBKEY_FILE}")"
     fi
-
-    # Embed resolved TARGET_ADMIN_USER so remote setup.sh operates with exact verified account
-    if [[ -n "${TARGET_ADMIN_USER:-}" ]]; then
-        {
-            echo ""
-            echo "# Auto-embedded by deploy.sh from remote user resolution"
-            printf 'TARGET_ADMIN_USER="%s"\n' "${TARGET_ADMIN_USER}"
-        } >> "${local_bundle_dir}/config/server.conf"
-    fi
+    sanitize_bundle_config "${local_bundle_dir}/config/server.conf" "${embed_pubkey}" "${TARGET_ADMIN_USER:-}"
 
     BUNDLE_TAR="$(mktemp /tmp/hardening-bundle.XXXXXX.tar.gz)"
     chmod "${PERM_SECURE_CONFIG}" "${BUNDLE_TAR}"
@@ -322,11 +366,13 @@ main() {
     rm -rf "${local_bundle_dir}"
     LOCAL_BUNDLE_DIR=""
 
-    # Prepare restricted remote directory
+    # Prepare restricted remote directory atomically via mktemp -d (zero predictable /tmp paths)
     local remote_temp_dir
-    remote_temp_dir="/tmp/hardening-$(date +%s%3N)"
-    log_info "Creating remote staging directory: ${remote_temp_dir}..."
-    run_remote_ssh "mkdir -p '${remote_temp_dir}' && chmod ${PERM_OWNER_EXEC} '${remote_temp_dir}'"
+    remote_temp_dir="$(run_remote_ssh "d=\$(mktemp -d /tmp/hardening.XXXXXX) && chmod ${PERM_OWNER_EXEC} \"\${d}\" && printf '%s\n' \"\${d}\"")"
+    if [[ ! "${remote_temp_dir}" =~ ^/tmp/hardening\.[A-Za-z0-9]{6,}$ ]]; then
+        log_fatal "Unexpected remote staging directory returned by mktemp: '${remote_temp_dir}'"
+    fi
+    log_info "Created remote staging directory: ${remote_temp_dir}..."
 
     # Upload bundle
     log_info "Uploading deployment bundle to ${SERVER_IP}..."

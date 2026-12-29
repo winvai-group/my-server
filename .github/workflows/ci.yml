@@ -120,6 +120,16 @@ jobs:
       - name: Validate YAML Files (yamllint)
         run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
 
+      - name: Validate Governance JSON Manifests (jq)
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(governance/*.json .agents/knowledge/matrix-profiles.json)
+          test "${#files[@]}" -gt 0
+          for f in "${files[@]}"; do
+            jq empty "${f}"
+          done
+
       - name: Lint GitHub Actions Workflows (actionlint)
         run: actionlint
 
@@ -202,7 +212,7 @@ jobs:
 
       - name: Measure Test Coverage (kcov)
         env:
-          MIN_COVERAGE: "48"
+          MIN_COVERAGE: "60"
         run: |
           .agents/scripts/run-coverage.sh --min-coverage "${MIN_COVERAGE}"
           cov_json=""
@@ -261,64 +271,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build Allowlisted Bundle for SBOM Scan
-        run: |
-          set -euo pipefail
-          BUNDLE_ARCHIVE="${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz"
-          BUNDLE_STAGE="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")"
-          SBOM_FILE="${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
-          .agents/scripts/build-release-bundle.sh \
-            --output "${BUNDLE_ARCHIVE}" \
-            --stage-dir "${BUNDLE_STAGE}"
-          {
-            echo "BUNDLE_ARCHIVE=${BUNDLE_ARCHIVE}"
-            echo "BUNDLE_STAGE=${BUNDLE_STAGE}"
-            echo "SBOM_FILE=${SBOM_FILE}"
-          } >> "${GITHUB_ENV}"
+      - name: Resolve Build Version
+        id: build_version
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "${GITHUB_OUTPUT}"
 
-      - name: Generate CycloneDX SBOM (Allowlisted Bundle Only)
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+      - name: Build & Scan Release Bundle SBOM (+ dnscrypt-proxy CVE & Advisory Gate)
+        uses: ./.github/actions/build-and-scan-sbom
         with:
-          path: ${{ env.BUNDLE_STAGE }}
-          format: cyclonedx-json
-          output-file: ${{ env.SBOM_FILE }}
-
-      - name: Normalize & Enrich SBOM + Verify Non-Empty Components
-        env:
-          REPO_SLUG: ${{ github.repository }}
-          TARGET_COMMIT_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          VERSION="$(tr -d '[:space:]' < VERSION)"
-          .agents/scripts/enrich-sbom.sh \
-            --sbom "${SBOM_FILE}" \
-            --version "${VERSION}" \
-            --archive "${BUNDLE_ARCHIVE}" \
-            --commit "${TARGET_COMMIT_SHA}" \
-            --repo "${REPO_SLUG}"
-          python3 - "${SBOM_FILE}" << 'PYEOF'
-          import json
-          import sys
-
-          sbom_path = sys.argv[1]
-          with open(sbom_path, "r", encoding="utf-8") as f:
-              sbom = json.load(f)
-          comps = sbom.get("components", [])
-          if not isinstance(comps, list) or len(comps) < 1:
-              sys.stderr.write(f"::error::SBOM '{sbom_path}' contains 0 components (fail-closed).\n")
-              sys.exit(1)
-          print(f"SBOM verified: {len(comps)} component(s) present for Trivy SBOM scan.")
-          PYEOF
-
-      - name: Run Trivy SBOM Vulnerability Scan (SARIF)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          scan-type: sbom
-          scan-ref: ${{ env.SBOM_FILE }}
-          severity: CRITICAL,HIGH
-          exit-code: "0"
-          format: sarif
-          output: trivy-results.sarif
+          version: ${{ steps.build_version.outputs.version }}
+          commit-sha: ${{ github.sha }}
+          repo-slug: ${{ github.repository }}
+          archive-output: ${{ runner.temp }}/ci-bundle.tar.gz
+          sbom-output: ${{ runner.temp }}/ci-bundle.sbom.cdx.json
+          sarif-output: trivy-results.sarif
+          fail-on-findings: "false"
+          gh-token: ${{ github.token }}
 
       - name: Upload Trivy SARIF to GitHub Security
         if: >-
@@ -386,11 +353,7 @@ jobs:
 
       - name: Cleanup Temporary SBOM Artifacts
         if: always()
-        run: |
-          if [[ -n "${BUNDLE_STAGE:-}" && "${BUNDLE_STAGE}" == "${RUNNER_TEMP:-/tmp}/"* ]]; then
-            rm -rf "${BUNDLE_STAGE}"
-          fi
-          rm -f "${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz" "${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
+        run: rm -f "${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz" "${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
 
   matrix-os-smoke:
     name: Ubuntu LTS Matrix Smoke (${{ matrix.target }})
@@ -479,6 +442,19 @@ jobs:
         env:
           TARGET_COMMIT_SHA: ${{ github.sha }}
         # Self-hosted runners are prohibited on public repositories (fork PR RCE risk).
-        # Run VMware E2E out-of-band / privately and post status via a GitHub App Check Run;
-        # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
-        run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${TARGET_COMMIT_SHA}"
+        # Always execute gatekeeper logic, pinned GPG fingerprints, public key, and profile manifest
+        # from a detached trusted worktree at origin/main so a PR cannot self-bypass this check.
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          TRUSTED_WT="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}" gatekeeper-main.XXXXXX)"
+          trap 'git worktree remove --force "${TRUSTED_WT}" > /dev/null 2>&1 || rm -rf "${TRUSTED_WT}"' EXIT
+          git worktree add --detach "${TRUSTED_WT}" origin/main
+          MATRIX_STATE_FILE="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json" \
+          MATRIX_ATTESTATION_SIG="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json.asc" \
+          MATRIX_ATTESTOR_PUBKEY="${TRUSTED_WT}/.github/matrix-attestor-pubkey.asc" \
+            "${TRUSTED_WT}/.agents/scripts/gatekeeper-main.sh" \
+            --branch main \
+            --commit "${TARGET_COMMIT_SHA}" \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --profiles-manifest "${TRUSTED_WT}/.agents/knowledge/matrix-profiles.json"

@@ -23,6 +23,7 @@ main() {
 
     local test_modules=(
         "${TEST_DIR}/test_backup_timestamp.sh"
+        "${TEST_DIR}/test_rollback_integrity.sh"
         "${TEST_DIR}/test_iam_resolution.sh"
         "${TEST_DIR}/test_hosts_and_append.sh"
         "${TEST_DIR}/test_config_generator.sh"
@@ -31,11 +32,15 @@ main() {
         "${TEST_DIR}/test_dns_bootstrap.sh"
         "${TEST_DIR}/test_template_rendering.sh"
         "${TEST_DIR}/test_cli_flags.sh"
+        "${TEST_DIR}/test_cli_flags_extended.sh"
         "${TEST_DIR}/test_deploy_repeat_run.sh"
         "${TEST_DIR}/test_workflow_matrix.sh"
+        "${TEST_DIR}/test_workflow_and_vmware_units.sh"
         "${TEST_DIR}/test_multiprofile_matrix.sh"
         "${TEST_DIR}/test_workflow_automation.sh"
         "${TEST_DIR}/test_remediation_contracts.sh"
+        "${TEST_DIR}/test_coverage_deep.sh"
+        "${TEST_DIR}/test_phase_and_common_units.sh"
         "${TEST_DIR}/test_security_modules.sh"
         "${TEST_DIR}/test_style_guide.sh"
     )
