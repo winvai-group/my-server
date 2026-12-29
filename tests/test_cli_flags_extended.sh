@@ -179,13 +179,23 @@ test_matrix_sign_workflow_and_audit_flags() {
     git -C "${wrepo}" commit -m "init" > /dev/null 2>&1
     rc=0
     (cd "${wrepo}" && "${wclean}" --prune > /dev/null 2>&1) || rc=$?
-    assert_equals "0" "${rc}" "worktree-cleanup.sh --prune exits 0 cleanly on clean single-worktree repo"
+    if git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/main > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/main > /dev/null 2>&1; then
+        assert_equals "0" "${rc}" "worktree-cleanup.sh --prune exits 0 cleanly when develop/main ref exists"
+    else
+        assert_equals "1" "${rc}" "worktree-cleanup.sh --prune fails closed in shallow checkout without develop/main refs"
+    fi
 
     # Run worktree-cleanup.sh copied inside isolated repo so get_repo_root() resolves to wrepo
     mkdir -p "${wrepo}/.agents/scripts/lib" "${wrepo}/lib"
     cp "${wclean}" "${wrepo}/.agents/scripts/worktree-cleanup.sh"
     cp "${REPO_ROOT}/.agents/scripts/lib/common.sh" "${wrepo}/.agents/scripts/lib/common.sh"
     cp "${REPO_ROOT}/lib/constants.sh" "${wrepo}/lib/constants.sh"
+    rc=0
+    "${wrepo}/.agents/scripts/worktree-cleanup.sh" --prune > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "worktree-cleanup.sh --prune exits 0 cleanly inside isolated single-worktree repo"
     rc=0
     "${wrepo}/.agents/scripts/worktree-cleanup.sh" --fetch --dry-run > /dev/null 2>&1 || rc=$?
     if ((rc != 0)); then
@@ -582,7 +592,14 @@ test_dev_workflow_and_enrich_sbom_happy_paths() {
     assert_equals "0" "${rc}" "dev-workflow.sh pr-develop --auto-squash --dry-run exits 0"
     rc=0
     "${devwf}" worktree-prune --dry-run > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "dev-workflow.sh worktree-prune --dry-run exits 0"
+    if git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/main > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/main > /dev/null 2>&1; then
+        assert_equals "0" "${rc}" "dev-workflow.sh worktree-prune --dry-run exits 0 when develop/main ref exists"
+    else
+        assert_equals "1" "${rc}" "dev-workflow.sh worktree-prune --dry-run fails closed in shallow checkout without develop/main refs"
+    fi
     rc=0
     "${devwf}" promote-main --dry-run > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "dev-workflow.sh promote-main --dry-run exits 0"
