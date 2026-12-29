@@ -12,14 +12,16 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 
 TARGET_ROOT=""
+INCLUDE_UNTRACKED=false
 
 usage() {
     cat << EOF
 Usage: ${0##*/} [OPTIONS]
 
 Options:
-  --path <dir>    Directory to scan (default: repository root)
-  -h, --help      Show this help message
+  --path <dir>          Directory to scan (default: repository root)
+  --include-untracked   Include untracked non-ignored files when scanning a git repo
+  -h, --help            Show this help message
 EOF
     exit "${1:-0}"
 }
@@ -33,6 +35,10 @@ while [[ $# -gt 0 ]]; do
             fi
             TARGET_ROOT="$2"
             shift 2
+            ;;
+        --include-untracked)
+            INCLUDE_UNTRACKED=true
+            shift 1
             ;;
         -h | --help)
             usage "${EXIT_CODE_SUCCESS}"
@@ -63,7 +69,7 @@ fi
 
 log_info "Scanning inline python3 blocks under ${TARGET_ROOT} (ruff: $("${RUFF_BIN}" --version))..."
 
-python3 - "${TARGET_ROOT}" "${RUFF_BIN}" << 'PYEOF'
+python3 - "${TARGET_ROOT}" "${RUFF_BIN}" "${INCLUDE_UNTRACKED}" << 'PYEOF'
 import ast
 import json
 import os
@@ -78,17 +84,21 @@ GIT_BIN = shutil.which("git") or "/usr/bin/git"
 
 target_root = os.path.abspath(sys.argv[1])
 ruff_bin = sys.argv[2]
+include_untracked = sys.argv[3] == "true"
 
 def list_candidate_files(root):
-    # Prefer git ls-files when scanning a git repository so untracked noise is skipped.
+    # Prefer git ls-files when scanning a git repository so untracked noise is skipped unless requested.
     git_check = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
         [GIT_BIN, "-C", root, "rev-parse", "--is-inside-work-tree"],
         capture_output=True,
         text=True,
     )
     if git_check.returncode == 0:
+        ls_cmd = [GIT_BIN, "-C", root, "ls-files"]
+        if include_untracked:
+            ls_cmd.extend(["--cached", "--others", "--exclude-standard"])
         res = subprocess.run(  # noqa: S603  # justified: resolved git binary with fixed argv list, shell=False
-            [GIT_BIN, "-C", root, "ls-files"],
+            ls_cmd,
             capture_output=True,
             text=True,
         )
@@ -208,16 +218,25 @@ def extract_blocks_from_file(rel_path, full_path):
                 snippet = extract_shell_quoted_arg(rest_all, arg_start)
                 if snippet is not None and snippet.strip():
                     # Ignore snippets containing intentional bash concatenation artifacts (e.g., "+ sys.argv[1] +" inside double quotes)
-                    if not (rest_all[arg_start:arg_start + 1] == '"' and "$(" in snippet):
+                    if rest_all[arg_start:arg_start + 1] == '"' and "$(" in snippet:
+                        skipped_double_quoted.append(f"{rel_path}:{i + 1}")
+                    else:
                         blocks.append((rel_path, i + 1, "-c", textwrap.dedent(snippet)))
         i += 1
     return blocks
 
 candidates = list_candidate_files(target_root)
 all_blocks = []
+skipped_double_quoted = []
 for rel, full in candidates:
     # Skip self-test regex strings inside audit-inline-python.sh
     all_blocks.extend(extract_blocks_from_file(rel, full))
+if skipped_double_quoted:
+    sys.stderr.write(
+        f"[WARN] Skipped {len(skipped_double_quoted)} complex double-quoted python3 -c block(s): "
+        + ", ".join(skipped_double_quoted)
+        + "\n"
+    )
 
 # Also skip blocks in test fixtures where a snippet is deliberately invalid syntax only if path isn't targeted
 if not all_blocks:

@@ -113,6 +113,7 @@ const_txt = read_file(constants_file)
 pinned = {
     "rhysd/actionlint": extract_const(ci_txt, "ACTIONLINT_VERSION"),
     "astral-sh/ruff": extract_const(ci_txt, "RUFF_VERSION"),
+    "zizmorcore/zizmor": extract_const(ci_txt, "ZIZMOR_VERSION"),
     "DNSCrypt/dnscrypt-proxy": extract_const(const_txt, "DNSCRYPT_UPSTREAM_VERSION"),
 }
 

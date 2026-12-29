@@ -20,6 +20,9 @@ env:
   RUFF_VERSION: "0.17.8"
   RUFF_SHA256: "eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5"
   RUFF_BIN_SHA256: "fb2f2e382a5a9d4fa90bd76e9f7170a035f36a7ca69e2c63c6f1b137196d423b"
+  ZIZMOR_VERSION: "1.34.0"
+  ZIZMOR_SHA256: "00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50"
+  ZIZMOR_BIN_SHA256: "88ff447b263e8df996edf41624405962d113aac9cb594599af6ee85c3012ae5b"
 
 jobs:
   fast-lint-and-audit:
@@ -74,7 +77,8 @@ jobs:
           path: |
             ~/.local/share/actionlint-bin
             ~/.local/share/ruff-bin
-          key: ${{ runner.os }}-ci-tools-a${{ env.ACTIONLINT_VERSION }}-${{ env.ACTIONLINT_BIN_SHA256 }}-r${{ env.RUFF_VERSION }}-${{ env.RUFF_BIN_SHA256 }}
+            ~/.local/share/zizmor-bin
+          key: ${{ runner.os }}-ci-tools-a${{ env.ACTIONLINT_VERSION }}-r${{ env.RUFF_VERSION }}-z${{ env.ZIZMOR_VERSION }}-${{ env.ZIZMOR_BIN_SHA256 }}
 
       - name: Install Lint Dependencies
         run: |
@@ -117,6 +121,24 @@ jobs:
           echo "${RUFF_BIN_SHA256}  ${RUFF_DIR}/ruff" | sha256sum -c -
           echo "${RUFF_DIR}" >> "${GITHUB_PATH}"
 
+          ZIZMOR_DIR="${HOME}/.local/share/zizmor-bin"
+          mkdir -p "${ZIZMOR_DIR}"
+          if [[ ! -x "${ZIZMOR_DIR}/zizmor" ]]; then
+            tmp_zizmor="$(mktemp -p "${RUNNER_TEMP:-/tmp}")"
+            trap 'rm -f "${tmp_zizmor}"' EXIT
+            curl --proto '=https' --tlsv1.2 --max-time 60 --connect-timeout 10 -fsSL \
+              "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
+              -o "${tmp_zizmor}"
+            echo "${ZIZMOR_SHA256}  ${tmp_zizmor}" | sha256sum -c -
+            tar -xzf "${tmp_zizmor}" -C "${ZIZMOR_DIR}" zizmor
+            chmod +x "${ZIZMOR_DIR}/zizmor"
+            rm -f "${tmp_zizmor}"
+            trap - EXIT
+          fi
+          # Verify binary hash on every run (including cache-hit) to prevent cache poisoning
+          echo "${ZIZMOR_BIN_SHA256}  ${ZIZMOR_DIR}/zizmor" | sha256sum -c -
+          echo "${ZIZMOR_DIR}" >> "${GITHUB_PATH}"
+
       - name: Validate YAML Files (yamllint)
         run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
 
@@ -132,6 +154,9 @@ jobs:
 
       - name: Lint GitHub Actions Workflows (actionlint)
         run: actionlint
+
+      - name: Audit GitHub Actions Security (zizmor)
+        run: zizmor --no-online-audits --min-severity high .github/
 
       - name: Check Code Formatting (shfmt)
         run: .agents/scripts/format-code.sh --check

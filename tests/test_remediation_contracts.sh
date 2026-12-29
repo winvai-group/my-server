@@ -1034,6 +1034,41 @@ test_pr4_governance_and_audit_contracts() {
     for req in codeql.yml upstream-pins-check.yml build-and-scan-sbom/action.yml release-gpg-pubkey.asc matrix-attestor-pubkey.asc governance/apply-governance.sh; do
         assert_match "${req}" "${audit_txt}" "audit-github.sh requires ${req}"
     done
+
+    # WP-3: negative contract tests for hardened audit-github.sh
+    local sandbox=""
+    sandbox="$(create_test_sandbox)"
+    mkdir -p "${sandbox}/.github/workflows" "${sandbox}/.github/actions/demo" "${sandbox}/governance" "${sandbox}/docs/adr"
+    printf 'MIT\n' > "${sandbox}/LICENSE"
+    printf 'Report via email\n' > "${sandbox}/SECURITY.md"
+    printf '# @commented-only\n' > "${sandbox}/.github/CODEOWNERS"
+    printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n' > "${sandbox}/.github/dependabot.yml"
+    printf '[extend]\nuseDefault = false\n' > "${sandbox}/.gitleaks.toml"
+    printf 'self-hosted-runner:\n  labels:\n    - "ubuntu-26.04"\n    - "my-rogue-runner"\n' > "${sandbox}/.github/actionlint.yaml"
+    printf 'name: Demo\non: [push]\njobs:\n  demo:\n    name: Demo Job\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v7\n' > "${sandbox}/.github/workflows/ci.yml"
+    printf 'name: BadAction\nruns:\n  using: "composite"\n  steps:\n    - uses: owner/repo@main\n' > "${sandbox}/.github/actions/demo/action.yml"
+    printf '{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Ghost Check"}]}}]}\n' > "${sandbox}/governance/ruleset-main.json"
+    printf '# ADR\n' > "${sandbox}/docs/adr/0001-demo.md"
+
+    local neg_out=""
+    rc=0
+    neg_out="$("${REPO_ROOT}/.agents/scripts/audit-github.sh" --path "${sandbox}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-github.sh fails closed on hardened violations"
+    assert_match 'SECURITY\.md lacks' "${neg_out}" "audit-github.sh rejects SECURITY.md without advisories/PVR channel"
+    assert_match 'uncommented owner handle' "${neg_out}" "audit-github.sh ignores commented CODEOWNERS handles"
+    assert_match 'useDefault = true' "${neg_out}" "audit-github.sh rejects useDefault = false in .gitleaks.toml"
+    assert_match 'my-rogue-runner' "${neg_out}" "audit-github.sh rejects unexpected label in actionlint.yaml"
+    assert_match 'missing top-level' "${neg_out}" "audit-github.sh detects missing permissions: {}"
+    assert_match 'owner/repo@main' "${neg_out}" "audit-github.sh detects unpinned composite action"
+    assert_match 'Ghost Check' "${neg_out}" "audit-github.sh detects ruleset-vs-workflow check mismatch"
+    cleanup_test_sandbox "${sandbox}"
+
+    # WP-3: audit-secrets.sh --staged works when invoked outside repo root
+    sandbox="$(create_test_sandbox)"
+    rc=0
+    (cd "${sandbox}" && "${REPO_ROOT}/.agents/scripts/audit-secrets.sh" --staged > /dev/null 2>&1) || rc=$?
+    assert_equals "0" "${rc}" "audit-secrets.sh --staged succeeds from outside repo root"
+    cleanup_test_sandbox "${sandbox}"
 }
 
 test_no_hardcoded_project_semver_literals() {

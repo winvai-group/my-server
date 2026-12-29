@@ -46,7 +46,7 @@ log_info "Auditing repository for hardcoded secrets and credentials (Gitleaks, m
 run_gitleaks_local() {
     local bin="$1"
     if [[ "${MODE}" == "staged" ]]; then
-        "${bin}" git --staged --no-banner --redact
+        (cd "${REPO_ROOT}" && "${bin}" git --staged --no-banner --redact)
         return $?
     fi
     local rc=0
