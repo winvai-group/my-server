@@ -274,7 +274,14 @@ EOF
     assert_equals "0" "${rc}" "dev-workflow.sh promote-main --dry-run exits 0"
     rc=0
     "${devwf}" worktree-prune --dry-run > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "dev-workflow.sh worktree-prune --dry-run exits 0"
+    if git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/develop > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/remotes/origin/main > /dev/null 2>&1 \
+        || git -C "${REPO_ROOT}" rev-parse --verify refs/heads/main > /dev/null 2>&1; then
+        assert_equals "0" "${rc}" "dev-workflow.sh worktree-prune --dry-run exits 0 when develop/main ref exists"
+    else
+        assert_equals "1" "${rc}" "dev-workflow.sh worktree-prune --dry-run fails closed in shallow checkout without develop/main refs"
+    fi
 
     cleanup_test_sandbox "${sandbox}"
 }
