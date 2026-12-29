@@ -1020,6 +1020,35 @@ test_pr3_deploy_bundle_hardening() {
     cleanup_test_sandbox "${sandbox}"
 }
 
+test_pr4_governance_and_audit_contracts() {
+    echo "=== Testing PR-4 Governance Read-Back, Prune Flag & audit-github.sh ==="
+
+    local gov_sh="${REPO_ROOT}/governance/apply-governance.sh"
+    local help_out=""
+    local rc=0
+    help_out="$("${gov_sh}" --help 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "apply-governance.sh --help exits 0"
+    assert_match '--prune-env-policies' "${help_out}" "apply-governance.sh exposes --prune-env-policies"
+
+    local gov_txt=""
+    gov_txt="$(cat "${gov_sh}")"
+    for fn in verify_repo_security_toggles verify_actions_policies verify_staging_environment verify_rulesets_active check_unexpected_env_policies; do
+        assert_match "${fn}\(\)" "${gov_txt}" "apply-governance.sh defines ${fn}()"
+    done
+
+    # Solo mode accepts exactly 1 numeric reviewer ID and rejects 2 IDs
+    rc=0
+    "${gov_sh}" --mode solo --reviewer-ids "123,456" > /dev/null 2>&1 || rc=$?
+    assert_equals "2" "${rc}" "apply-governance.sh --mode solo rejects multiple reviewer IDs"
+
+    # audit-github.sh checks governance/, codeql.yml, upstream-pins-check.yml, composite action, and .asc keys
+    local audit_txt=""
+    audit_txt="$(cat "${REPO_ROOT}/.agents/scripts/audit-github.sh")"
+    for req in codeql.yml upstream-pins-check.yml build-and-scan-sbom/action.yml release-gpg-pubkey.asc matrix-attestor-pubkey.asc governance/apply-governance.sh; do
+        assert_match "${req}" "${audit_txt}" "audit-github.sh requires ${req}"
+    done
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -1037,6 +1066,7 @@ main() {
     test_enterprise_remediation_contracts
     test_pr2_supply_chain_and_composite_action
     test_pr3_deploy_bundle_hardening
+    test_pr4_governance_and_audit_contracts
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

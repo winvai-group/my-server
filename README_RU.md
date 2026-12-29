@@ -505,7 +505,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
-- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения). Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
+- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения, `--prune-env-policies` для удаления лишних политик окружений и опционально `--reviewer-ids <id>` в `--mode solo` для нестандартного `--owner`). Все настройки (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, активные rulesets, `release`, `staging`) проходят read-back верификацию fail-closed при `--apply`. Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---

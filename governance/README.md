@@ -9,7 +9,7 @@ These declarative payloads implement the Enterprise governance profile for `winv
 - `environment-release.json` — GitHub Environment `release` (`wait_timer: 15` minutes cancellation window before artifact publication, `custom_branch_policies: true`).
 - `deployment-policy-release-tags.json` — restricts deployments targeting `release` strictly to tags matching `v*`.
 - `environment-staging.json` / `environment-staging.team.json` — GitHub Environment `staging` restricted to branches `develop` and `main`.
-- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--mode solo|team`, `--reviewer-ids id1,id2`, `--remove-classic-protection`). Performs read-only verification of `secret_scanning`, `secret_scanning_push_protection`, and `environment: release` (`wait_timer == 15`).
+- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--mode solo|team`, `--reviewer-ids id1[,id2]`, `--prune-env-policies`, `--remove-classic-protection`). Performs read-back verification of `secret_scanning`, `secret_scanning_push_protection`, `private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `environment: release` (`wait_timer == 15`), and `environment: staging` (`custom_branch_policies`, `prevent_self_review`, reviewers). Unexpected deployment branch/tag policies fail closed under `--apply` unless `--prune-env-policies` is explicitly passed. In `--mode solo` with a custom `--owner`, the reviewer User ID is resolved dynamically via `--reviewer-ids` or `GET /users/{owner}`.
 
 ## Solo vs Team Profile (`--mode solo|team`)
 

@@ -506,7 +506,7 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
-- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub). Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
+- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub, `--prune-env-policies` to remove unexpected deployment branch/tag policies, and optional `--reviewer-ids <id>` in `--mode solo` for custom `--owner`). All toggles (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `release`, `staging`) are read-back verified fail-closed under `--apply`. Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
