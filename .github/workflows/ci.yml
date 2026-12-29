@@ -120,6 +120,16 @@ jobs:
       - name: Validate YAML Files (yamllint)
         run: yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
 
+      - name: Validate Governance JSON Manifests (jq)
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(governance/*.json .agents/knowledge/matrix-profiles.json)
+          test "${#files[@]}" -gt 0
+          for f in "${files[@]}"; do
+            jq empty "${f}"
+          done
+
       - name: Lint GitHub Actions Workflows (actionlint)
         run: actionlint
 
@@ -479,6 +489,19 @@ jobs:
         env:
           TARGET_COMMIT_SHA: ${{ github.sha }}
         # Self-hosted runners are prohibited on public repositories (fork PR RCE risk).
-        # Run VMware E2E out-of-band / privately and post status via a GitHub App Check Run;
-        # gatekeeper-main.sh enforces fail-closed verification bound to ancestor commit + identical code_tree_hash.
-        run: .agents/scripts/gatekeeper-main.sh --branch main --commit "${TARGET_COMMIT_SHA}"
+        # Always execute gatekeeper logic, pinned GPG fingerprints, public key, and profile manifest
+        # from a detached trusted worktree at origin/main so a PR cannot self-bypass this check.
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          TRUSTED_WT="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}" gatekeeper-main.XXXXXX)"
+          trap 'git worktree remove --force "${TRUSTED_WT}" > /dev/null 2>&1 || rm -rf "${TRUSTED_WT}"' EXIT
+          git worktree add --detach "${TRUSTED_WT}" origin/main
+          MATRIX_STATE_FILE="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json" \
+          MATRIX_ATTESTATION_SIG="${GITHUB_WORKSPACE}/.agents/knowledge/os-matrix-state.json.asc" \
+          MATRIX_ATTESTOR_PUBKEY="${TRUSTED_WT}/.github/matrix-attestor-pubkey.asc" \
+            "${TRUSTED_WT}/.agents/scripts/gatekeeper-main.sh" \
+            --branch main \
+            --commit "${TARGET_COMMIT_SHA}" \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --profiles-manifest "${TRUSTED_WT}/.agents/knowledge/matrix-profiles.json"

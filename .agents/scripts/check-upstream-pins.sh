@@ -90,7 +90,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 repo_root, ci_file, constants_file, out_format, strict_s, skip_images_s, mock_path = sys.argv[1:8]
@@ -190,14 +192,43 @@ for rel_dir in (".github/workflows", ".agents/scripts"):
     if not os.path.isdir(base):
         continue
     for dp, _, fns in os.walk(base):
-        for fn in fns:
+        for fn in sorted(fns):
             if not fn.endswith((".yml", ".yaml", ".sh")):
                 continue
-            txt = read_file(os.path.join(dp, fn))
+            full_path = os.path.join(dp, fn)
+            rel_path = os.path.relpath(full_path, repo_root).replace(os.sep, "/")
+            txt = read_file(full_path)
             for img_tag, digest in IMAGE_RE.findall(txt):
-                discovered_images[img_tag] = digest
+                by_digest = discovered_images.setdefault(img_tag, {})
+                files = by_digest.setdefault(digest, [])
+                if rel_path not in files:
+                    files.append(rel_path)
 
-def inspect_image_digest(img_tag):
+ACCEPT_MANIFEST_HEADERS = (
+    "application/vnd.oci.image.index.v1+json, "
+    "application/vnd.docker.distribution.manifest.list.v2+json, "
+    "application/vnd.docker.distribution.manifest.v2+json"
+)
+
+def parse_image_ref(img_tag):
+    name, tag = img_tag.split(":", 1)
+    parts = name.split("/", 1)
+    if len(parts) == 2 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
+        registry, repo_name = parts[0], parts[1]
+    elif "/" not in name:
+        registry, repo_name = "registry-1.docker.io", f"library/{name}"
+    else:
+        registry, repo_name = "registry-1.docker.io", name
+    return registry, repo_name, tag
+
+def parse_www_authenticate_bearer(header_val):
+    if not header_val or not header_val.lower().startswith("bearer "):
+        return "", {}
+    params = dict(re.findall(r'([a-zA-Z0-9_-]+)="([^"]*)"', header_val[7:]))
+    realm = params.pop("realm", "")
+    return realm, params
+
+def inspect_image_digest_once(img_tag):
     docker_bin = shutil.which("docker")
     if docker_bin:
         res = subprocess.run(  # noqa: S603  # justified: resolved docker binary with fixed argv list, shell=False
@@ -209,44 +240,89 @@ def inspect_image_digest(img_tag):
         if res.returncode == 0:
             data = json.loads(res.stdout)
             return data.get("digest", "")
-    # Fallback: Docker Hub v2 public manifest API
-    if "/" not in img_tag:
-        repo_name, tag = f"library/{img_tag.split(':')[0]}", img_tag.split(":", 1)[1]
-    else:
-        repo_name, tag = img_tag.split(":", 1)
-    tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo_name}:pull"
-    with urllib.request.urlopen(tok_url, timeout=15) as tr:  # noqa: S310
-        tok = json.loads(tr.read().decode("utf-8"))["token"]
-    man_url = f"https://registry-1.docker.io/v2/{repo_name}/manifests/{tag}"
-    req = urllib.request.Request(
-        man_url,
-        method="HEAD",
-        headers={
-            "Authorization": f"Bearer {tok}",
-            "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=15) as mr:  # noqa: S310
-        return mr.headers.get("Docker-Content-Digest", "")
+    registry, repo_name, tag = parse_image_ref(img_tag)
+    if registry not in ("registry-1.docker.io", "ghcr.io"):
+        raise RuntimeError(f"Unsupported registry '{registry}' for OCI fallback lookup ({img_tag})")
+    if registry == "registry-1.docker.io":
+        tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo_name}:pull"
+        with urllib.request.urlopen(tok_url, timeout=15) as tr:  # noqa: S310
+            tok = json.loads(tr.read().decode("utf-8"))["token"]
+        man_url = f"https://registry-1.docker.io/v2/{repo_name}/manifests/{tag}"
+        req = urllib.request.Request(
+            man_url,
+            method="HEAD",
+            headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_MANIFEST_HEADERS},
+        )
+        with urllib.request.urlopen(req, timeout=15) as mr:  # noqa: S310
+            return mr.headers.get("Docker-Content-Digest", "")
+    # Standard OCI v2 anonymous Bearer challenge flow (e.g., ghcr.io)
+    man_url = f"https://{registry}/v2/{repo_name}/manifests/{tag}"
+    req = urllib.request.Request(man_url, method="HEAD", headers={"Accept": ACCEPT_MANIFEST_HEADERS})  # noqa: S310  # justified: https:// with allowlisted registry
+    try:
+        with urllib.request.urlopen(req, timeout=15) as mr:  # noqa: S310
+            return mr.headers.get("Docker-Content-Digest", "")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 401:
+            raise
+        realm, params = parse_www_authenticate_bearer(exc.headers.get("WWW-Authenticate", ""))
+        if not realm.startswith("https://"):
+            raise RuntimeError(f"Invalid Bearer realm returned by {registry}") from exc
+        tok_url = f"{realm}?{urllib.parse.urlencode(params)}"
+        with urllib.request.urlopen(tok_url, timeout=15) as tr:  # noqa: S310
+            tok_data = json.loads(tr.read().decode("utf-8"))
+        tok = tok_data.get("token") or tok_data.get("access_token") or ""
+        if not tok:
+            raise RuntimeError(f"Empty bearer token returned by {realm}") from exc
+        auth_req = urllib.request.Request(  # noqa: S310  # justified: https:// with allowlisted registry
+            man_url,
+            method="HEAD",
+            headers={"Authorization": f"Bearer {tok}", "Accept": ACCEPT_MANIFEST_HEADERS},
+        )
+        with urllib.request.urlopen(auth_req, timeout=15) as mr:  # noqa: S310
+            return mr.headers.get("Docker-Content-Digest", "")
+
+def inspect_image_digest(img_tag, retries=2, delay_sec=3):
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            return inspect_image_digest_once(img_tag)
+        except Exception as exc:
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(delay_sec)
+    raise RuntimeError(f"Failed inspecting digest for {img_tag} after {retries + 1} attempt(s): {last_exc}") from last_exc
 
 DIGEST_PREFIX_LEN = 19
-ERR_PREVIEW_LEN = 60
+ERR_PREVIEW_LEN = 80
 image_rows = []
-if not skip_images and mock_data is None:
-    for img_tag in sorted(discovered_images):
-        cur_dig = discovered_images[img_tag]
-        try:
-            latest_dig = inspect_image_digest(img_tag)
-            if not latest_dig:
-                image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", "UNKNOWN", "WARN", "Empty digest returned"))
-                errors.append(f"Empty digest for {img_tag}")
-            elif latest_dig != cur_dig:
-                image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", latest_dig[:DIGEST_PREFIX_LEN] + "...", "UPDATE_AVAILABLE", "New multi-arch digest"))
-                outdated_or_advisory = True
-            else:
-                image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", latest_dig[:DIGEST_PREFIX_LEN] + "...", "UP_TO_DATE", "-"))
-        except Exception as exc:
-            image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", "ERROR", "WARN", str(exc)[:ERR_PREVIEW_LEN]))
+for img_tag in sorted(discovered_images):
+    by_digest = discovered_images[img_tag]
+    if len(by_digest) > 1:
+        drift_desc = "; ".join(
+            f"{dig[:DIGEST_PREFIX_LEN]}... ({', '.join(sorted(files))})"
+            for dig, files in sorted(by_digest.items())
+        )
+        image_rows.append((img_tag, "MULTIPLE", "DRIFT", "DRIFT", f"Digest drift across files: {drift_desc}"))
+        errors.append(f"Digest drift detected for {img_tag}: {drift_desc}")
+        outdated_or_advisory = True
+        continue
+    if skip_images or mock_data is not None:
+        continue
+    cur_dig = next(iter(by_digest))
+    try:
+        latest_dig = inspect_image_digest(img_tag)
+        if not latest_dig:
+            image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", "UNKNOWN", "ERROR", "Empty digest returned"))
+            errors.append(f"Empty digest for {img_tag}")
+        elif latest_dig != cur_dig:
+            image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", latest_dig[:DIGEST_PREFIX_LEN] + "...", "UPDATE_AVAILABLE", "New multi-arch digest"))
+            outdated_or_advisory = True
+        else:
+            image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", latest_dig[:DIGEST_PREFIX_LEN] + "...", "UP_TO_DATE", "-"))
+    except Exception as exc:
+        err_msg = str(exc)[:ERR_PREVIEW_LEN]
+        image_rows.append((img_tag, cur_dig[:DIGEST_PREFIX_LEN] + "...", "ERROR", "ERROR", err_msg))
+        errors.append(f"Registry digest check failed for {img_tag}: {exc}")
 
 if out_format == "markdown":
     bt = chr(96)
