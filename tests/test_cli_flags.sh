@@ -222,7 +222,6 @@ test_agent_scripts_cli_flags() {
     local scripts_to_test=(
         ".agents/scripts/audit-magic-numbers.sh"
         ".agents/scripts/audit-secrets.sh"
-        ".agents/scripts/configure-branch-protection.sh"
         ".agents/scripts/dev-workflow.sh"
         ".agents/scripts/format-code.sh"
         ".agents/scripts/gatekeeper-main.sh"

@@ -8,20 +8,19 @@ These declarative payloads implement the Enterprise governance profile for `winv
 - `ruleset-develop.json` / `ruleset-develop.team.json` — branch ruleset for `develop` (`allowed_merge_methods: ["squash"]`, without `Main Branch Gatekeeper`).
 - `environment-release.json` — GitHub Environment `release` (`wait_timer: 15` minutes cancellation window before artifact publication, `custom_branch_policies: true`).
 - `deployment-policy-release-tags.json` — restricts deployments targeting `release` strictly to tags matching `v*`.
-- `environment-staging.json` / `environment-staging.team.json` — GitHub Environment `staging` restricted to branches `develop` and `main`.
-- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--mode solo|team`, `--reviewer-ids id1[,id2]`, `--prune-env-policies`, `--remove-classic-protection`). Performs read-back verification of `secret_scanning`, `secret_scanning_push_protection`, `private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `environment: release` (`wait_timer == 15`), and `environment: staging` (`custom_branch_policies`, `prevent_self_review`, reviewers). Unexpected deployment branch/tag policies fail closed under `--apply` unless `--prune-env-policies` is explicitly passed. In `--mode solo` with a custom `--owner`, the reviewer User ID is resolved dynamically via `--reviewer-ids` or `GET /users/{owner}`.
+- `apply-governance.sh` — idempotent helper (dry-run by default; pass `--apply` to mutate GitHub, `--mode solo|team`, `--prune-env-policies`, `--remove-classic-protection`). Performs read-back verification of `secret_scanning`, `secret_scanning_push_protection`, `private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, and `environment: release` (`wait_timer == 15`, `custom_branch_policies`). Unexpected deployment branch/tag policies fail closed under `--apply` unless `--prune-env-policies` is explicitly passed.
+
+> **Decommissioned (`2026-12-29`):** `staging-verify.yml`, `environment-staging.json`, `environment-staging.team.json`, `.agents/scripts/bootstrap-github.sh`, and `.agents/scripts/configure-branch-protection.sh` were removed because no external cloud Staging VPS is used; verification is enforced via `ubuntu-24.04`/`26.04` Docker + sequential VMware E2E clones with detached GPG attestation and local `run-cd-deploy.sh` / `verify-live-server.sh`.
 
 ## Solo vs Team Profile (`--mode solo|team`)
 
-| Setting | `solo` (default) | `team` (`--reviewer-ids id1,id2`) |
+| Setting | `solo` (default) | `team` |
 | :--- | :--- | :--- |
 | `required_approving_review_count` | `0` | `1` |
 | `require_code_owner_review` | `false` | `true` |
 | `require_last_push_approval` | `false` | `true` |
 | `dismiss_stale_reviews_on_push` | `true` | `true` |
 | `required_review_thread_resolution` | `true` | `true` |
-| `staging` `prevent_self_review` | `false` | `true` |
-| `staging` reviewers | `1` (`358780764`) | `>= 2` distinct numeric User IDs (fail-closed) |
 | `release` `wait_timer` | `15` min | `15` min |
 
 ## GitHub Free (Public) Secret Scanning Limits (L-5)
