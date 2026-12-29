@@ -961,6 +961,45 @@ for caller in (ci_path, rel_path):
         raise SystemExit(f"{caller} does not call composite action")
 PYEOF
     assert_equals "0" "${rc}" "build-and-scan-sbom composite action is SHA-pinned, injection-free, and used by CI & Release"
+
+    # WP-2 (H-1 & M-3): Least-privilege token isolation & split SARIF upload jobs
+    rc=0
+    python3 - "${REPO_ROOT}/.github/workflows/release.yml" "${REPO_ROOT}/.github/workflows/ci.yml" "${REPO_ROOT}/.github/workflows/codeql.yml" << 'PYEOF' || rc=$?
+import re
+import sys
+
+rel_txt, ci_txt, cql_txt = (open(p, "r", encoding="utf-8").read() for p in sys.argv[1:4])
+
+def job_block(txt, job_id):
+    m = re.search(rf"(?m)^  {re.escape(job_id)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", txt, re.DOTALL)
+    if not m:
+        raise SystemExit(f"Job '{job_id}' not found")
+    return m.group(1)
+
+vre = job_block(rel_txt, "verify-release-eligibility")
+br = job_block(rel_txt, "build-and-release")
+if "check-dnscrypt-advisories.sh" not in vre:
+    raise SystemExit("H-1: check-dnscrypt-advisories.sh must run in read-only verify-release-eligibility")
+if re.search(r"^\s+gh-token:", br, re.MULTILINE):
+    raise SystemExit("H-1: build-and-release must not pass write-privileged gh-token to composite action")
+if 'run-advisory-check: "false"' not in br:
+    raise SystemExit('H-1: build-and-release must set run-advisory-check: "false"')
+
+sec_scan = job_block(ci_txt, "security-scan")
+sec_up = job_block(ci_txt, "upload-trivy-sarif")
+if "security-events: write" in sec_scan:
+    raise SystemExit("M-3: security-scan must not request security-events: write")
+if "security-events: write" not in sec_up or "dependabot[bot]" not in sec_up:
+    raise SystemExit("M-3: upload-trivy-sarif must hold security-events: write behind non-dependabot guard")
+
+cql_an = job_block(cql_txt, "analyze")
+cql_up = job_block(cql_txt, "upload-codeql-sarif")
+if "security-events: write" in cql_an or "upload: false" not in cql_an:
+    raise SystemExit("M-3: CodeQL analyze job must drop security-events: write and set upload: false")
+if "security-events: write" not in cql_up or "dependabot[bot]" not in cql_up:
+    raise SystemExit("M-3: upload-codeql-sarif must hold security-events: write behind non-dependabot guard")
+PYEOF
+    assert_equals "0" "${rc}" "H-1 & M-3: release.yml, ci.yml, and codeql.yml enforce least-privilege tokens and split SARIF upload"
 }
 
 test_pr3_deploy_bundle_hardening() {

@@ -263,7 +263,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+    outputs:
+      has-sarif: ${{ steps.check_sarif.outputs.exists }}
 
     steps:
       - name: Checkout Repository
@@ -287,16 +288,28 @@ jobs:
           fail-on-findings: "false"
           gh-token: ${{ github.token }}
 
-      - name: Upload Trivy SARIF to GitHub Security
+      - name: Check Trivy SARIF Presence
+        id: check_sarif
+        if: always()
+        run: |
+          if [[ -s trivy-results.sarif ]]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Upload Trivy SARIF Artifact
         if: >-
-          always() && hashFiles('trivy-results.sarif') != '' &&
+          always() && steps.check_sarif.outputs.exists == 'true' &&
           (github.event_name != 'pull_request' ||
           (github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.user.login != 'dependabot[bot]'))
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          sarif_file: trivy-results.sarif
-          category: trivy
+          name: trivy-sarif-report
+          path: trivy-results.sarif
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Fail on CRITICAL or HIGH Trivy SBOM Findings
         run: |
@@ -354,6 +367,33 @@ jobs:
       - name: Cleanup Temporary SBOM Artifacts
         if: always()
         run: rm -f "${RUNNER_TEMP:-/tmp}/ci-bundle.tar.gz" "${RUNNER_TEMP:-/tmp}/ci-bundle.sbom.cdx.json"
+
+  upload-trivy-sarif:
+    name: Upload Trivy SARIF
+    needs: security-scan
+    if: >-
+      always() && needs.security-scan.outputs.has-sarif == 'true' &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Download Trivy SARIF Artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: trivy-sarif-report
+          path: trivy-sarif
+
+      - name: Upload Trivy SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          sarif_file: trivy-sarif/trivy-results.sarif
+          category: trivy
 
   matrix-os-smoke:
     name: Ubuntu LTS Matrix Smoke (${{ matrix.target }})
