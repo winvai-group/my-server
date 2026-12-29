@@ -91,7 +91,7 @@ linux-hardening-setup/
 │   ├── skills/                       # Agent procedural runbooks
 │   ├── knowledge/                    # Ubuntu LTS quirks, os-matrix-state.json, server-conf-descriptions-ru.json
 │   └── scripts/                      # Automation scripts & helpers (lib/, dev-workflow.sh, run-cd-deploy.sh, etc.)
-└── .github/                          # CI/CD workflows (ci.yml, release.yml, staging-verify.yml), Dependabot, templates
+└── .github/                          # CI/CD workflows (ci.yml, codeql.yml, release.yml, upstream-pins-check.yml), Dependabot, templates
 ```
 
 ---
@@ -446,7 +446,7 @@ For operator-side external verification safe against Fail2ban lockouts, run `mak
 
 ## 9. Continuous Integration, DevSecOps & Developer Experience
 
-The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci.yml`), supply-chain release integrity (`.github/workflows/release.yml`), and opt-in Staging VPS verification (`.github/workflows/staging-verify.yml`):
+The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci.yml`), supply-chain release integrity (`.github/workflows/release.yml`), and weekly upstream pin/advisory monitoring (`.github/workflows/upstream-pins-check.yml`):
 
 1. **Stage 1 — Fast Lint & Security Audits**:
    - **Bash Syntax & Style**: `bash -n`, `shfmt` Google Shell Style check (`.agents/scripts/format-code.sh --check`), and `shellcheck -x -e SC1090,SC1091` across all scripts, `*.sh.template` files, hooks, and `tests/*.sh`.
@@ -506,7 +506,7 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | `.agents/scripts/run-cd-deploy.sh` | `--config <path> [--dry-run] [--verify-only] [--reset-host-keys]` (or `CD_CONFIG=<path>`) — server-agnostic CD runner (break-glass override requires `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Install Git hooks via `make hooks` (`.agents/hooks/install-git-hooks.sh`) or use `.pre-commit-config.yaml` (`pre-commit install`).
-- Preview declarative GitHub Rulesets, Environments (`release`, `staging`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub, `--prune-env-policies` to remove unexpected deployment branch/tag policies, and optional `--reviewer-ids <id>` in `--mode solo` for custom `--owner`). All toggles (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `release`, `staging`) are read-back verified fail-closed under `--apply`. Upload `staging` Environment secrets/variables separately via `.agents/scripts/bootstrap-github.sh` (classic branch protection is disabled by default in favor of Rulesets).
+- Preview declarative GitHub Rulesets, Environment (`release`), security controls, and immutable releases via `make github-bootstrap` (`governance/apply-governance.sh`; pass `--apply` to mutate GitHub and `--prune-env-policies` to remove unexpected deployment tag policies). All toggles (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, active rulesets, `release`) are read-back verified fail-closed under `--apply`.
 - Architectural decisions are documented in `docs/adr/`.
 
 ---
@@ -538,7 +538,7 @@ flowchart TD
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
 - **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require `8/8 docker_smoke` + `8/8 real_host_e2e` PASS (2 OS × 4 profiles, reboot + live) plus verified GPG matrix attestation via `.agents/scripts/gatekeeper-main.sh`.
-- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, `release` Environment with a **15-minute `wait_timer`** cancellation window before artifact publication, `staging` Environment, and ready-to-enable `--mode team` profiles (`ruleset-*.team.json`, `environment-staging.team.json`). Legacy `.agents/scripts/configure-branch-protection.sh` (classic branch protection) is deprecated and only invoked via `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, and container `@sha256:` digests) are monitored weekly by `.github/workflows/upstream-pins-check.yml`.
+- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, `release` Environment with a **15-minute `wait_timer`** cancellation window before artifact publication, and ready-to-enable `--mode team` ruleset profiles (`ruleset-*.team.json`). Non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, and container `@sha256:` digests) are monitored weekly by `.github/workflows/upstream-pins-check.yml`.
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
@@ -552,7 +552,7 @@ flowchart TD
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
   ```
 - **Solo Maintainer Security Model (GitHub Free Public):** This repository intentionally operates as a solo-maintainer project on a personal GitHub Free account (team/organization profiles in `governance/*.team.json` remain inactive reserves). Compensating controls include hardware-backed 2FA/passkeys, an air-gapped offline `[C]` root GPG key with separate annual `[S]` subkeys (`RELEASE_SUB_FPR`, `MATRIX_SUB_FPR`), `self-hosted` runner prohibition, `sha_pinning_required: true`, and `immutable-releases`.
-- Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`), sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`), plus optional manual Staging VPS verification (`.github/workflows/staging-verify.yml`, `workflow_dispatch` only — strictly enforces dedicated non-root `STAGING_SSH_USER`, `STAGING_SSH_PRIVATE_KEY`, `STAGING_INITIAL_AUTH_METHOD=key`, and `STAGING_PRIVILEGE_ESCALATION=sudo_nopasswd`; password secrets are prohibited fail-closed; not required when no external cloud Staging VPS is provisioned).
+- Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`) and sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`).
 
 ### Standard Operating Procedures (SOP)
 - **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (Squash & Merge, auto-delete branch) -> `make worktree-prune`.

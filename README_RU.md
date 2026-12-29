@@ -91,7 +91,7 @@ linux-hardening-setup/
 │   ├── skills/                       # Операционные руководства (skills)
 │   ├── knowledge/                    # Особенности Ubuntu LTS, os-matrix-state.json, server-conf-descriptions-ru.json
 │   └── scripts/                      # Скрипты автоматизации и библиотеки (lib/, dev-workflow.sh, run-cd-deploy.sh и др.)
-└── .github/                          # CI/CD воркфлоу (ci.yml, release.yml, staging-verify.yml), Dependabot, шаблоны
+└── .github/                          # CI/CD воркфлоу (ci.yml, codeql.yml, release.yml, upstream-pins-check.yml), Dependabot, шаблоны
 ```
 
 ---
@@ -445,7 +445,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ## 9. Непрерывная интеграция, DevSecOps и удобство разработки (DX)
 
-Репозиторий применяет многоэтапный fail-fast пайплайн CI/CD (`.github/workflows/ci.yml`), контроль цепочки поставок релизов (`.github/workflows/release.yml`) и опциональную ручную верификацию Staging VPS (`.github/workflows/staging-verify.yml`):
+Репозиторий применяет многоэтапный fail-fast пайплайн CI/CD (`.github/workflows/ci.yml`), контроль цепочки поставок релизов (`.github/workflows/release.yml`) и еженедельный мониторинг внешних пинов/advisories (`.github/workflows/upstream-pins-check.yml`):
 
 1. **Этап 1 — Быстрый линтинг и аудиты безопасности**:
    - **Синтаксис и стиль Bash**: `bash -n`, проверка форматирования Google Shell Style (`shfmt` через `.agents/scripts/format-code.sh --check`) и `shellcheck -x -e SC1090,SC1091` по всем скриптам, файлам `*.sh.template`, хукам и `tests/*.sh`.
@@ -505,7 +505,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `.agents/scripts/run-cd-deploy.sh` | `--config <путь> [--dry-run] [--verify-only] [--reset-host-keys]` (или `CD_CONFIG=<путь>`) — серверно-независимый CD-оркестратор (аварийный обход требует `--skip-gatekeeper --break-glass-confirm I-ACCEPT-UNVERIFIED-CD`). |
 
 - Установка Git-хуков: `make hooks` (`.agents/hooks/install-git-hooks.sh`) или через `.pre-commit-config.yaml` (`pre-commit install`).
-- Предпросмотр декларативных GitHub Rulesets, Environments (`release`, `staging`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения, `--prune-env-policies` для удаления лишних политик окружений и опционально `--reviewer-ids <id>` в `--mode solo` для нестандартного `--owner`). Все настройки (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, активные rulesets, `release`, `staging`) проходят read-back верификацию fail-closed при `--apply`. Загрузка секретов/переменных окружения `staging` выполняется отдельно через `.agents/scripts/bootstrap-github.sh` (классическая защита веток отключена по умолчанию в пользу Rulesets).
+- Предпросмотр декларативных GitHub Rulesets, окружения (`release`), настроек безопасности и immutable releases: `make github-bootstrap` (`governance/apply-governance.sh`; передайте `--apply` для применения и `--prune-env-policies` для удаления лишних политик тегов). Все настройки (`private-vulnerability-reporting`, `immutable-releases`, `actions/permissions`, активные rulesets, `release`) проходят read-back верификацию fail-closed при `--apply`.
 - Архитектурные решения зафиксированы в `docs/adr/`.
 
 ---
@@ -537,7 +537,7 @@ flowchart TD
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
 - **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `8/8 docker_smoke` + `8/8 real_host_e2e` (2 ОС × 4 профиля, reboot + live) и проверенной GPG-аттестации матрицы через `.agents/scripts/gatekeeper-main.sh`.
-- **Защита веток (`governance/apply-governance.sh` и `governance/*.json`)**: Декларативно настраивает GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) с `bypass_actors: []`, `required_signatures`, строгими проверками CI (включая `Dependency Review` и `CodeQL (actions)`), ограничением методов слияния (`squash` для `develop`, `merge` для `main`), `immutable-releases`, окружение `release` с **15-минутным окном ожидания (`wait_timer: 15`)** для отмены ошибочных тегов перед публикацией артефактов, окружение `staging` и готовые профили `--mode team` (`ruleset-*.team.json`, `environment-staging.team.json`). Устаревший `.agents/scripts/configure-branch-protection.sh` (classic branch protection) помечен deprecated и вызывается только через `.agents/scripts/bootstrap-github.sh --legacy-classic-protection`. Не-Dependabot пины (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*` и `@sha256:` digest'ы контейнеров) отслеживаются еженедельно в `.github/workflows/upstream-pins-check.yml`.
+- **Защита веток (`governance/apply-governance.sh` и `governance/*.json`)**: Декларативно настраивает GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) с `bypass_actors: []`, `required_signatures`, строгими проверками CI (включая `Dependency Review` и `CodeQL (actions)`), ограничением методов слияния (`squash` для `develop`, `merge` для `main`), `immutable-releases`, окружение `release` с **15-минутным окном ожидания (`wait_timer: 15`)** для отмены ошибочных тегов перед публикацией артефактов и готовые профили правил `--mode team` (`ruleset-*.team.json`). Не-Dependabot пины (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*` и `@sha256:` digest'ы контейнеров) отслеживаются еженедельно в `.github/workflows/upstream-pins-check.yml`.
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
@@ -551,7 +551,7 @@ flowchart TD
   gh attestation verify linux-hardening-setup-<VER>.tar.gz -R winvai-group/my-server --predicate-type https://cyclonedx.org/bom
   ```
 - **Модель безопасности Solo-разработки (GitHub Free Public):** репозиторий намеренно поддерживается в режиме одного мейнтейнера на персональном аккаунте GitHub Free (командные профили `governance/*.team.json` сохраняются как неактивный резерв). Компенсирующие контроли: аппаратный 2FA/passkey, оффлайн корневой GPG-ключ `[C]` с раздельными ежегодными `[S]`-сабключами (`RELEASE_SUB_FPR`, `MATRIX_SUB_FPR`), запрет `self-hosted` раннеров, `sha_pinning_required: true` и `immutable-releases`.
-- Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`), последовательный прогон VMware и опциональный VMware CD (`.agents/scripts/run-vmware-matrix.sh`) дополняются опциональной ручной проверкой Staging VPS (`.github/workflows/staging-verify.yml`, только `workflow_dispatch` — строго требует выделенного non-root `STAGING_SSH_USER`, `STAGING_SSH_PRIVATE_KEY`, `STAGING_INITIAL_AUTH_METHOD=key` и `STAGING_PRIVILEGE_ESCALATION=sudo_nopasswd`; парольные секреты запрещены fail-closed; при отсутствии внешнего облачного Staging VPS не требуется).
+- Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`) и последовательный прогон VMware с опциональным VMware CD (`.agents/scripts/run-vmware-matrix.sh`).
 
 ### Стандартные операционные процедуры (SOP)
 - **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge с автоудалением ветки) -> `make worktree-prune`.
