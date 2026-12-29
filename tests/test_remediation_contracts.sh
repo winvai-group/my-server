@@ -492,13 +492,15 @@ test_release_workflow_gpg_tag_verification() {
         log_test_fail "release.yml enforces single pinned primary GPG key and VALIDSIG binding" "Missing PRIMARY_FPRS, VALIDSIG_PRIMARY, or fail-closed git verify-tag"
     fi
 
-    if grep -qF '.agents/scripts/build-release-bundle.sh' "${wf}" \
+    local sbom_action="${REPO_ROOT}/.github/actions/build-and-scan-sbom/action.yml"
+    if grep -qF './.github/actions/build-and-scan-sbom' "${wf}" \
+        && grep -qF '.agents/scripts/build-release-bundle.sh' "${sbom_action}" \
         && grep -qF '| gzip -n >' "${REPO_ROOT}/.agents/scripts/build-release-bundle.sh" \
         && grep -qF 'fail_on_unmatched_files: true' "${wf}" \
-        && grep -qF '.agents/scripts/enrich-sbom.sh' "${wf}"; then
-        log_test_pass "release.yml enforces deterministic gzip -n tarballs (via build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files"
+        && grep -qF '.agents/scripts/enrich-sbom.sh' "${sbom_action}"; then
+        log_test_pass "release.yml enforces deterministic gzip -n tarballs (via build-and-scan-sbom -> build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files"
     else
-        log_test_fail "release.yml enforces deterministic gzip -n tarballs (via build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files" "Missing build-release-bundle.sh, gzip -n, enrich-sbom.sh, or fail_on_unmatched_files"
+        log_test_fail "release.yml enforces deterministic gzip -n tarballs (via build-and-scan-sbom -> build-release-bundle.sh), enrich-sbom.sh, and fail_on_unmatched_files" "Missing composite action, build-release-bundle.sh, gzip -n, enrich-sbom.sh, or fail_on_unmatched_files"
     fi
 
     if [[ -f "${pubkey}" ]] \
@@ -853,6 +855,129 @@ EOF
     fi
 }
 
+test_pr2_supply_chain_and_composite_action() {
+    echo "=== Testing PR-2 SBOM dnscrypt-proxy URLs, Advisory Gate & Composite Action ==="
+
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    local sbom_file="${sandbox}/sbom.cdx.json"
+    local archive_file="${sandbox}/bundle.tar.gz"
+    printf 'dummy archive\n' > "${archive_file}"
+    cat << 'EOF' > "${sbom_file}"
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": []
+}
+EOF
+    local rc=0
+    "${REPO_ROOT}/.agents/scripts/enrich-sbom.sh" \
+        --sbom "${sbom_file}" \
+        --version "2.5.0" \
+        --archive "${archive_file}" \
+        --commit HEAD \
+        --repo "winvai-group/my-server" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "enrich-sbom.sh succeeds with valid constants and version (WP-02)"
+    local sbom_txt=""
+    sbom_txt="$(cat "${sbom_file}")"
+    if grep -qF "dnscrypt-proxy-linux-" <<< "${sbom_txt}"; then
+        log_test_fail "enrich-sbom.sh emits zero broken hyphenated dnscrypt-proxy-linux- URLs" "Found dnscrypt-proxy-linux- in SBOM"
+    else
+        log_test_pass "enrich-sbom.sh emits zero broken hyphenated dnscrypt-proxy-linux- URLs"
+    fi
+    for arch_u in linux_x86_64 linux_arm64 linux_arm linux_i386; do
+        assert_match "dnscrypt-proxy-${arch_u}-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz" "${sbom_txt}" \
+            "enrich-sbom.sh emits underscore distribution URL for ${arch_u}"
+    done
+
+    # Bit-for-bit reproducibility check
+    local h1 h2
+    h1="$(sha256sum "${sbom_file}" | awk '{print $1}')"
+    "${REPO_ROOT}/.agents/scripts/enrich-sbom.sh" \
+        --sbom "${sbom_file}" \
+        --version "2.5.0" \
+        --archive "${archive_file}" \
+        --commit HEAD \
+        --repo "winvai-group/my-server" > /dev/null 2>&1
+    h2="$(sha256sum "${sbom_file}" | awk '{print $1}')"
+    assert_equals "${h1}" "${h2}" "enrich-sbom.sh output is bit-for-bit reproducible"
+
+    # check-dnscrypt-advisories.sh negative & positive contract tests
+    local adv_high="${sandbox}/adv_high.json"
+    local adv_crit="${sandbox}/adv_crit.json"
+    local adv_low="${sandbox}/adv_low.json"
+    local adv_bad="${sandbox}/adv_bad.json"
+    printf '[{"ghsa_id":"GHSA-high-0001","severity":"high","summary":"test high"}]\n' > "${adv_high}"
+    printf '[{"ghsa_id":"GHSA-crit-0001","severity":"CRITICAL","summary":"test crit"}]\n' > "${adv_crit}"
+    printf '[{"ghsa_id":"GHSA-low-0001","severity":"low","summary":"test low"}]\n' > "${adv_low}"
+    printf '{"message":"rate limited"}\n' > "${adv_bad}"
+
+    local out=""
+    rc=0
+    out="$("${REPO_ROOT}/.agents/scripts/check-dnscrypt-advisories.sh" --mock-advisories "${adv_high}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "check-dnscrypt-advisories.sh fails closed on HIGH advisory"
+    assert_match "GHSA-high-0001" "${out}" "check-dnscrypt-advisories.sh reports blocking HIGH GHSA ID"
+
+    rc=0
+    "${REPO_ROOT}/.agents/scripts/check-dnscrypt-advisories.sh" --mock-advisories "${adv_crit}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "check-dnscrypt-advisories.sh fails closed on CRITICAL advisory"
+
+    rc=0
+    "${REPO_ROOT}/.agents/scripts/check-dnscrypt-advisories.sh" --mock-advisories "${adv_low}" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "check-dnscrypt-advisories.sh allows LOW-only advisories"
+
+    rc=0
+    "${REPO_ROOT}/.agents/scripts/check-dnscrypt-advisories.sh" --mock-advisories "${adv_bad}" > /dev/null 2>&1 || rc=$?
+    assert_equals "1" "${rc}" "check-dnscrypt-advisories.sh fails closed on non-list API response"
+
+    cleanup_test_sandbox "${sandbox}"
+
+    # Composite action structural security checks (WP-08)
+    local action_yml="${REPO_ROOT}/.github/actions/build-and-scan-sbom/action.yml"
+    rc=0
+    python3 - "${action_yml}" "${REPO_ROOT}/.github/workflows/ci.yml" "${REPO_ROOT}/.github/workflows/release.yml" << 'PYEOF' || rc=$?
+import re
+import sys
+
+action_path, ci_path, rel_path = sys.argv[1:4]
+txt = open(action_path, "r", encoding="utf-8").read()
+if 'using: "composite"' not in txt and "using: composite" not in txt:
+    raise SystemExit("Missing runs.using: composite")
+uses_refs = re.findall(r"^\s*-?\s*uses:\s*(\S+)", txt, re.MULTILINE)
+if not uses_refs:
+    raise SystemExit("No uses: entries found in composite action")
+for ref in uses_refs:
+    if ref.startswith("./"):
+        continue
+    if not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}$", ref):
+        raise SystemExit(f"Unpinned uses: {ref}")
+# Ensure zero ${{ inputs.* }} interpolated directly in run: blocks
+in_run = False
+run_indent = 0
+for lineno, line in enumerate(txt.splitlines(), 1):
+    m = re.match(r"^(\s*)(?:-\s+)?run:\s*[|>]?\s*(.*)$", line)
+    if m:
+        in_run = True
+        run_indent = len(m.group(1))
+        if "${{ inputs." in m.group(2):
+            raise SystemExit(f"Direct inputs interpolation in run: at line {lineno}")
+        continue
+    if in_run:
+        if line.strip() == "":
+            continue
+        cur_indent = len(line) - len(line.lstrip())
+        if cur_indent <= run_indent:
+            in_run = False
+        elif "${{ inputs." in line:
+            raise SystemExit(f"Direct inputs interpolation in run: block at line {lineno}")
+for caller in (ci_path, rel_path):
+    ct = open(caller, "r", encoding="utf-8").read()
+    if "./.github/actions/build-and-scan-sbom" not in ct:
+        raise SystemExit(f"{caller} does not call composite action")
+PYEOF
+    assert_equals "0" "${rc}" "build-and-scan-sbom composite action is SHA-pinned, injection-free, and used by CI & Release"
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -868,6 +993,7 @@ main() {
     test_apply_governance_fail_closed
     test_enrich_sbom_reproducible_and_clean
     test_enterprise_remediation_contracts
+    test_pr2_supply_chain_and_composite_action
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
