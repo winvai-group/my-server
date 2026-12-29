@@ -745,10 +745,21 @@ EOF
     assert_match 'git worktree add --detach' "$(< "${rel_wf}")" "release.yml runs gatekeeper-main.sh from origin/main worktree (WP-7)"
     assert_match 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6' "$(< "${rel_wf}")" "release.yml attests CycloneDX SBOM via actions/attest (WP-5)"
 
-    # WP-6: staging-verify.yml umask 077 & STAGING_ADMIN_PUBKEY masking/validation
+    # WP-6 & PR-B (WP-05): staging-verify.yml umask 077, pubkey validation & strict key-only / sudo_nopasswd enforcement
     local stg_wf="${REPO_ROOT}/.github/workflows/staging-verify.yml"
-    assert_match 'umask 077' "$(< "${stg_wf}")" "staging-verify.yml writes SSH files atomically with umask 077 (WP-6)"
-    assert_match 'ssh-keygen -l -f -' "$(< "${stg_wf}")" "staging-verify.yml validates STAGING_ADMIN_PUBKEY format (WP-6)"
+    local stg_body=""
+    stg_body="$(< "${stg_wf}")"
+    assert_match 'umask 077' "${stg_body}" "staging-verify.yml writes SSH files atomically with umask 077 (WP-6)"
+    assert_match 'ssh-keygen -l -f -' "${stg_body}" "staging-verify.yml validates STAGING_ADMIN_PUBKEY format (WP-6)"
+    assert_match 'STAGING_SSH_PRIVATE_KEY' "${stg_body}" "staging-verify.yml requires STAGING_SSH_PRIVATE_KEY (PR-B)"
+    assert_match 'STAGING_SSH_USER.*== "root"' "${stg_body}" "staging-verify.yml rejects root STAGING_SSH_USER (PR-B)"
+    assert_match 'AUTH_METHOD.*!= "key"' "${stg_body}" "staging-verify.yml enforces strictly key auth (PR-B)"
+    assert_match 'PRIV_ESC.*!= "sudo_nopasswd"' "${stg_body}" "staging-verify.yml enforces strictly sudo_nopasswd (PR-B)"
+    if grep -qE 'STAGING_INITIAL_PASSWORD|STAGING_SUDO_PASSWORD|INITIAL_PASSWORD|SUDO_PASSWORD' "${stg_wf}"; then
+        log_test_fail "staging-verify.yml forbids all password secrets and config keys (PR-B)" "Found forbidden password reference"
+    else
+        log_test_pass "staging-verify.yml forbids all password secrets and config keys (PR-B)"
+    fi
 
     # WP-1: sign-matrix-state.sh refuses CI / GITHUB_ACTIONS=true
     rc=0
