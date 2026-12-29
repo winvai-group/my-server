@@ -207,7 +207,13 @@ test_matrix_sign_workflow_and_audit_flags() {
     # audit-secrets.sh --staged, --help, invalid option
     rc=0
     "${asec}" --staged > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "audit-secrets.sh --staged exits 0 cleanly"
+    if command -v gitleaks > /dev/null 2>&1 \
+        || [[ -x "${HOME}/.local/bin/gitleaks" ]] \
+        || (command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1); then
+        assert_equals "0" "${rc}" "audit-secrets.sh --staged exits 0 cleanly when gitleaks/docker is available"
+    else
+        assert_equals "1" "${rc}" "audit-secrets.sh --staged fails closed when gitleaks and docker are unavailable"
+    fi
     rc=0
     "${asec}" --help > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "audit-secrets.sh --help exits 0"
