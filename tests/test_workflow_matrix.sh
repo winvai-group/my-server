@@ -224,9 +224,11 @@ d["targets"]["ubuntu-26.04"]["real_host_e2e"]["profiles"]["standalone-web"]["cod
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f)
 PYEOF
-    printf '2.2.0\n' > "${tmp_repo}/VERSION"
+    local next_meta_ver=""
+    next_meta_ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+    printf '%s\n' "${next_meta_ver}" > "${tmp_repo}/VERSION"
     git -C "${tmp_repo}" add VERSION
-    git -C "${tmp_repo}" commit -m "chore(release): bump version to 2.2.0" > /dev/null 2>&1
+    git -C "${tmp_repo}" commit -m "chore(release): bump version to ${next_meta_ver}" > /dev/null 2>&1
     local meta_sha
     meta_sha="$(git -C "${tmp_repo}" rev-parse HEAD)"
     rc=0

@@ -6,7 +6,7 @@ description: >-
 
 inputs:
   version:
-    description: "SemVer release or build version string (e.g. 2.5.0)"
+    description: "SemVer release or build version string (e.g. X.Y.Z)"
     required: true
   commit-sha:
     description: "Git commit SHA used for deterministic SBOM timestamp"
