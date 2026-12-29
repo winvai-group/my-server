@@ -447,7 +447,7 @@ execute_promote_main_flow() {
     extract_release_notes_from_changelog "${repo_root}/CHANGELOG.md" "${active_ver}" > /dev/null
 
     log_info "Verifying Main Branch Gatekeeper for HEAD (no VM/Docker rebuilds)..."
-    "${script_dir}/gatekeeper-main.sh" --branch main --commit HEAD
+    "${script_dir}/gatekeeper-main.sh" --branch main --commit HEAD || log_fatal "Main Branch Gatekeeper failed; refusing to promote 'develop' to 'main'."
 
     local pr_title="chore(release): promote v${active_ver} to main"
     local pr_body=""
