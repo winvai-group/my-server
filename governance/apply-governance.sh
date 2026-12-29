@@ -11,6 +11,7 @@ set -Eeuo pipefail
 
 APPLY=0
 REMOVE_CLASSIC=0
+PRUNE_ENV_POLICIES=0
 MODE="solo"
 REVIEWER_IDS=""
 OWNER="winvai-group"
@@ -25,12 +26,13 @@ fi
 
 usage() {
     cat >&2 << EOF
-Usage: ${0##*/} [--apply] [--mode solo|team] [--reviewer-ids ID1,ID2] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
+Usage: ${0##*/} [--apply] [--mode solo|team] [--reviewer-ids ID1,ID2] [--prune-env-policies] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
 
 Options:
   --apply                       Execute mutating API calls (default: dry-run preview)
   --mode <solo|team>            Governance profile (default: solo)
-  --reviewer-ids <id1,id2,...>  Comma-separated distinct numeric reviewer User IDs (required >= 2 for --mode team)
+  --reviewer-ids <id1,id2,...>  Comma-separated distinct numeric reviewer User IDs (required >= 2 for --mode team; optional single ID for --mode solo)
+  --prune-env-policies          Delete unexpected deployment branch/tag policies on release/staging (default: fail closed under --apply)
   --remove-classic-protection   Remove redundant classic branch protection on main/develop
                                 after confirming rulesets are active
   --owner OWNER                 GitHub user or org login (default: ${OWNER})
@@ -55,6 +57,10 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || usage 2
             REVIEWER_IDS="$2"
             shift 2
+            ;;
+        --prune-env-policies)
+            PRUNE_ENV_POLICIES=1
+            shift
             ;;
         --remove-classic-protection)
             REMOVE_CLASSIC=1
@@ -83,6 +89,21 @@ done
 if [[ "${MODE}" != "solo" && "${MODE}" != "team" ]]; then
     printf 'ERROR: Invalid --mode (%s); expected solo or team.\n' "${MODE}" >&2
     exit 2
+fi
+
+SOLO_REVIEWER_JSON=""
+if [[ "${MODE}" == "solo" && -n "${REVIEWER_IDS}" ]]; then
+    SOLO_REVIEWER_JSON="$(
+        printf '%s' "${REVIEWER_IDS}" | jq -R -c '
+            split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) |
+            if any(test("^[0-9]+$") | not) then error("non-numeric reviewer ID") else . end |
+            if length != 1 then error("solo mode accepts exactly 1 reviewer ID") else . end |
+            map({type: "User", id: (tonumber)})
+        ' 2>&1
+    )" || {
+        printf 'ERROR: Invalid --reviewer-ids for --mode solo: %s (expected exactly 1 numeric User ID).\n' "${REVIEWER_IDS}" >&2
+        exit 2
+    }
 fi
 
 TEAM_REVIEWERS_JSON="[]"
@@ -363,7 +384,155 @@ apply_ruleset() {
     fi
 }
 
-warn_unexpected_env_policies() {
+verify_repo_security_toggles() {
+    printf '==> Verifying live Private Vulnerability Reporting & Immutable Releases status\n'
+    local pvr_json=""
+    if pvr_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/private-vulnerability-reporting")"; then
+        local pvr_enabled
+        pvr_enabled="$(printf '%s' "${pvr_json}" | jq -r '.enabled // false')"
+        if [[ "${pvr_enabled}" != "true" ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: private-vulnerability-reporting is not enabled (enabled=%s).\n' "${pvr_enabled}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] private-vulnerability-reporting is disabled (run --apply to enable).\n' >&2
+        fi
+    elif [[ "${APPLY}" -eq 1 ]]; then
+        exit 1
+    fi
+
+    local imm_json=""
+    local imm_err=""
+    local imm_rc=0
+    imm_err="$(mktemp)"
+    if imm_json="$(gh api "repos/${OWNER}/${REPO}/immutable-releases" 2> "${imm_err}")"; then
+        rm -f "${imm_err}"
+        local imm_enabled
+        imm_enabled="$(printf '%s' "${imm_json}" | jq -r '.enabled // false')"
+        if [[ "${imm_enabled}" != "true" ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: immutable-releases is not enabled (enabled=%s).\n' "${imm_enabled}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] immutable-releases is disabled (run --apply to enable).\n' >&2
+        fi
+    else
+        imm_rc=$?
+        local imm_msg
+        imm_msg="$(cat "${imm_err}" 2> /dev/null || true)"
+        rm -f "${imm_err}"
+        if [[ "${APPLY}" -eq 1 ]]; then
+            printf 'ERROR: immutable-releases check failed (rc=%s): %s\n' "${imm_rc}" "${imm_msg}" >&2
+            exit 1
+        fi
+        printf 'WARN: [DRY-RUN] immutable-releases not enabled or unreadable (rc=%s).\n' "${imm_rc}" >&2
+    fi
+}
+
+verify_actions_policies() {
+    printf '==> Verifying live Actions permissions & SHA-pinning policy\n'
+    local perms_json="" wf_json="" sel_json=""
+    if perms_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/actions/permissions")"; then
+        local a_enabled a_allowed a_sha_pin
+        a_enabled="$(printf '%s' "${perms_json}" | jq -r '.enabled // false')"
+        a_allowed="$(printf '%s' "${perms_json}" | jq -r '.allowed_actions // "unknown"')"
+        a_sha_pin="$(printf '%s' "${perms_json}" | jq -r '.sha_pinning_required // false')"
+        if [[ "${a_enabled}" != "true" || "${a_allowed}" != "selected" || "${a_sha_pin}" != "true" ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: Actions permissions drift (enabled=%s, allowed_actions=%s, sha_pinning_required=%s).\n' \
+                    "${a_enabled}" "${a_allowed}" "${a_sha_pin}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] Actions permissions differ from target (enabled=%s, allowed_actions=%s, sha_pinning_required=%s).\n' \
+                "${a_enabled}" "${a_allowed}" "${a_sha_pin}" >&2
+        fi
+    elif [[ "${APPLY}" -eq 1 ]]; then
+        exit 1
+    fi
+
+    if wf_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/actions/permissions/workflow")"; then
+        local def_perm can_approve
+        def_perm="$(printf '%s' "${wf_json}" | jq -r '.default_workflow_permissions // "unknown"')"
+        can_approve="$(printf '%s' "${wf_json}" | jq -r 'if .can_approve_pull_request_reviews == null then "unknown" else (.can_approve_pull_request_reviews | tostring) end')"
+        if [[ "${def_perm}" != "read" || "${can_approve}" != "false" ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: Actions workflow permissions drift (default=%s, can_approve_pr=%s).\n' "${def_perm}" "${can_approve}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] Actions workflow permissions differ (default=%s, can_approve_pr=%s).\n' "${def_perm}" "${can_approve}" >&2
+        fi
+    elif [[ "${APPLY}" -eq 1 ]]; then
+        exit 1
+    fi
+
+    if sel_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/actions/permissions/selected-actions")"; then
+        local gh_allowed ver_allowed has_star
+        gh_allowed="$(printf '%s' "${sel_json}" | jq -r '.github_owned_allowed // false')"
+        ver_allowed="$(printf '%s' "${sel_json}" | jq -r 'if .verified_allowed == null then "unknown" else (.verified_allowed | tostring) end')"
+        has_star="$(printf '%s' "${sel_json}" | jq -r '[.patterns_allowed[]? | select(. == "*" or . == "*/*")] | length')"
+        if [[ "${gh_allowed}" != "true" || "${ver_allowed}" != "false" || "${has_star}" -gt 0 ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: Selected actions allowlist drift (github_owned=%s, verified=%s, wildcards=%s).\n' \
+                    "${gh_allowed}" "${ver_allowed}" "${has_star}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] Selected actions allowlist differs (github_owned=%s, verified=%s, wildcards=%s).\n' \
+                "${gh_allowed}" "${ver_allowed}" "${has_star}" >&2
+        fi
+    elif [[ "${APPLY}" -eq 1 ]]; then
+        exit 1
+    fi
+}
+
+verify_staging_environment() {
+    printf '==> Verifying GitHub Environment "staging" reviewers, prevent_self_review & branch policy\n'
+    local env_json=""
+    if ! env_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/staging")"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        return 0
+    fi
+    local custom_pol prevent_self rev_count
+    custom_pol="$(printf '%s' "${env_json}" | jq -r '.deployment_branch_policy.custom_branch_policies // false')"
+    prevent_self="$(printf '%s' "${env_json}" | jq -r '([.protection_rules[]? | select(.type == "required_reviewers") | .prevent_self_review][0]) // false')"
+    rev_count="$(printf '%s' "${env_json}" | jq -r '([.protection_rules[]? | select(.type == "required_reviewers") | (.reviewers | length)][0]) // 0')"
+    local expected_prevent="false"
+    local min_reviewers=1
+    if [[ "${MODE}" == "team" ]]; then
+        expected_prevent="true"
+        min_reviewers=2
+    fi
+    if [[ "${custom_pol}" != "true" || "${prevent_self}" != "${expected_prevent}" || "${rev_count}" -lt "${min_reviewers}" ]]; then
+        if [[ "${APPLY}" -eq 1 ]]; then
+            printf 'ERROR: Environment "staging" drift (custom_branch_policies=%s, prevent_self_review=%s expected %s, reviewers=%s min %s).\n' \
+                "${custom_pol}" "${prevent_self}" "${expected_prevent}" "${rev_count}" "${min_reviewers}" >&2
+            exit 1
+        fi
+        printf 'WARN: [DRY-RUN] Environment "staging" differs (custom_branch_policies=%s, prevent_self_review=%s expected %s, reviewers=%s min %s).\n' \
+            "${custom_pol}" "${prevent_self}" "${expected_prevent}" "${rev_count}" "${min_reviewers}" >&2
+    fi
+}
+
+verify_rulesets_active() {
+    printf '==> Verifying active status for protect-release-tags, protect-develop, protect-main\n'
+    local rs_json=""
+    if ! rs_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/rulesets" --paginate)"; then
+        [[ "${APPLY}" -eq 0 ]] || exit 1
+        return 0
+    fi
+    for req_rs in protect-release-tags protect-develop protect-main; do
+        local rs_state
+        rs_state="$(printf '%s' "${rs_json}" | jq -rs --arg name "${req_rs}" 'add[]? | select(.name == $name) | .enforcement' | head -n 1)"
+        if [[ "${rs_state}" != "active" ]]; then
+            if [[ "${APPLY}" -eq 1 ]]; then
+                printf 'ERROR: Ruleset "%s" is not active (state=%s).\n' "${req_rs}" "${rs_state:-missing}" >&2
+                exit 1
+            fi
+            printf 'WARN: [DRY-RUN] Ruleset "%s" is not active (state=%s).\n' "${req_rs}" "${rs_state:-missing}" >&2
+        fi
+    done
+}
+
+check_unexpected_env_policies() {
     local env_name="$1"
     shift
     local policies_json=""
@@ -376,12 +545,24 @@ warn_unexpected_env_policies() {
     local extras=""
     extras="$(printf '%s' "${policies_json}" | jq -r --argjson allowed "${allowed_json}" '
         .branch_policies[]? | "\(.type):\(.name)" as $key |
-        select(($allowed | index($key)) == null) | "\($key) (id=\(.id))"
+        select(($allowed | index($key)) == null) | "\(.id)|\($key)"
     ')"
     if [[ -n "${extras}" ]]; then
-        while IFS= read -r extra; do
-            [[ -n "${extra}" ]] && printf 'WARN: Unexpected deployment policy on "%s": %s\n' "${env_name}" "${extra}" >&2
+        local found_extra=0
+        while IFS='|' read -r pol_id pol_key; do
+            [[ -z "${pol_id}" ]] && continue
+            found_extra=1
+            if [[ "${PRUNE_ENV_POLICIES}" -eq 1 ]]; then
+                printf '==> Pruning unexpected deployment policy on "%s": %s (id=%s)\n' "${env_name}" "${pol_key}" "${pol_id}"
+                run_api -X DELETE "repos/${OWNER}/${REPO}/environments/${env_name}/deployment-branch-policies/${pol_id}"
+            else
+                printf 'WARN: Unexpected deployment policy on "%s": %s (id=%s)\n' "${env_name}" "${pol_key}" "${pol_id}" >&2
+            fi
         done <<< "${extras}"
+        if [[ "${found_extra}" -eq 1 && "${PRUNE_ENV_POLICIES}" -eq 0 && "${APPLY}" -eq 1 ]]; then
+            printf 'ERROR: Refusing unexpected deployment policies on "%s" (re-run with --prune-env-policies to remove).\n' "${env_name}" >&2
+            exit 1
+        fi
     fi
 }
 
@@ -427,7 +608,7 @@ apply_release_environment() {
     printf '==> Ensuring GitHub Environment "%s" (15-min wait_timer, custom tag policy)\n' "${env_name}"
     run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
     ensure_env_policy "${env_name}" "${policy_name}" "${policy_type}"
-    warn_unexpected_env_policies "${env_name}" "${policy_type}:${policy_name}"
+    check_unexpected_env_policies "${env_name}" "${policy_type}:${policy_name}"
 }
 
 apply_staging_environment() {
@@ -440,13 +621,34 @@ apply_staging_environment() {
         printf '==> Ensuring GitHub Environment "%s" (team mode: prevent_self_review=true, %s reviewers)\n' \
             "${env_name}" "$(printf '%s' "${TEAM_REVIEWERS_JSON}" | jq 'length')"
         run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${team_payload}"
+    elif [[ -n "${SOLO_REVIEWER_JSON}" ]]; then
+        local solo_payload
+        solo_payload="$(jq --argjson revs "${SOLO_REVIEWER_JSON}" '.reviewers = $revs' "${env_file}")"
+        printf '==> Ensuring GitHub Environment "%s" (solo mode: explicit reviewer ID)\n' "${env_name}"
+        run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${solo_payload}"
+    elif [[ "${OWNER}" != "winvai-group" ]]; then
+        local owner_id=""
+        if owner_id="$(gh api "users/${OWNER}" --jq '.id // empty' 2> /dev/null)" && [[ "${owner_id}" =~ ^[0-9]+$ ]]; then
+            local dyn_revs
+            dyn_revs="$(jq -nc --argjson id "${owner_id}" '[{type: "User", id: $id}]')"
+            local dyn_payload
+            dyn_payload="$(jq --argjson revs "${dyn_revs}" '.reviewers = $revs' "${env_file}")"
+            printf '==> Ensuring GitHub Environment "%s" (solo mode: resolved owner %s id=%s)\n' "${env_name}" "${OWNER}" "${owner_id}"
+            run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${dyn_payload}"
+        elif [[ "${APPLY}" -eq 1 ]]; then
+            printf 'ERROR: Unable to resolve numeric user ID for --owner %s; pass --reviewer-ids <id>.\n' "${OWNER}" >&2
+            exit 1
+        else
+            printf 'WARN: [DRY-RUN] Unable to resolve numeric user ID for --owner %s; previewing template.\n' "${OWNER}" >&2
+            run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
+        fi
     else
         printf '==> Ensuring GitHub Environment "%s" (required reviewer, develop/main branch policies)\n' "${env_name}"
         run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
     fi
     ensure_env_policy "${env_name}" "develop" "branch"
     ensure_env_policy "${env_name}" "main" "branch"
-    warn_unexpected_env_policies "${env_name}" "branch:develop" "branch:main"
+    check_unexpected_env_policies "${env_name}" "branch:develop" "branch:main"
 }
 
 DEVELOP_RULESET="${SCRIPT_DIR}/ruleset-develop.json"
@@ -461,13 +663,17 @@ printf 'Target repository: %s/%s (action: %s, profile: %s)\n' "${OWNER}" "${REPO
 apply_repo_settings
 apply_security_controls
 verify_secret_scanning_status
+verify_repo_security_toggles
 apply_actions_policies
+verify_actions_policies
 apply_ruleset "${SCRIPT_DIR}/ruleset-tags.json"
 apply_ruleset "${DEVELOP_RULESET}"
 apply_ruleset "${MAIN_RULESET}"
+verify_rulesets_active
 apply_release_environment
 verify_release_environment
 apply_staging_environment
+verify_staging_environment
 
 if [[ "${REMOVE_CLASSIC}" -eq 1 ]]; then
     if [[ "${APPLY}" -eq 0 ]]; then
