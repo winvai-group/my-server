@@ -33,8 +33,13 @@ inputs:
     required: false
     default: "true"
   gh-token:
-    description: "Read-only GitHub token passed explicitly by caller for upstream advisory check"
-    required: true
+    description: "Optional read-only GitHub token for upstream advisory check (omit from write-privileged callers)"
+    required: false
+    default: ""
+  run-advisory-check:
+    description: "Whether to run check-dnscrypt-advisories.sh inside this composite action ('true' or 'false')"
+    required: false
+    default: "true"
 
 outputs:
   archive-path:
@@ -138,10 +143,16 @@ runs:
         exit-code: "1"
 
     - name: Check Upstream dnscrypt-proxy Security Advisories (Fail-Closed)
+      if: inputs.run-advisory-check == 'true'
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.gh-token }}
-      run: .agents/scripts/check-dnscrypt-advisories.sh
+        INPUT_GH_TOKEN: ${{ inputs.gh-token }}
+      run: |
+        if [[ -n "${INPUT_GH_TOKEN}" ]]; then
+          GH_TOKEN="${INPUT_GH_TOKEN}" .agents/scripts/check-dnscrypt-advisories.sh
+        else
+          .agents/scripts/check-dnscrypt-advisories.sh
+        fi
 
     - name: Scan CycloneDX SBOM with Trivy (SARIF Output)
       if: inputs.sarif-output != ''
