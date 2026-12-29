@@ -1,0 +1,177 @@
+name: "Build and Scan Release Bundle SBOM"
+description: >-
+  Builds the deterministic allowlisted bundle, generates and enriches a reproducible
+  CycloneDX SBOM, scans the real SHA-256-verified dnscrypt-proxy binary and upstream
+  security advisories (fail-closed), and scans the SBOM with Trivy.
+
+inputs:
+  version:
+    description: "SemVer release or build version string (e.g. 2.5.0)"
+    required: true
+  commit-sha:
+    description: "Git commit SHA used for deterministic SBOM timestamp"
+    required: true
+  repo-slug:
+    description: "GitHub repository slug (owner/name)"
+    required: true
+  archive-output:
+    description: "Output path for the versioned distribution tarball"
+    required: true
+  canonical-output:
+    description: "Optional output path for the canonical tarball copy"
+    required: false
+    default: ""
+  sbom-output:
+    description: "Output path for the enriched CycloneDX JSON SBOM"
+    required: true
+  sarif-output:
+    description: "Optional output path for Trivy SBOM SARIF report"
+    required: false
+    default: ""
+  fail-on-findings:
+    description: "Whether the Trivy SBOM step itself exits non-zero on CRITICAL/HIGH findings ('true' or 'false')"
+    required: false
+    default: "true"
+  gh-token:
+    description: "Read-only GitHub token passed explicitly by caller for upstream advisory check"
+    required: true
+
+outputs:
+  archive-path:
+    description: "Path to the built versioned distribution tarball"
+    value: ${{ inputs.archive-output }}
+  sbom-path:
+    description: "Path to the enriched CycloneDX JSON SBOM"
+    value: ${{ inputs.sbom-output }}
+  sarif-path:
+    description: "Path to the generated Trivy SARIF report (if sarif-output was provided)"
+    value: ${{ inputs.sarif-output }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Build Allowlisted Distribution Bundle
+      id: build_bundle
+      shell: bash
+      env:
+        INPUT_ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
+        INPUT_CANONICAL_OUTPUT: ${{ inputs.canonical-output }}
+      run: |
+        set -euo pipefail
+        stage_dir="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}" bundle-stage.XXXXXX)"
+        dnscrypt_stage="$(mktemp -d -p "${RUNNER_TEMP:-/tmp}" dnscrypt-stage.XXXXXX)"
+        {
+          echo "bundle_stage=${stage_dir}"
+          echo "dnscrypt_stage=${dnscrypt_stage}"
+        } >> "${GITHUB_OUTPUT}"
+        args=(--output "${INPUT_ARCHIVE_OUTPUT}" --stage-dir "${stage_dir}")
+        if [[ -n "${INPUT_CANONICAL_OUTPUT}" ]]; then
+          args+=(--canonical "${INPUT_CANONICAL_OUTPUT}")
+        fi
+        .agents/scripts/build-release-bundle.sh "${args[@]}"
+
+    - name: Generate CycloneDX SBOM (Allowlisted Bundle Only)
+      uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+      with:
+        path: ${{ steps.build_bundle.outputs.bundle_stage }}
+        format: cyclonedx-json
+        output-file: ${{ inputs.sbom-output }}
+
+    - name: Normalize, Enrich & Validate Reproducible CycloneDX SBOM
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_COMMIT_SHA: ${{ inputs.commit-sha }}
+        INPUT_REPO_SLUG: ${{ inputs.repo-slug }}
+        INPUT_ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
+        INPUT_SBOM_OUTPUT: ${{ inputs.sbom-output }}
+      run: |
+        set -euo pipefail
+        .agents/scripts/enrich-sbom.sh \
+          --sbom "${INPUT_SBOM_OUTPUT}" \
+          --version "${INPUT_VERSION}" \
+          --archive "${INPUT_ARCHIVE_OUTPUT}" \
+          --commit "${INPUT_COMMIT_SHA}" \
+          --repo "${INPUT_REPO_SLUG}"
+        sbom_bytes="$(wc -c < "${INPUT_SBOM_OUTPUT}")"
+        if ((sbom_bytes > 16777216)); then
+          echo "::error::SBOM size (${sbom_bytes} bytes) exceeds GitHub attestation limit (16777216 bytes)."
+          exit 1
+        fi
+        python3 - "${INPUT_SBOM_OUTPUT}" << 'PYEOF'
+        import json
+        import sys
+
+        sbom_path = sys.argv[1]
+        with open(sbom_path, "r", encoding="utf-8") as f:
+            sbom = json.load(f)
+        comps = sbom.get("components", [])
+        if not isinstance(comps, list) or len(comps) < 1:
+            sys.stderr.write(f"::error::SBOM '{sbom_path}' contains 0 components (fail-closed).\n")
+            sys.exit(1)
+        print(f"SBOM verified: {len(comps)} component(s) present.")
+        PYEOF
+
+    - name: Download & SHA-256 Verify Pinned dnscrypt-proxy Binary
+      shell: bash
+      env:
+        DNSCRYPT_STAGE: ${{ steps.build_bundle.outputs.dnscrypt_stage }}
+      run: |
+        set -euo pipefail
+        # shellcheck source=lib/constants.sh
+        source lib/constants.sh
+        tarball="dnscrypt-proxy-linux_x86_64-${DNSCRYPT_UPSTREAM_VERSION}.tar.gz"
+        url="https://github.com/DNSCrypt/dnscrypt-proxy/releases/download/${DNSCRYPT_UPSTREAM_VERSION}/${tarball}"
+        tmp_tar="$(mktemp -p "${DNSCRYPT_STAGE}" dnscrypt.XXXXXX.tar.gz)"
+        curl --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 60 -fsSL "${url}" -o "${tmp_tar}"
+        echo "${DNSCRYPT_SHA256_X86_64}  ${tmp_tar}" | sha256sum -c -
+        tar -xzf "${tmp_tar}" -C "${DNSCRYPT_STAGE}"
+        rm -f "${tmp_tar}"
+
+    - name: Scan Verified dnscrypt-proxy Binary with Trivy (CRITICAL/HIGH)
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      with:
+        scan-type: fs
+        scan-ref: ${{ steps.build_bundle.outputs.dnscrypt_stage }}
+        scanners: vuln
+        severity: CRITICAL,HIGH
+        exit-code: "1"
+
+    - name: Check Upstream dnscrypt-proxy Security Advisories (Fail-Closed)
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh-token }}
+      run: .agents/scripts/check-dnscrypt-advisories.sh
+
+    - name: Scan CycloneDX SBOM with Trivy (SARIF Output)
+      if: inputs.sarif-output != ''
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      with:
+        scan-type: sbom
+        scan-ref: ${{ inputs.sbom-output }}
+        severity: CRITICAL,HIGH
+        exit-code: ${{ inputs.fail-on-findings == 'true' && '1' || '0' }}
+        format: sarif
+        output: ${{ inputs.sarif-output }}
+
+    - name: Scan CycloneDX SBOM with Trivy (Pre-Publish Gate)
+      if: inputs.sarif-output == ''
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      with:
+        scan-type: sbom
+        scan-ref: ${{ inputs.sbom-output }}
+        severity: CRITICAL,HIGH
+        exit-code: ${{ inputs.fail-on-findings == 'true' && '1' || '0' }}
+
+    - name: Cleanup Temporary Staging Directories
+      if: always()
+      shell: bash
+      env:
+        BUNDLE_STAGE: ${{ steps.build_bundle.outputs.bundle_stage }}
+        DNSCRYPT_STAGE: ${{ steps.build_bundle.outputs.dnscrypt_stage }}
+      run: |
+        for d in "${BUNDLE_STAGE}" "${DNSCRYPT_STAGE}"; do
+          if [[ -n "${d}" && "${d}" == "${RUNNER_TEMP:-/tmp}/"* ]]; then
+            rm -rf "${d}"
+          fi
+        done
