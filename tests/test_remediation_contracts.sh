@@ -641,8 +641,10 @@ PYEOF
 
     local head_sha=""
     head_sha="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
-    "${script}" --sbom "${sbom1}" --version "2.2.3" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
-    "${script}" --sbom "${sbom2}" --version "2.2.3" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
+    local repo_ver=""
+    repo_ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+    "${script}" --sbom "${sbom1}" --version "${repo_ver}" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
+    "${script}" --sbom "${sbom2}" --version "${repo_ver}" --archive "${archive}" --commit "${head_sha}" --repo "winvai-group/my-server"
 
     if cmp -s "${sbom1}" "${sbom2}"; then
         log_test_pass "enrich-sbom.sh output is bit-for-bit reproducible across runs"
@@ -870,10 +872,12 @@ test_pr2_supply_chain_and_composite_action() {
   "components": []
 }
 EOF
+    local repo_ver=""
+    repo_ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
     local rc=0
     "${REPO_ROOT}/.agents/scripts/enrich-sbom.sh" \
         --sbom "${sbom_file}" \
-        --version "2.5.0" \
+        --version "${repo_ver}" \
         --archive "${archive_file}" \
         --commit HEAD \
         --repo "winvai-group/my-server" > /dev/null 2>&1 || rc=$?
@@ -895,7 +899,7 @@ EOF
     h1="$(sha256sum "${sbom_file}" | awk '{print $1}')"
     "${REPO_ROOT}/.agents/scripts/enrich-sbom.sh" \
         --sbom "${sbom_file}" \
-        --version "2.5.0" \
+        --version "${repo_ver}" \
         --archive "${archive_file}" \
         --commit HEAD \
         --repo "winvai-group/my-server" > /dev/null 2>&1
@@ -1049,6 +1053,18 @@ test_pr4_governance_and_audit_contracts() {
     done
 }
 
+test_no_hardcoded_project_semver_literals() {
+    echo "=== Testing Absence of Hardcoded Project SemVer Literals ==="
+
+    local hits=""
+    hits="$(git -C "${REPO_ROOT}" grep -nE -- '--version[= ]+"?v?[0-9]+\.[0-9]+\.[0-9]+' tests/ .agents/ .github/ 2> /dev/null || true)"
+    if [[ -n "${hits}" ]]; then
+        log_test_fail "No hardcoded --version X.Y.Z literals in tests/, .agents/, or .github/" "${hits}"
+    else
+        log_test_pass "No hardcoded --version X.Y.Z literals in tests/, .agents/, or .github/"
+    fi
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -1067,6 +1083,7 @@ main() {
     test_pr2_supply_chain_and_composite_action
     test_pr3_deploy_bundle_hardening
     test_pr4_governance_and_audit_contracts
+    test_no_hardcoded_project_semver_literals
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

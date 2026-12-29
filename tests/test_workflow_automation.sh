@@ -266,18 +266,18 @@ PYEOF
     git -C "${git_sandbox}" config user.email "test@example.com"
     git -C "${git_sandbox}" config commit.gpgSign false
     git -C "${git_sandbox}" config tag.gpgSign false
-    echo "2.0.0" > "${git_sandbox}/VERSION"
+    echo "0.1.0" > "${git_sandbox}/VERSION"
     cat << 'EOF' > "${git_sandbox}/CHANGELOG.md"
 # Changelog
 
-## [2.0.0] - 2026-11-30
+## [0.1.0] - 2026-11-30
 
 ### Summary
-- Initial v2.0.0 release.
+- Initial synthetic release.
 EOF
     git -C "${git_sandbox}" add VERSION CHANGELOG.md
     git -C "${git_sandbox}" commit -m "chore: initial release" > /dev/null 2>&1
-    git -C "${git_sandbox}" tag -a "v2.0.0" -m "Release v2.0.0"
+    git -C "${git_sandbox}" tag -a "v0.1.0" -m "Release v0.1.0"
 
     echo "a" > "${git_sandbox}/f1.txt" && git -C "${git_sandbox}" add f1.txt && git -C "${git_sandbox}" commit -m "feat(ssh): add repeat profile" > /dev/null 2>&1
     echo "b" > "${git_sandbox}/f2.txt" && git -C "${git_sandbox}" add f2.txt && git -C "${git_sandbox}" commit -m 'fix(regex): escape \1 backreference cleanly' > /dev/null 2>&1
@@ -287,7 +287,7 @@ EOF
     rc=0
     out="$(RELEASE_REPO_ROOT="${git_sandbox}" "${rel_script}" --bump minor 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "release-version.sh --bump minor succeeds in synthetic git repo"
-    assert_equals "2.1.0" "$(tr -d '[:space:]' < "${git_sandbox}/VERSION")" "release-version.sh --bump minor updates VERSION to 2.1.0"
+    assert_equals "0.2.0" "$(tr -d '[:space:]' < "${git_sandbox}/VERSION")" "release-version.sh --bump minor updates VERSION to 0.2.0"
     local cl_content
     cl_content="$(< "${git_sandbox}/CHANGELOG.md")"
     assert_match '### Features' "${cl_content}" "CHANGELOG.md groups feat commits under Features"
@@ -330,53 +330,53 @@ test_dual_branch_release_automation() {
     git -C "${sandbox}" config user.email "test@example.com"
     git -C "${sandbox}" config commit.gpgSign false
     git -C "${sandbox}" config tag.gpgSign false
-    echo "2.2.2" > "${sandbox}/VERSION"
+    echo "0.5.0" > "${sandbox}/VERSION"
     cat << 'EOF' > "${sandbox}/CHANGELOG.md"
 # Changelog
 
-## [2.2.2] - 2026-12-01
+## [0.5.0] - 2026-12-01
 
 ### Summary
-- Release 2.2.2.
+- Release 0.5.0.
 EOF
     git -C "${sandbox}" add VERSION CHANGELOG.md
     git -C "${sandbox}" commit -m "chore: base" > /dev/null 2>&1
     git -C "${sandbox}" branch main
 
-    # Historical commit released in v2.2.3 via Merge Commit on main (NOT ancestor of develop)
+    # Historical commit released in v0.5.1 via Merge Commit on main (NOT ancestor of develop)
     echo "old" > "${sandbox}/old.txt"
     git -C "${sandbox}" add old.txt
-    git -C "${sandbox}" commit -m "fix(old): already released in v2.2.3" > /dev/null 2>&1
+    git -C "${sandbox}" commit -m "fix(old): already released in v0.5.1" > /dev/null 2>&1
     local dev_before_merge
     dev_before_merge="$(git -C "${sandbox}" rev-parse HEAD)"
 
     git -C "${sandbox}" checkout main > /dev/null 2>&1
-    git -C "${sandbox}" merge --no-ff -m "Merge develop for v2.2.3" develop > /dev/null 2>&1
-    git -C "${sandbox}" tag -a "v2.2.3" -m "Release v2.2.3"
+    git -C "${sandbox}" merge --no-ff -m "Merge develop for v0.5.1" develop > /dev/null 2>&1
+    git -C "${sandbox}" tag -a "v0.5.1" -m "Release v0.5.1"
 
-    # Continue on develop with one new commit (v2.2.3 is NOT an ancestor of develop)
+    # Continue on develop with one new commit (v0.5.1 is NOT an ancestor of develop)
     git -C "${sandbox}" checkout develop > /dev/null 2>&1
     echo "new" > "${sandbox}/new.txt"
     git -C "${sandbox}" add new.txt
-    git -C "${sandbox}" commit -m "fix(ci): new change after v2.2.3" > /dev/null 2>&1
+    git -C "${sandbox}" commit -m "fix(ci): new change after v0.5.1" > /dev/null 2>&1
 
     # Verify --print-next does not mutate VERSION
     rc=0
     out="$(RELEASE_REPO_ROOT="${sandbox}" "${rel_script}" --print-next patch 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "release-version.sh --print-next patch exits 0"
-    assert_equals "2.2.3" "${out}" "release-version.sh --print-next patch computes next version"
-    assert_equals "2.2.2" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "--print-next leaves VERSION untouched"
+    assert_equals "0.5.1" "${out}" "release-version.sh --print-next patch computes next version"
+    assert_equals "0.5.0" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "--print-next leaves VERSION untouched"
 
-    # Bump on chore/release-v2.2.4 from develop (set VERSION=2.2.3 first to simulate v2.2.3 release prep)
-    git -C "${sandbox}" checkout -b chore/release-v2.2.4 > /dev/null 2>&1
-    echo "2.2.3" > "${sandbox}/VERSION"
+    # Bump on chore/release-v0.5.2 from develop (set VERSION=0.5.1 first to simulate v0.5.1 release prep)
+    git -C "${sandbox}" checkout -b chore/release-v0.5.2 > /dev/null 2>&1
+    echo "0.5.1" > "${sandbox}/VERSION"
     git -C "${sandbox}" add VERSION
-    git -C "${sandbox}" commit -m "chore(release): sync 2.2.3" > /dev/null 2>&1
+    git -C "${sandbox}" commit -m "chore(release): sync 0.5.1" > /dev/null 2>&1
 
     rc=0
     out="$(RELEASE_REPO_ROOT="${sandbox}" RELEASE_SKIP_FETCH_TAGS=true "${rel_script}" --bump patch 2>&1)" || rc=$?
-    assert_equals "0" "${rc}" "release-version.sh --bump patch succeeds on chore/release-v2.2.4"
-    assert_equals "2.2.4" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "VERSION bumped to 2.2.4 on chore/release-v2.2.4"
+    assert_equals "0" "${rc}" "release-version.sh --bump patch succeeds on chore/release-v0.5.2"
+    assert_equals "0.5.2" "$(tr -d '[:space:]' < "${sandbox}/VERSION")" "VERSION bumped to 0.5.2 on chore/release-v0.5.2"
     local section
     section="$(
         python3 - "${sandbox}/CHANGELOG.md" << 'PYEOF'
@@ -384,32 +384,32 @@ import re
 import sys
 
 txt = open(sys.argv[1], encoding="utf-8").read()
-m = re.search(r"## \[2\.2\.4\][^\n]*\n(.*?)(?=\n## |\Z)", txt, re.DOTALL)
+m = re.search(r"## \[0\.5\.2\][^\n]*\n(.*?)(?=\n## |\Z)", txt, re.DOTALL)
 print(m.group(1).strip() if m else "")
 PYEOF
     )"
-    assert_match 'fix\(ci\): new change after v2\.2\.3' "${section}" "CHANGELOG [2.2.4] includes new commit after non-ancestor v2.2.3"
-    if grep -q "already released in v2.2.3" <<< "${section}"; then
-        log_test_fail "CHANGELOG [2.2.4] excludes commits already released in v2.2.3" "Found stale pre-v2.2.3 commit"
+    assert_match 'fix\(ci\): new change after v0\.5\.1' "${section}" "CHANGELOG [0.5.2] includes new commit after non-ancestor v0.5.1"
+    if grep -q "already released in v0.5.1" <<< "${section}"; then
+        log_test_fail "CHANGELOG [0.5.2] excludes commits already released in v0.5.1" "Found stale pre-v0.5.1 commit"
     else
-        log_test_pass "CHANGELOG [2.2.4] excludes commits already released in v2.2.3"
+        log_test_pass "CHANGELOG [0.5.2] excludes commits already released in v0.5.1"
     fi
 
-    # Verify branch collision guard fails closed on existing local chore/release-v2.2.4 while leaving develop intact
+    # Verify branch collision guard fails closed on existing local chore/release-v0.5.2 while leaving develop intact
     git -C "${sandbox}" checkout develop > /dev/null 2>&1
     local dev_before_guard
     dev_before_guard="$(git -C "${sandbox}" rev-parse develop)"
     rc=0
     out="$(
         bash -c 'source "$1"; source "$2"; assert_release_branch_absent "$3" "$4"' \
-            _ "${common_lib}" "${wf_lib}" "${sandbox}" "chore/release-v2.2.4" 2>&1
+            _ "${common_lib}" "${wf_lib}" "${sandbox}" "chore/release-v0.5.2" 2>&1
     )" || rc=$?
     assert_equals "1" "${rc}" "assert_release_branch_absent fails closed when local branch exists"
     assert_match "already exists locally" "${out}" "assert_release_branch_absent prints actionable remediation"
     assert_equals "${dev_before_guard}" "$(git -C "${sandbox}" rev-parse develop)" "local develop stays untouched on branch collision"
 
     # Verify promote-main fails closed on non-develop branch
-    git -C "${sandbox}" checkout chore/release-v2.2.4 > /dev/null 2>&1
+    git -C "${sandbox}" checkout chore/release-v0.5.2 > /dev/null 2>&1
     rc=0
     out="$(
         bash -c 'source "$1"; source "$2"; execute_promote_main_flow "$3" "$4" "false"' \
