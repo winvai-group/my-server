@@ -1060,11 +1060,11 @@ test_pr4_governance_and_audit_contracts() {
         assert_match "${fn}\(\)" "${gov_txt}" "apply-governance.sh defines ${fn}()"
     done
 
-    # Unused aquasecurity/setup-trivy@* must not appear in allowlist
-    if grep -qF 'setup-trivy' "${gov_sh}"; then
-        log_test_fail "apply-governance.sh removes unused aquasecurity/setup-trivy@* allowlist entry" "Found setup-trivy"
+    # aquasecurity/setup-trivy@* is required transitively by aquasecurity/trivy-action (v0.36.0)
+    if grep -qF '"aquasecurity/setup-trivy@*"' "${gov_sh}"; then
+        log_test_pass "apply-governance.sh allows transitive aquasecurity/setup-trivy@* for trivy-action"
     else
-        log_test_pass "apply-governance.sh removes unused aquasecurity/setup-trivy@* allowlist entry"
+        log_test_fail "apply-governance.sh allows transitive aquasecurity/setup-trivy@* for trivy-action" "Missing setup-trivy allowlist entry"
     fi
 
     # audit-github.sh checks governance/, codeql.yml, upstream-pins-check.yml, composite action, and .asc keys
