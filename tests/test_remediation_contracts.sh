@@ -512,28 +512,8 @@ test_release_workflow_gpg_tag_verification() {
     fi
 }
 
-test_configure_branch_protection_solo_flag() {
-    echo "=== Testing configure-branch-protection.sh Strict Default & --solo-maintainer ==="
-    local out=""
-    local rc=0
-
-    # Strict corporate default: 1 approval, CODEOWNERS required, enforce_admins=true
-    out="$("${REPO_ROOT}/.agents/scripts/configure-branch-protection.sh" --repo example/repo --dry-run 2>&1)" || rc=$?
-    assert_equals "0" "${rc}" "configure-branch-protection.sh --dry-run exits 0"
-    assert_match '"required_approving_review_count": 1' "${out}" "default branch protection requires 1 approval"
-    assert_match '"require_code_owner_reviews": true' "${out}" "default branch protection requires CODEOWNERS review"
-    assert_match '"enforce_admins": true' "${out}" "default branch protection enforces admins"
-
-    # Explicit solo-maintainer exception: 0 approvals, CODEOWNERS off, enforce_admins STILL true
-    rc=0
-    out="$("${REPO_ROOT}/.agents/scripts/configure-branch-protection.sh" --repo example/repo --solo-maintainer --dry-run 2>&1)" || rc=$?
-    assert_equals "0" "${rc}" "configure-branch-protection.sh --solo-maintainer --dry-run exits 0"
-    assert_match '"required_approving_review_count": 0' "${out}" "--solo-maintainer sets required approvals to 0"
-    assert_match '"require_code_owner_reviews": false' "${out}" "--solo-maintainer disables CODEOWNERS requirement"
-    assert_match '"enforce_admins": true' "${out}" "--solo-maintainer keeps enforce_admins=true"
-    assert_match "Solo-maintainer exception enabled" "${out}" "--solo-maintainer logs explicit warning"
-
-    # Quote-aware splitter in pre-tool-check.sh must allow '|' inside quotes
+test_pre_tool_hook_quote_aware_pipe() {
+    echo "=== Testing pre-tool-check.sh Quote-Aware Pipe Handling ==="
     local hook_out=""
     hook_out="$(printf '%s' '{"toolCall":{"name":"run_command","args":{"CommandLine":"git grep -n \"foo|bar\" README.md"}}}' | "${REPO_ROOT}/.agents/hooks/pre-tool-check.sh")"
     assert_match '"decision": "allow"' "${hook_out}" "pre-tool-check.sh allows pipe character inside quotes"
@@ -680,17 +660,9 @@ test_enterprise_remediation_contracts() {
     local out=""
     local sandbox=""
 
-    # WP-2: team mode validation & release wait_timer == 15
+    # WP-2: release wait_timer == 15 & team mode dry-run (without staging environment)
     assert_equals "15" "$(jq -r '.wait_timer' "${REPO_ROOT}/governance/environment-release.json")" \
         "governance/environment-release.json sets wait_timer=15"
-    rc=0
-    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111" > /dev/null 2>&1 || rc=$?
-    assert_equals "2" "${rc}" "apply-governance.sh --mode team rejects single reviewer ID"
-    rc=0
-    "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,111" > /dev/null 2>&1 || rc=$?
-    assert_equals "2" "${rc}" "apply-governance.sh --mode team rejects duplicate reviewer IDs"
-
-    # Hermetic mock gh for dry-run team-mode & secret_scanning checks (containers lack gh binary)
     sandbox="$(create_test_sandbox)"
     cat << 'EOF' > "${sandbox}/gh"
 #!/bin/bash
@@ -706,8 +678,8 @@ exit 0
 EOF
     chmod +x "${sandbox}/gh"
     rc=0
-    PATH="${sandbox}:${PATH}" "${REPO_ROOT}/governance/apply-governance.sh" --mode team --reviewer-ids "111,222" --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "apply-governance.sh --mode team accepts 2 distinct reviewer IDs (dry-run)"
+    PATH="${sandbox}:${PATH}" "${REPO_ROOT}/governance/apply-governance.sh" --mode team --owner "example-owner" --repo "example-repo" > /dev/null 2>&1 || rc=$?
+    assert_equals "0" "${rc}" "apply-governance.sh --mode team succeeds (dry-run)"
     cleanup_test_sandbox "${sandbox}"
 
     # WP-8: no trap RETURN in apply-governance.sh; fail-closed on secret_scanning: disabled
@@ -745,21 +717,19 @@ EOF
     assert_match 'git worktree add --detach' "$(< "${rel_wf}")" "release.yml runs gatekeeper-main.sh from origin/main worktree (WP-7)"
     assert_match 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6' "$(< "${rel_wf}")" "release.yml attests CycloneDX SBOM via actions/attest (WP-5)"
 
-    # WP-6 & PR-B (WP-05): staging-verify.yml umask 077, pubkey validation & strict key-only / sudo_nopasswd enforcement
-    local stg_wf="${REPO_ROOT}/.github/workflows/staging-verify.yml"
-    local stg_body=""
-    stg_body="$(< "${stg_wf}")"
-    assert_match 'umask 077' "${stg_body}" "staging-verify.yml writes SSH files atomically with umask 077 (WP-6)"
-    assert_match 'ssh-keygen -l -f -' "${stg_body}" "staging-verify.yml validates STAGING_ADMIN_PUBKEY format (WP-6)"
-    assert_match 'STAGING_SSH_PRIVATE_KEY' "${stg_body}" "staging-verify.yml requires STAGING_SSH_PRIVATE_KEY (PR-B)"
-    assert_match 'STAGING_SSH_USER.*== "root"' "${stg_body}" "staging-verify.yml rejects root STAGING_SSH_USER (PR-B)"
-    assert_match 'AUTH_METHOD.*!= "key"' "${stg_body}" "staging-verify.yml enforces strictly key auth (PR-B)"
-    assert_match 'PRIV_ESC.*!= "sudo_nopasswd"' "${stg_body}" "staging-verify.yml enforces strictly sudo_nopasswd (PR-B)"
-    if grep -qE 'STAGING_INITIAL_PASSWORD|STAGING_SUDO_PASSWORD|INITIAL_PASSWORD|SUDO_PASSWORD' "${stg_wf}"; then
-        log_test_fail "staging-verify.yml forbids all password secrets and config keys (PR-B)" "Found forbidden password reference"
-    else
-        log_test_pass "staging-verify.yml forbids all password secrets and config keys (PR-B)"
-    fi
+    # Decommissioned staging-verify.yml & legacy scripts must stay removed
+    for gone in \
+        ".github/workflows/staging-verify.yml" \
+        "governance/environment-staging.json" \
+        "governance/environment-staging.team.json" \
+        ".agents/scripts/bootstrap-github.sh" \
+        ".agents/scripts/configure-branch-protection.sh"; do
+        if [[ -e "${REPO_ROOT}/${gone}" ]]; then
+            log_test_fail "Decommissioned file removed: ${gone}" "File still exists"
+        else
+            log_test_pass "Decommissioned file removed: ${gone}"
+        fi
+    done
 
     # WP-1: sign-matrix-state.sh refuses CI / GITHUB_ACTIONS=true
     rc=0
@@ -1047,14 +1017,16 @@ test_pr4_governance_and_audit_contracts() {
 
     local gov_txt=""
     gov_txt="$(cat "${gov_sh}")"
-    for fn in verify_repo_security_toggles verify_actions_policies verify_staging_environment verify_rulesets_active check_unexpected_env_policies; do
+    for fn in verify_repo_security_toggles verify_actions_policies verify_release_environment verify_rulesets_active check_unexpected_env_policies; do
         assert_match "${fn}\(\)" "${gov_txt}" "apply-governance.sh defines ${fn}()"
     done
 
-    # Solo mode accepts exactly 1 numeric reviewer ID and rejects 2 IDs
-    rc=0
-    "${gov_sh}" --mode solo --reviewer-ids "123,456" > /dev/null 2>&1 || rc=$?
-    assert_equals "2" "${rc}" "apply-governance.sh --mode solo rejects multiple reviewer IDs"
+    # Unused aquasecurity/setup-trivy@* must not appear in allowlist
+    if grep -qF 'setup-trivy' "${gov_sh}"; then
+        log_test_fail "apply-governance.sh removes unused aquasecurity/setup-trivy@* allowlist entry" "Found setup-trivy"
+    else
+        log_test_pass "apply-governance.sh removes unused aquasecurity/setup-trivy@* allowlist entry"
+    fi
 
     # audit-github.sh checks governance/, codeql.yml, upstream-pins-check.yml, composite action, and .asc keys
     local audit_txt=""
@@ -1086,7 +1058,7 @@ main() {
     test_version_and_doc_contracts
     test_release_workflow_latest_ci_check
     test_release_workflow_gpg_tag_verification
-    test_configure_branch_protection_solo_flag
+    test_pre_tool_hook_quote_aware_pipe
     test_gitleaks_default_rules_enabled
     test_apply_governance_fail_closed
     test_enrich_sbom_reproducible_and_clean

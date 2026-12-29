@@ -32,7 +32,6 @@ REQUIRED_FILES=(
     ".github/workflows/ci.yml"
     ".github/workflows/codeql.yml"
     ".github/workflows/release.yml"
-    ".github/workflows/staging-verify.yml"
     ".github/workflows/upstream-pins-check.yml"
     ".github/actions/build-and-scan-sbom/action.yml"
     ".github/release-gpg-pubkey.asc"
@@ -45,7 +44,6 @@ REQUIRED_FILES=(
     "governance/ruleset-develop.json"
     "governance/ruleset-tags.json"
     "governance/environment-release.json"
-    "governance/environment-staging.json"
     "governance/deployment-policy-release-tags.json"
     "docs/adr/README.md"
 )
