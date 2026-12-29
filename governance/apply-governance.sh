@@ -2,8 +2,8 @@
 # ==============================================================================
 # governance/apply-governance.sh
 # Purpose: Idempotently apply GitHub repository settings, security controls,
-#          immutable releases, Actions permissions, Rulesets, and Environments
-#          (release & staging) for a solo-maintainer public repository on the
+#          immutable releases, Actions permissions, Rulesets, and the release
+#          Environment for a solo-maintainer public repository on the
 #          GitHub Free plan.
 # Safety:  DRY-RUN by default. Pass --apply to execute mutating gh api calls.
 # ==============================================================================
@@ -13,10 +13,23 @@ APPLY=0
 REMOVE_CLASSIC=0
 PRUNE_ENV_POLICIES=0
 MODE="solo"
-REVIEWER_IDS=""
 OWNER="winvai-group"
 REPO="my-server"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+TEMP_FILES=()
+readonly DRY_RUN_ERR_PREVIEW_LEN=120
+
+cleanup_temp_files() {
+    local rc=$?
+    local f=""
+    for f in "${TEMP_FILES[@]:-}"; do
+        if [[ -n "${f}" && -e "${f}" ]]; then
+            rm -f "${f}"
+        fi
+    done
+    return "${rc}"
+}
+trap cleanup_temp_files EXIT
 
 if [[ -f "${SCRIPT_DIR}/../.agents/scripts/lib/common.sh" ]]; then
     # shellcheck source=.agents/scripts/lib/common.sh
@@ -26,13 +39,12 @@ fi
 
 usage() {
     cat >&2 << EOF
-Usage: ${0##*/} [--apply] [--mode solo|team] [--reviewer-ids ID1,ID2] [--prune-env-policies] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
+Usage: ${0##*/} [--apply] [--mode solo|team] [--prune-env-policies] [--remove-classic-protection] [--owner OWNER] [--repo REPO]
 
 Options:
   --apply                       Execute mutating API calls (default: dry-run preview)
   --mode <solo|team>            Governance profile (default: solo)
-  --reviewer-ids <id1,id2,...>  Comma-separated distinct numeric reviewer User IDs (required >= 2 for --mode team; optional single ID for --mode solo)
-  --prune-env-policies          Delete unexpected deployment branch/tag policies on release/staging (default: fail closed under --apply)
+  --prune-env-policies          Delete unexpected deployment branch/tag policies on release (default: fail closed under --apply)
   --remove-classic-protection   Remove redundant classic branch protection on main/develop
                                 after confirming rulesets are active
   --owner OWNER                 GitHub user or org login (default: ${OWNER})
@@ -51,11 +63,6 @@ while [[ $# -gt 0 ]]; do
         --mode)
             [[ $# -ge 2 ]] || usage 2
             MODE="$2"
-            shift 2
-            ;;
-        --reviewer-ids)
-            [[ $# -ge 2 ]] || usage 2
-            REVIEWER_IDS="$2"
             shift 2
             ;;
         --prune-env-policies)
@@ -89,40 +96,6 @@ done
 if [[ "${MODE}" != "solo" && "${MODE}" != "team" ]]; then
     printf 'ERROR: Invalid --mode (%s); expected solo or team.\n' "${MODE}" >&2
     exit 2
-fi
-
-SOLO_REVIEWER_JSON=""
-if [[ "${MODE}" == "solo" && -n "${REVIEWER_IDS}" ]]; then
-    SOLO_REVIEWER_JSON="$(
-        printf '%s' "${REVIEWER_IDS}" | jq -R -c '
-            split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) |
-            if any(test("^[0-9]+$") | not) then error("non-numeric reviewer ID") else . end |
-            if length != 1 then error("solo mode accepts exactly 1 reviewer ID") else . end |
-            map({type: "User", id: (tonumber)})
-        ' 2>&1
-    )" || {
-        printf 'ERROR: Invalid --reviewer-ids for --mode solo: %s (expected exactly 1 numeric User ID).\n' "${REVIEWER_IDS}" >&2
-        exit 2
-    }
-fi
-
-TEAM_REVIEWERS_JSON="[]"
-if [[ "${MODE}" == "team" ]]; then
-    if [[ -z "${REVIEWER_IDS}" ]]; then
-        printf 'ERROR: --mode team requires --reviewer-ids with at least 2 distinct numeric User IDs.\n' >&2
-        exit 2
-    fi
-    TEAM_REVIEWERS_JSON="$(
-        printf '%s' "${REVIEWER_IDS}" | jq -R -c '
-            split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) |
-            if any(test("^[0-9]+$") | not) then error("non-numeric reviewer ID") else . end |
-            if (length < 2) or ((unique | length) != length) then error("need >= 2 distinct reviewer IDs") else . end |
-            map({type: "User", id: (tonumber)})
-        ' 2>&1
-    )" || {
-        printf 'ERROR: Invalid --reviewer-ids for --mode team: %s (must be >= 2 distinct numeric User IDs).\n' "${REVIEWER_IDS}" >&2
-        exit 2
-    }
 fi
 
 if [[ ! "${OWNER}" =~ ^[A-Za-z0-9._-]+$ ]] || [[ ! "${REPO}" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -165,8 +138,10 @@ fetch_json_or_warn() {
     local out=""
     local err=""
     local err_file=""
+    local err_preview=""
     local rc=0
     err_file="$(mktemp)"
+    TEMP_FILES+=("${err_file}")
     if out="$(gh api "$@" "${endpoint}" 2> "${err_file}")"; then
         rm -f "${err_file}"
         printf '%s' "${out}"
@@ -179,7 +154,10 @@ fetch_json_or_warn() {
             printf 'ERROR: gh api %s failed (rc=%s): %s\n' "${endpoint}" "${rc}" "${err}" >&2
             return "${rc}"
         fi
-        printf 'WARN: [DRY-RUN] Unable to query %s (rc=%s); assuming create preview.\n' "${endpoint}" "${rc}" >&2
+        err_preview="${err//$'\n'/ }"
+        err_preview="${err_preview:0:${DRY_RUN_ERR_PREVIEW_LEN}}"
+        printf 'WARN: [DRY-RUN] Unable to query %s (rc=%s%s); assuming create preview.\n' \
+            "${endpoint}" "${rc}" "${err_preview:+: ${err_preview}}" >&2
         return 1
     fi
 }
@@ -331,6 +309,7 @@ apply_actions_policies() {
 }
 JSONEOF
     )"
+    # Note: aquasecurity/setup-trivy@* is required as a transitive dependency of aquasecurity/trivy-action.
     local selected_payload
     selected_payload="$(
         cat << 'JSONEOF'
@@ -405,6 +384,7 @@ verify_repo_security_toggles() {
     local imm_err=""
     local imm_rc=0
     imm_err="$(mktemp)"
+    TEMP_FILES+=("${imm_err}")
     if imm_json="$(gh api "repos/${OWNER}/${REPO}/immutable-releases" 2> "${imm_err}")"; then
         rm -f "${imm_err}"
         local imm_enabled
@@ -481,34 +461,6 @@ verify_actions_policies() {
         fi
     elif [[ "${APPLY}" -eq 1 ]]; then
         exit 1
-    fi
-}
-
-verify_staging_environment() {
-    printf '==> Verifying GitHub Environment "staging" reviewers, prevent_self_review & branch policy\n'
-    local env_json=""
-    if ! env_json="$(fetch_json_or_warn "repos/${OWNER}/${REPO}/environments/staging")"; then
-        [[ "${APPLY}" -eq 0 ]] || exit 1
-        return 0
-    fi
-    local custom_pol prevent_self rev_count
-    custom_pol="$(printf '%s' "${env_json}" | jq -r '.deployment_branch_policy.custom_branch_policies // false')"
-    prevent_self="$(printf '%s' "${env_json}" | jq -r '([.protection_rules[]? | select(.type == "required_reviewers") | .prevent_self_review][0]) // false')"
-    rev_count="$(printf '%s' "${env_json}" | jq -r '([.protection_rules[]? | select(.type == "required_reviewers") | (.reviewers | length)][0]) // 0')"
-    local expected_prevent="false"
-    local min_reviewers=1
-    if [[ "${MODE}" == "team" ]]; then
-        expected_prevent="true"
-        min_reviewers=2
-    fi
-    if [[ "${custom_pol}" != "true" || "${prevent_self}" != "${expected_prevent}" || "${rev_count}" -lt "${min_reviewers}" ]]; then
-        if [[ "${APPLY}" -eq 1 ]]; then
-            printf 'ERROR: Environment "staging" drift (custom_branch_policies=%s, prevent_self_review=%s expected %s, reviewers=%s min %s).\n' \
-                "${custom_pol}" "${prevent_self}" "${expected_prevent}" "${rev_count}" "${min_reviewers}" >&2
-            exit 1
-        fi
-        printf 'WARN: [DRY-RUN] Environment "staging" differs (custom_branch_policies=%s, prevent_self_review=%s expected %s, reviewers=%s min %s).\n' \
-            "${custom_pol}" "${prevent_self}" "${expected_prevent}" "${rev_count}" "${min_reviewers}" >&2
     fi
 }
 
@@ -611,46 +563,6 @@ apply_release_environment() {
     check_unexpected_env_policies "${env_name}" "${policy_type}:${policy_name}"
 }
 
-apply_staging_environment() {
-    local env_name="staging"
-    local env_file="${SCRIPT_DIR}/environment-staging.json"
-    if [[ "${MODE}" == "team" ]]; then
-        env_file="${SCRIPT_DIR}/environment-staging.team.json"
-        local team_payload
-        team_payload="$(jq --argjson revs "${TEAM_REVIEWERS_JSON}" '.reviewers = $revs' "${env_file}")"
-        printf '==> Ensuring GitHub Environment "%s" (team mode: prevent_self_review=true, %s reviewers)\n' \
-            "${env_name}" "$(printf '%s' "${TEAM_REVIEWERS_JSON}" | jq 'length')"
-        run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${team_payload}"
-    elif [[ -n "${SOLO_REVIEWER_JSON}" ]]; then
-        local solo_payload
-        solo_payload="$(jq --argjson revs "${SOLO_REVIEWER_JSON}" '.reviewers = $revs' "${env_file}")"
-        printf '==> Ensuring GitHub Environment "%s" (solo mode: explicit reviewer ID)\n' "${env_name}"
-        run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${solo_payload}"
-    elif [[ "${OWNER}" != "winvai-group" ]]; then
-        local owner_id=""
-        if owner_id="$(gh api "users/${OWNER}" --jq '.id // empty' 2> /dev/null)" && [[ "${owner_id}" =~ ^[0-9]+$ ]]; then
-            local dyn_revs
-            dyn_revs="$(jq -nc --argjson id "${owner_id}" '[{type: "User", id: $id}]')"
-            local dyn_payload
-            dyn_payload="$(jq --argjson revs "${dyn_revs}" '.reviewers = $revs' "${env_file}")"
-            printf '==> Ensuring GitHub Environment "%s" (solo mode: resolved owner %s id=%s)\n' "${env_name}" "${OWNER}" "${owner_id}"
-            run_api_json PUT "repos/${OWNER}/${REPO}/environments/${env_name}" "${dyn_payload}"
-        elif [[ "${APPLY}" -eq 1 ]]; then
-            printf 'ERROR: Unable to resolve numeric user ID for --owner %s; pass --reviewer-ids <id>.\n' "${OWNER}" >&2
-            exit 1
-        else
-            printf 'WARN: [DRY-RUN] Unable to resolve numeric user ID for --owner %s; previewing template.\n' "${OWNER}" >&2
-            run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
-        fi
-    else
-        printf '==> Ensuring GitHub Environment "%s" (required reviewer, develop/main branch policies)\n' "${env_name}"
-        run_api -X PUT "repos/${OWNER}/${REPO}/environments/${env_name}" --input "${env_file}"
-    fi
-    ensure_env_policy "${env_name}" "develop" "branch"
-    ensure_env_policy "${env_name}" "main" "branch"
-    check_unexpected_env_policies "${env_name}" "branch:develop" "branch:main"
-}
-
 DEVELOP_RULESET="${SCRIPT_DIR}/ruleset-develop.json"
 MAIN_RULESET="${SCRIPT_DIR}/ruleset-main.json"
 if [[ "${MODE}" == "team" ]]; then
@@ -672,8 +584,6 @@ apply_ruleset "${MAIN_RULESET}"
 verify_rulesets_active
 apply_release_environment
 verify_release_environment
-apply_staging_environment
-verify_staging_environment
 
 if [[ "${REMOVE_CLASSIC}" -eq 1 ]]; then
     if [[ "${APPLY}" -eq 0 ]]; then

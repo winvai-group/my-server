@@ -148,6 +148,11 @@ jobs:
             fi
           done
 
+      - name: Check Upstream dnscrypt-proxy Security Advisories (Fail-Closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .agents/scripts/check-dnscrypt-advisories.sh
+
       - name: Verify Main Branch Gatekeeper
         run: |
           set -euo pipefail
@@ -205,7 +210,7 @@ jobs:
           canonical-output: ./linux-hardening-setup.tar.gz
           sbom-output: linux-hardening-setup-${{ env.RELEASE_VERSION }}.sbom.cdx.json
           fail-on-findings: "true"
-          gh-token: ${{ github.token }}
+          run-advisory-check: "false"
 
       - name: Record Release Artifact Paths
         run: |
