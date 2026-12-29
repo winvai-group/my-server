@@ -7,6 +7,7 @@
 #          tests/framework.sh so lib/common.sh readonly COLOR_* vars load
 #          directly under kcov without env -i stripping coverage tracing.
 # ==============================================================================
+# shellcheck disable=SC2030,SC2031
 
 set -euo pipefail
 

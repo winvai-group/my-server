@@ -5,6 +5,7 @@
 #          live_probes}.sh using isolated temp sandboxes and fake CLI binaries.
 #          Intentionally avoids 'env -i' so kcov traces every executed line.
 # ==============================================================================
+# shellcheck disable=SC2030,SC2031
 
 set -euo pipefail
 
@@ -223,7 +224,7 @@ SH
     rc=0
     (
         export PATH="${fake_bin}:${old_path}"
-        # shellcheck disable=SC2329 # Invoked dynamically as check_fn callback
+        # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
         check_ok() { return 0; }
         execute_pr_develop_flow "${fake_repo}" "false" "false" "check_ok" > /dev/null 2>&1
     ) || rc=$?
@@ -233,7 +234,7 @@ SH
     rc=0
     (
         export PATH="${fake_bin}:${old_path}"
-        # shellcheck disable=SC2329 # Invoked dynamically as check_fn callback
+        # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
         check_ok() { return 0; }
         FAKE_EXISTING_PR="https://github.com/example-org/example-repo/pull/77" \
             execute_pr_develop_flow "${fake_repo}" "false" "true" "check_ok" > /dev/null 2>&1
@@ -330,7 +331,7 @@ SH
     rc=0
     (
         export PATH="${fake_bin}:${old_path}"
-        # shellcheck disable=SC2329 # Invoked dynamically as check_fn callback
+        # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
         check_ok() { return 0; }
         execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "minor" "--reclone" "true" "check_ok" > /dev/null 2>&1
     ) || rc=$?
