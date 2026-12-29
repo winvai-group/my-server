@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-29
+
+### Features
+- feat(governance): add fail-closed read-back verification, --prune-env-policies & stricter audit-github (PR-4) (#62)
+- feat(runtime): verify rollback SHA-256/NEW cleanup & harden deploy.sh bundle/tmp (PR-3) (#61)
+- feat(supply-chain): add real dnscrypt-proxy CVE/advisory gate & composite SBOM action (PR-2) (#60)
+
+### Fixed
+- fix(tests): remove hardcoded project SemVer literals & add regression guard (#64)
+- fix(cicd): harden main-gatekeeper worktree, upstream pin drift & codeql concurrency (PR-1) (#59)
+
+### Chore & Maintenance
+- chore(ci): enforce key-only non-root sudo_nopasswd in staging-verify.yml (PR-B) (#66)
+
+### Other
+- test(coverage): add CLI/unit tests & raise kcov CI gate to 60% (PR-A) (#65)
+- test(coverage): add deep CLI/config tests (kcov 51.7%), fix validator gaps & update supply-chain docs (PR-5) (#63)
+
 ## [2.4.0] - 2026-12-28
 
 ### Features
