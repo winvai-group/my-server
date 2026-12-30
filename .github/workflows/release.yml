@@ -198,6 +198,11 @@ jobs:
             echo "::error::Tag version (${TAG_VERSION}) does not match VERSION file (${FILE_VERSION})."
             exit 1
           fi
+          if [[ "${TAG_VERSION}" == *-* ]]; then
+            echo "IS_PRERELEASE=true" >> "${GITHUB_ENV}"
+          else
+            echo "IS_PRERELEASE=false" >> "${GITHUB_ENV}"
+          fi
           echo "RELEASE_VERSION=${TAG_VERSION}" >> "${GITHUB_ENV}"
 
       - name: Build & Scan Release Bundle SBOM (+ dnscrypt-proxy CVE & Advisory Gate)
@@ -259,7 +264,7 @@ jobs:
           notes_file = os.environ["NOTES_FILE"]
           with open("CHANGELOG.md", "r", encoding="utf-8") as f:
               content = f.read()
-          pattern = rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)"
+          pattern = rf"##\s+\[?v?{re.escape(ver)}(?:\]|\s|$)[^\n]*\n(.*?)(?=\n##\s+|\Z)"
           match = re.search(pattern, content, re.DOTALL)
           if not match:
               sys.stderr.write(f"ERROR: No release notes section found for {ver} in CHANGELOG.md\n")
@@ -280,7 +285,7 @@ jobs:
             ${{ env.SBOM_FILE }}
             SHA256SUMS
           draft: true
-          prerelease: false
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           fail_on_unmatched_files: true
 
       - name: Promote Verified Draft Release to Published

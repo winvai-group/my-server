@@ -21,5 +21,5 @@ Previously, `run-docker-matrix.sh` and `run-vmware-matrix.sh` verified only a si
 ## Consequences
 
 - **Positive:** Prevents silent regressions across standalone web, co-located Docker/Supabase, and VPN/nftables topologies; eliminates hidden local-only test drift; protects secrets strictly via manifest allowlisting and `pre-tool-check.sh`.
-- **Trade-off:** Full release verification increases sequential VMware wall-clock time to 8 clean-baseline cycles (measured runtime to be recorded here after the first real `2 × 4` run).
-- **Governance:** `.agents/hooks/pre-tool-check.sh` already enforces write protection on `.agents/knowledge/matrix-profiles.json` (line 63) and read protection on nested `config/profiles/*.conf` (line 76).
+- **Trade-off:** Full release verification increases sequential VMware wall-clock time to 8 clean-baseline cycles (end-to-end `2 × 4` runs complete reliably across both Ubuntu LTS targets; see `.agents/knowledge/os-matrix-state.json` timestamps).
+- **Governance:** `.agents/hooks/pre-tool-check.sh` enforces write protection on `.agents/knowledge/matrix-profiles.json` (line 67) and read protection on nested `config/profiles/*.conf` (line 81).

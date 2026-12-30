@@ -462,7 +462,7 @@ The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci
 
 ### Local Prerequisites & DevSecOps Tooling Installation
 
-All **10** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
+All **10** tools below are mandatory for running `make doctor` and `make check` (fail-closed: missing any required CLI tool aborts with a non-zero exit code). `zizmor` runs additionally in GitHub Actions CI (11th tool, not required locally). Never pipe remote scripts into a shell (`curl | sh`); verify SHA-256 checksums for all release tarballs/binaries.
 
 | # | Tool | Purpose | Ubuntu 24.04 / 26.04 LTS Installation | Verification Command |
 | :-: | :--- | :--- | :--- | :--- |
@@ -488,12 +488,13 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | Command / Script | Purpose & Key Flags |
 | :--- | :--- |
 | `make worktree-new BRANCH=feat/<name>` | `.agents/scripts/dev-workflow.sh worktree-new --branch feat/<name> [--path <dir>] [--dry-run]` — fetches `origin/develop`, creates worktree/branch, installs Git hooks. |
-| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — runs `bash -n`, `shellcheck`, `shfmt`, YAML lint, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check`, and `audit-secrets.sh`. |
+| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — runs `doctor` (10 tools), `bash -n`, `shellcheck`, `audit-inline-python.sh` (`ruff`), `shfmt`, `yamllint`, `actionlint`, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check`, `audit-secrets.sh`, and `trivy` (SBOM + secret scan). |
 | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — rebases onto `origin/develop`, runs `check`, pushes, and opens/updates PR -> `develop`. |
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — safely removes merged clean worktrees and deletes local feature branches. |
-| `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix, creates `chore/release-v<NEW_VER>` from `origin/develop` (fail-closed on collision), commits matrix state + SemVer bump, and opens PR `chore/release-v<NEW_VER> -> develop`. |
+| `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix (or reuses valid signed `8/8` state), verifies `os-matrix-state.json.asc` (exits `2` with signing command if missing/stale), creates `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `.asc` + SemVer bump, and opens PR `chore/release-v<NEW_VER> -> develop`. |
 | `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — validates clean `develop`, `VERSION`, `CHANGELOG.md`, and `gatekeeper-main.sh --branch main --commit HEAD` (no VM/Docker rebuilds), and opens/updates Release PR `develop -> main` (stops for human Merge Commit). |
 | `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--profiles all\|id1,id2] [--profiles-manifest <path>] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 × 4-profile container smoke & unit tests. |
+| `.agents/scripts/run-os-matrix.sh` | `[-t <os_id>] [-p <id>] [-r FAIL\|PENDING] [--tier docker\|real] [--list] [--dry-run]` — manual `FAIL`/`PENDING` status recorder for schema v2 (`PASS` is strictly forbidden; runner-only). |
 | `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (2 OS × 4 profiles = 8 runs, clean-baseline revert before each profile, reboot & live probes enabled by default) or CD deployment. |
 | `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <dir>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (or `make export-profiles`) — exports git-ignored `0600` local `config/profiles/*.conf` files from `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <path> [--dry-run]` (or `make verify-live CD_CONFIG=<path>`) — non-destructive external SSH/forwarding probes + on-host `deploy.sh --verify`. |
@@ -522,16 +523,17 @@ flowchart TD
     end
 
     subgraph ReleasePromotion ["VMware Sequential E2E & Release Promotion"]
-        DEV --> REL_PREP["Release Preparation<br/>1. VMware Ubuntu 24.04 & 26.04 Sequential E2E (1 VM at a time)<br/>2. Bump SemVer: release-version.sh<br/>3. Update CHANGELOG.md & VERSION"]
-        REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
+        DEV --> REL_PREP["Release Preparation<br/>1. 8/8 Docker + 8/8 VMware Sequential E2E (1 VM at a time)<br/>2. Human signs os-matrix-state.json.asc (sign-matrix-state.sh)<br/>3. release-pr: commit state+.asc + VERSION/CHANGELOG -> PR develop"]
+        REL_PREP --> PR2["Release PR develop -> main (Merge Commit by Human)"]
         PR2 --> GATE["Main Branch Gatekeeper<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• code_tree_hash + GPG signature verified"]
         GATE --> MAIN["main Branch<br/>(Production Immutable Source)"]
     end
 
     subgraph Distribution ["Distribution, Releases & CD"]
-        MAIN --> TAG["Annotated Git Tag (vMAJOR.MINOR.PATCH)"]
-        TAG --> GH_REL["GitHub Release + SBOM + SHA256SUMS"]
-        MAIN --> CD["Generic CD: run-cd-deploy.sh --config server.conf"]
+        MAIN --> TAG["Human GPG-Signed Tag (vMAJOR.MINOR.PATCH)<br/>release-version.sh --tag && git push origin vX.Y.Z"]
+        TAG --> WAIT["environment: release<br/>15-min wait_timer"]
+        WAIT --> GH_REL["Immutable GitHub Release + SBOM + SHA256SUMS + Attestations"]
+        MAIN --> CD["Generic CD: make cd CD_CONFIG=server.conf"]
     end
 ```
 
@@ -543,7 +545,8 @@ flowchart TD
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Automated version bumps via `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Automated release workflow (`.github/workflows/release.yml`) triggered on tag `v*.*.*`: validates strict SemVer format before `git fetch --force`, verifies `VERSION` parity, verifies the tag's GPG signature (`VALIDSIG` count == 1) strictly against `origin/main:.github/release-gpg-pubkey.asc` inside an isolated temporary `GNUPGHOME`, executes the fail-closed upstream `dnscrypt-proxy` `security-advisories` check in the read-only `verify-release-eligibility` job (never passing the write-privileged token to the composite action), executes `gatekeeper-main.sh` from a detached `origin/main` worktree, delegates bundle creation, reproducible CycloneDX SBOM enrichment, SHA-256-verified `dnscrypt-proxy` binary vulnerability scanning, and `trivy sbom` pre-publish checks to `.github/actions/build-and-scan-sbom` (`run-advisory-check: "false"`), waits for the 15-minute `environment: release` window, computes `SHA256SUMS`, attests both **SLSA build provenance** and **typed CycloneDX SBOM** (`actions/attest`, public repos), and publishes the immutable GitHub Release.
+- Automated release workflow (`.github/workflows/release.yml`) triggered on `tags: ['v*']` (strict SemVer validation before `git fetch --force`; prerelease tags containing `-` automatically publish with `prerelease: true`), verifies `VERSION` parity, verifies the tag's GPG signature (`VALIDSIG` count == 1) strictly against `origin/main:.github/release-gpg-pubkey.asc` inside an isolated temporary `GNUPGHOME`, executes the fail-closed upstream `dnscrypt-proxy` `security-advisories` check in the read-only `verify-release-eligibility` job (never passing the write-privileged token to the composite action), executes `gatekeeper-main.sh` from a detached `origin/main` worktree, delegates bundle creation, reproducible CycloneDX SBOM enrichment, SHA-256-verified `dnscrypt-proxy` binary vulnerability scanning, and `trivy sbom` pre-publish checks to `.github/actions/build-and-scan-sbom` (`run-advisory-check: "false"`), waits for the 15-minute `environment: release` window, computes `SHA256SUMS`, attests both **SLSA build provenance** and **typed CycloneDX SBOM** (`actions/attest`, public repos), and publishes the immutable GitHub Release.
+  Note: All three GitHub Rulesets enforce `required_signatures: true`. Under `Squash & Merge`, GitHub requires all source commits in the PR branch to be signed (`git config --local user.signingkey "<RELEASE_SUB_FPR>!" && git config --local commit.gpgsign true`; fingerprints are maintained solely in `governance/README.md`).
   Verify released artifacts locally (official [Artifact Attestations docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)):
   ```bash
   git verify-tag v<VER>
@@ -555,6 +558,6 @@ flowchart TD
 - Server-agnostic CD runner (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, or `make cd CD_CONFIG=<path>`) and sequential VMware E2E & optional VMware lab CD (`.agents/scripts/run-vmware-matrix.sh`).
 
 ### Standard Operating Procedures (SOP)
-- **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (Squash & Merge, auto-delete branch) -> `make worktree-prune`.
-- **SOP-2: Release Promotion & CD**: `make release-pr BUMP=<type>` (runs `check`, Ubuntu LTS Docker + sequential VMware E2E, branches `chore/release-v<NEW_VER>`, bumps `VERSION`/`CHANGELOG.md`, opens PR `chore/release-v<NEW_VER> -> develop`) -> Squash & Merge into `develop` -> `make promote-main` (verifies `VERSION`/`CHANGELOG.md` + Gatekeeper with zero VM rebuilds, opens Release PR `develop -> main`) -> human Merge Commit -> `release-version.sh --tag` on `main` -> CD deploy to any target server (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` or `make cd CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
-- **SOP-3: Production Hotfix**: Branch `hotfix/*` from `main` -> fix & verify Docker + VMware -> bump patch -> PR into `main` (Merge Commit) & tag -> backport PR to `develop`.
+- **SOP-1: Worktree Feature Delivery**: `make worktree-new BRANCH=feat/<name>` -> implement -> `make check` -> `make pr-develop` (human Squash & Merge or `--auto-squash`, auto-delete branch) -> `make worktree-prune`.
+- **SOP-2: Release Promotion & CD**: `make release-pr BUMP=<type>` (runs `check`, `8/8` Docker + sequential `8/8` VMware E2E; if `.asc` is missing/stale, exits `2` with the signing command) -> **Human** signs `.agents/knowledge/os-matrix-state.json.asc` (`MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh`) -> `make release-pr BUMP=<type> --reuse-valid-matrix` (commits `os-matrix-state.json` + `.asc` + `VERSION`/`CHANGELOG.md`, opens PR `chore/release-v<NEW_VER> -> develop`) -> **Human** Squash & Merge into `develop` -> `make promote-main` (zero VM rebuilds, opens Release PR `develop -> main`) -> **Human** Merge Commit -> **Human** `.agents/scripts/release-version.sh --tag && git push origin "v$(tr -d '[:space:]' < VERSION)"` on `main` (waits `15-min wait_timer` on `environment: release`) -> CD deploy (`make cd CD_CONFIG=<path>` + `make verify-live CD_CONFIG=<path>`; optional VMware lab CD: `run-vmware-matrix.sh --cd`).
+- **SOP-3: Production Hotfix (`squash`-only `develop` compatible)**: Branch `hotfix/*` from `main` -> fix, `make check`, `8/8` Docker + `8/8` VMware -> **Human** signs `.asc` (`sign-matrix-state.sh`) -> `release-version.sh --bump patch` -> PR into `main` (**Merge Commit** by human) -> **Human** `release-version.sh --tag && git push origin "v$(tr -d '[:space:]' < VERSION)"` (`15-min wait_timer`) -> backport via `cherry-pick` branch `chore/backport-vX.Y.Z` from `origin/develop` -> PR into `develop` (**Squash & Merge**).

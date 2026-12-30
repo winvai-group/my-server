@@ -569,12 +569,69 @@ PYEOF
     rm -rf "${reg_repo}"
 }
 
+test_code_tree_includes_github_actions() {
+    echo "=== Running code_tree_hash .github/actions Regression Test ==="
+    local sandbox=""
+    sandbox="$(mktemp -d)"
+    local fake_repo="${sandbox}/repo"
+    mkdir -p "${fake_repo}/.github/actions/build-and-scan-sbom" "${fake_repo}/lib" "${fake_repo}/config" "${fake_repo}/.agents/knowledge"
+    printf 'name: test\n' > "${fake_repo}/.github/actions/build-and-scan-sbom/action.yml"
+    printf '#!/bin/bash\n' > "${fake_repo}/deploy.sh"
+    cp "${REPO_ROOT}/config/server.conf.example" "${fake_repo}/config/server.conf.example"
+    cp "${REPO_ROOT}/.agents/knowledge/matrix-profiles.json" "${fake_repo}/.agents/knowledge/matrix-profiles.json"
+    git init -b develop "${fake_repo}" > /dev/null 2>&1
+    git -C "${fake_repo}" config user.name "Test"
+    git -C "${fake_repo}" config user.email "test@example.invalid"
+    git -C "${fake_repo}" config commit.gpgSign false
+    git -C "${fake_repo}" add -A
+    git -C "${fake_repo}" commit -m "base" > /dev/null 2>&1
+
+    # shellcheck source=.agents/scripts/lib/os_matrix_def.sh
+    source "${REPO_ROOT}/.agents/scripts/lib/os_matrix_def.sh"
+    local c1="" c2="" h1="" h2=""
+    c1="$(git -C "${fake_repo}" rev-parse HEAD)"
+    h1="$(compute_code_tree_hash "${fake_repo}" "${c1}")"
+
+    printf 'name: test-modified\n' > "${fake_repo}/.github/actions/build-and-scan-sbom/action.yml"
+    git -C "${fake_repo}" add .github/actions/build-and-scan-sbom/action.yml
+    git -C "${fake_repo}" commit -m "modify composite action" > /dev/null 2>&1
+    c2="$(git -C "${fake_repo}" rev-parse HEAD)"
+    h2="$(compute_code_tree_hash "${fake_repo}" "${c2}")"
+
+    if [[ "${h1}" == "${h2}" ]]; then
+        log_test_fail "Modifying .github/actions changes code_tree_hash" "Hash stayed identical: ${h1}"
+    else
+        log_test_pass "Modifying .github/actions changes code_tree_hash"
+    fi
+
+    # Verify single source of truth array contains .github/actions
+    local found_actions="false"
+    local d=""
+    for d in "${MATRIX_CODE_TREE_DIRS[@]}"; do
+        if [[ "${d}" == ".github/actions" ]]; then
+            found_actions="true"
+            break
+        fi
+    done
+    assert_equals "true" "${found_actions}" "MATRIX_CODE_TREE_DIRS includes .github/actions"
+
+    # Verify workflow_pr.sh stages both os-matrix-state.json and os-matrix-state.json.asc
+    local wf_pr_txt=""
+    wf_pr_txt="$(cat "${REPO_ROOT}/.agents/scripts/lib/workflow_pr.sh")"
+    assert_match 'os-matrix-state\.json\.asc' "${wf_pr_txt}" "workflow_pr.sh handles os-matrix-state.json.asc"
+    assert_match 'verify_matrix_state_signature' "${wf_pr_txt}" "workflow_pr.sh verifies detached matrix signature before branching"
+    assert_match 'EXIT_CODE_GATE_BLOCKED' "${wf_pr_txt}" "workflow_pr.sh exits EXIT_CODE_GATE_BLOCKED when .asc signature is missing/stale"
+
+    rm -rf "${sandbox}"
+}
+
 main() {
     test_ubuntu_lts_matrix_definition
     test_dual_tier_gatekeeper_hash
     test_vmware_safety_guards
     test_generic_cd_orchestrator
     test_pr1_enterprise_hardening_contracts
+    test_code_tree_includes_github_actions
 
     echo ""
     echo "Workflow & Matrix Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
