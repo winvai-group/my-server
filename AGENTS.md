@@ -60,7 +60,7 @@ All three GitHub Rulesets (`protect-develop`, `protect-main`, `protect-release-t
 | Prune merged worktree | Agent | `make worktree-prune` | `make worktree-clean` is dry-run only |
 | Matrix verification (8/8) | Agent / Human | `run-docker-matrix.sh --profiles all --record` + `run-vmware-matrix.sh --reclone --profiles all --verify-reboot --verify-live` | Sequential, 1 VM at a time |
 | Matrix attestation (`.asc`) | **Human** | `MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh` | Private subkey kept out of CI/agent; `sign-matrix-state.sh` blocked in CI |
-| Release-prep PR -> `develop` | Agent | `make release-pr BUMP=<type> --reuse-valid-matrix` | Commits `os-matrix-state.json` + `.asc` + `VERSION` + `CHANGELOG.md` |
+| Release-prep PR -> `develop` | Agent | `.agents/scripts/dev-workflow.sh release-pr --bump <type> --reuse-valid-matrix` | Commits `os-matrix-state.json` + `.asc` + `VERSION` + `CHANGELOG.md` |
 | Squash & Merge `chore/release-v*` -> `develop` | **Human** | GitHub UI | Direct `gh pr merge` blocked by `pre-tool-check.sh` |
 | Open Release PR `develop` -> `main` | Agent | `git checkout develop && git pull origin develop && make promote-main` | Zero rebuilds; verifies `gatekeeper-main.sh` |
 | Merge Commit `develop` -> `main` | **Human** | GitHub UI (**Merge Commit**) | Preserves ancestry per `protect-main` |
