@@ -1102,11 +1102,23 @@ test_pr4_governance_and_audit_contracts() {
     assert_match 'Ghost Check' "${neg_out}" "audit-github.sh detects ruleset-vs-workflow check mismatch"
     cleanup_test_sandbox "${sandbox}"
 
-    # WP-3: audit-secrets.sh --staged works when invoked outside repo root
+    # WP-3: audit-secrets.sh --staged invokes gitleaks from REPO_ROOT even outside repo root (hermetic)
     sandbox="$(create_test_sandbox)"
+    mkdir -p "${sandbox}/bin"
+    local gl_cwd_log="${sandbox}/gitleaks_cwd.log"
+    cat << EOF > "${sandbox}/bin/gitleaks"
+#!/bin/bash
+printf '%s|%s\n' "\$(pwd -P)" "\$*" > "${gl_cwd_log}"
+exit 0
+EOF
+    chmod +x "${sandbox}/bin/gitleaks"
     rc=0
-    (cd "${sandbox}" && "${REPO_ROOT}/.agents/scripts/audit-secrets.sh" --staged > /dev/null 2>&1) || rc=$?
+    (cd "${sandbox}" && PATH="${sandbox}/bin:${PATH}" "${REPO_ROOT}/.agents/scripts/audit-secrets.sh" --staged > /dev/null 2>&1) || rc=$?
     assert_equals "0" "${rc}" "audit-secrets.sh --staged succeeds from outside repo root"
+    local expected_root=""
+    expected_root="$(cd "${REPO_ROOT}" && pwd -P)"
+    assert_equals "${expected_root}|git --staged --no-banner --redact" "$(< "${gl_cwd_log}")" \
+        "audit-secrets.sh --staged runs gitleaks in REPO_ROOT"
     cleanup_test_sandbox "${sandbox}"
 }
 
