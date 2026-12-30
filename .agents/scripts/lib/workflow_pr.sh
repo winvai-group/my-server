@@ -113,7 +113,7 @@ import sys
 cl_path, ver = sys.argv[1:3]
 with open(cl_path, "r", encoding="utf-8") as f:
     content = f.read()
-m = re.search(rf"##\s+\[?v?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=\n##\s+|\Z)", content, re.DOTALL)
+m = re.search(rf"##\s+\[?v?{re.escape(ver)}(?:\]|\s|$)[^\n]*\n(.*?)(?=\n##\s+|\Z)", content, re.DOTALL)
 if not m:
     sys.stderr.write(f"ERROR: No release notes entry found for version {ver} in {cl_path}\n")
     sys.exit(1)
@@ -302,9 +302,10 @@ execute_release_pr_flow() {
         else
             echo "[DRY-RUN] ${script_dir}/run-vmware-matrix.sh ${vmware_mode} --profiles all --verify-reboot --verify-live"
         fi
+        echo "[DRY-RUN] Verify detached GPG signature .agents/knowledge/os-matrix-state.json.asc (if missing/stale, prompt operator to run sign-matrix-state.sh and exit ${EXIT_CODE_GATE_BLOCKED})"
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main"
         echo "[DRY-RUN] git -C '${repo_root}' checkout -b 'chore/release-v<NEW_VER>' origin/develop"
-        echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json on 'chore/release-v<NEW_VER>' (if modified)"
+        echo "[DRY-RUN] Commit updated .agents/knowledge/os-matrix-state.json and .agents/knowledge/os-matrix-state.json.asc on 'chore/release-v<NEW_VER>' (if modified)"
         echo "[DRY-RUN] ${script_dir}/release-version.sh --bump ${bump_type} (on 'chore/release-v<NEW_VER>')"
         echo "[DRY-RUN] ${script_dir}/gatekeeper-main.sh --branch main --commit HEAD"
         echo "[DRY-RUN] timeout 20s git -C '${repo_root}' push -u origin 'chore/release-v<NEW_VER>'"
@@ -342,14 +343,38 @@ execute_release_pr_flow() {
 
     "${check_fn}"
 
-    log_info "Running Ubuntu 24.04 & 26.04 x 4-profile Docker matrix (--profiles all --record)..."
-    "${script_dir}/run-docker-matrix.sh" --profiles all --record
+    # shellcheck source=.agents/scripts/lib/os_matrix_def.sh
+    source "${script_dir}/lib/os_matrix_def.sh"
+    local matrix_state_file matrix_sig_file
+    matrix_state_file="$(get_matrix_state_file)"
+    matrix_sig_file="${MATRIX_ATTESTATION_SIG:-${matrix_state_file}.asc}"
 
-    if [[ "${reuse_valid_matrix}" == true ]] && has_valid_vmware_pass "${repo_root}"; then
-        log_info "Reusing valid 8/8 VMware real_host_e2e PASS (reboot + live) for active code_tree_hash."
+    local matrix_already_signed=false
+    if [[ "${reuse_valid_matrix}" == true ]] \
+        && verify_all_targets_passed "working-tree" > /dev/null 2>&1 \
+        && verify_matrix_state_signature "${matrix_state_file}" "${matrix_sig_file}" "${MATRIX_ATTESTOR_PUBKEY:-}" > /dev/null 2>&1; then
+        matrix_already_signed=true
+        log_info "Reusing valid signed 8/8 Docker + VMware matrix state (preserving os-matrix-state.json.asc)."
     else
-        log_info "Running sequential Ubuntu 24.04 & 26.04 x 4-profile VMware matrix (${vmware_mode} --profiles all --verify-reboot --verify-live)..."
-        "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --profiles all --verify-reboot --verify-live
+        log_info "Running Ubuntu 24.04 & 26.04 x 4-profile Docker matrix (--profiles all --record)..."
+        "${script_dir}/run-docker-matrix.sh" --profiles all --record
+
+        if [[ "${reuse_valid_matrix}" == true ]] && has_valid_vmware_pass "${repo_root}"; then
+            log_info "Reusing valid 8/8 VMware real_host_e2e PASS (reboot + live) for active code_tree_hash."
+        else
+            log_info "Running sequential Ubuntu 24.04 & 26.04 x 4-profile VMware matrix (${vmware_mode} --profiles all --verify-reboot --verify-live)..."
+            "${script_dir}/run-vmware-matrix.sh" "${vmware_mode}" --profiles all --verify-reboot --verify-live
+        fi
+    fi
+
+    if [[ "${matrix_already_signed}" != true ]] \
+        && ! verify_matrix_state_signature "${matrix_state_file}" "${matrix_sig_file}" "${MATRIX_ATTESTOR_PUBKEY:-}"; then
+        log_error "Matrix state attestation signature is missing or stale (operator action required)."
+        log_error "Run the following operator-only commands, then re-run release-pr:"
+        log_error "  MATRIX_SIGNING_KEY=\"${EXPECTED_MATRIX_ATTESTOR_SUB_FPR}!\" .agents/scripts/sign-matrix-state.sh"
+        log_error "  make release-pr BUMP=${bump_type} --reuse-valid-matrix"
+        log_error "  # Or: .agents/scripts/dev-workflow.sh release-pr --bump ${bump_type} --reuse-valid-matrix"
+        exit "${EXIT_CODE_GATE_BLOCKED}"
     fi
 
     log_info "Verifying Main Branch Gatekeeper pre-bump..."
@@ -367,7 +392,7 @@ execute_release_pr_flow() {
     }
     trap report_release_branch_failure EXIT
 
-    if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json")" ]]; then
+    if [[ -n "$(git -C "${repo_root}" status --porcelain -- ".agents/knowledge/os-matrix-state.json" ".agents/knowledge/os-matrix-state.json.asc")" ]]; then
         local matrix_hash=""
         matrix_hash="$(
             python3 - "${repo_root}/.agents/knowledge/os-matrix-state.json" << 'PYEOF' 2> /dev/null || echo "current"
@@ -376,7 +401,9 @@ import sys
 print(json.load(open(sys.argv[1], encoding="utf-8")).get("code_tree_hash", "")[:8])
 PYEOF
         )"
-        git -C "${repo_root}" add "${repo_root}/.agents/knowledge/os-matrix-state.json"
+        git -C "${repo_root}" add \
+            "${repo_root}/.agents/knowledge/os-matrix-state.json" \
+            "${repo_root}/.agents/knowledge/os-matrix-state.json.asc"
         git -C "${repo_root}" commit -m "chore(matrix): record Ubuntu 24.04 & 26.04 matrix state for ${matrix_hash}"
     fi
 

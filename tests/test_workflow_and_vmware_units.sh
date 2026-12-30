@@ -61,6 +61,26 @@ EOF
         log_test_pass "extract_release_notes_from_changelog stops at next heading"
     fi
 
+    # Prerelease heading guard: 2.6.0 must not match 2.6.0-rc.1 when rc appears earlier
+    local cl_pre="${sandbox}/CHANGELOG-pre.md"
+    cat << 'EOF' > "${cl_pre}"
+# Changelog
+
+## [2.6.0-rc.1] - 2026-12-29
+- rc entry
+
+## [2.6.0] - 2026-12-30
+- ga entry
+EOF
+    local pre_notes=""
+    pre_notes="$(extract_release_notes_from_changelog "${cl_pre}" "2.6.0")"
+    assert_match "ga entry" "${pre_notes}" "extract_release_notes_from_changelog matches exact GA heading"
+    if grep -q "rc entry" <<< "${pre_notes}"; then
+        log_test_fail "extract_release_notes_from_changelog skips prerelease prefix" "Matched 2.6.0-rc.1"
+    else
+        log_test_pass "extract_release_notes_from_changelog skips prerelease prefix"
+    fi
+
     # PR body builders
     local b1="" b2="" b3=""
     b1="$(build_develop_pr_body "feat/demo")"

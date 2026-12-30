@@ -481,8 +481,8 @@ jobs:
             exit "${rc}"
           fi
           count="$(printf '%s\n' "${out}" | awk '/^Total Test Modules :/ {print $NF}')"
-          if [[ -z "${count}" || "${count}" -lt 15 ]]; then
-            echo "::error::Expected >= 15 test modules executed, got '${count:-0}'."
+          if [[ -z "${count}" || "${count}" -lt 20 ]]; then
+            echo "::error::Expected >= 20 test modules executed, got '${count:-0}'."
             exit 1
           fi
           DOCKEREOF
