@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-30
+
+### Features
+- feat(security): harden static auditors & add zizmor v1.34.0 (WP-3) (#71)
+
+### Fixed
+- fix(governance): restore aquasecurity/setup-trivy@* transitive allowlist entry (#73)
+- fix(cicd): isolate release advisory token & split SARIF upload jobs (WP-2) (#70)
+
+### Documentation
+- docs(rules): remove decommissioned staging/bootstrap refs from rules 08 & 09 (#74)
+
+### Chore & Maintenance
+- chore(governance): remove staging-verify.yml, legacy scripts & unused setup-trivy allowlist (WP-1) (#69)
+
+### Other
+- test(coverage): expand kcov per-module floors to 15 modules & add phase1_iam tests (WP-4) (#72)
+
 ## [2.5.0] - 2026-12-29
 
 ### Features
