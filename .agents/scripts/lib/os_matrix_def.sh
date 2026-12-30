@@ -399,9 +399,8 @@ compute_code_tree_hash() {
         echo "${MATRIX_CODE_TREE_DIRS[*]}"
     )"
 
-    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" \
-        MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" \
-        python3 - "${repo_root}" "${commit_sha}" << 'PYEOF'
+    # Keep env prefix on a single line so kcov properly skips the Python heredoc body
+    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" python3 - "${repo_root}" "${commit_sha}" << 'PYEOF'
 import hashlib
 import os
 import shutil
@@ -741,9 +740,8 @@ verify_all_targets_passed() {
         echo "${MATRIX_CODE_TREE_DIRS[*]}"
     )"
 
-    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" \
-        MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" \
-        python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
+    # Keep env prefix on a single line so kcov properly skips the Python heredoc body
+    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
 import json
 import os
 import shutil
