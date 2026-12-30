@@ -78,7 +78,7 @@ The repository maintains **exactly two long-lived branches** (`develop` and `mai
    ```
 4. Push worktree branch to `origin`, open PR targeting `develop`, wait for CI green, **Squash & Merge** (branch auto-deleted), then prune local worktree via `make worktree-clean`.
 
-### SOP-2: Staging Verification & Release Promotion (`develop -> main -> CD`)
+### SOP-2: Release Verification & Promotion (`develop -> main -> CD`)
 1. Ensure local `develop` is up to date (`git checkout develop && git pull origin develop`).
 2. Run `make release-pr BUMP=<patch|minor|major>` (executes `check`, `run-docker-matrix.sh --record`, sequential `run-vmware-matrix.sh --reclone --verify-reboot --verify-live`, branches `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `VERSION`/`CHANGELOG.md`, verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes without `--force`, and opens PR `chore/release-v<NEW_VER> -> develop`).
 3. After green CI, **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`, then run `git checkout develop && git pull origin develop && make promote-main` to open/update Release PR `develop -> main` (zero VM/Docker rebuilds) and merge via **Merge Commit**.
