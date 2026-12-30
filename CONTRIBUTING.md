@@ -61,7 +61,7 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
 
    # 6. Sign the verified 8/8 matrix state (operator-only; forbidden in CI), then resume release-pr
    MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh
-   make release-pr BUMP=patch --reuse-valid-matrix
+   .agents/scripts/dev-workflow.sh release-pr --bump patch --reuse-valid-matrix
    # -> GitHub UI: Squash & Merge chore/release-v<NEW_VER> -> develop
 
    # 7. Promote develop -> main via Release PR (zero VM/Docker rebuilds)

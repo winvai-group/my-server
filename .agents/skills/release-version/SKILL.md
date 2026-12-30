@@ -36,7 +36,7 @@ git config --local commit.gpgsign true
    .agents/scripts/release-version.sh --bump patch
    # Or: .agents/scripts/release-version.sh --bump minor
    ```
-   (Normally orchestrated via `make release-pr BUMP=<type> --reuse-valid-matrix`.) This updates `VERSION` and auto-populates `CHANGELOG.md` from Conventional Commits since the previous highest SemVer tag, then commits on the branch.
+   (Normally orchestrated via `.agents/scripts/dev-workflow.sh release-pr --bump <type> --reuse-valid-matrix`.) This updates `VERSION` and auto-populates `CHANGELOG.md` from Conventional Commits since the previous highest SemVer tag, then commits on the branch.
 
 4. **Promote `develop -> main` & Tag on `main` (Human Action)**:
    Open Release PR `develop -> main` via `make promote-main`. After `Main Branch Gatekeeper` passes, **human** merges via **Merge Commit**, pulls `main`, creates the GPG-signed annotated tag, and pushes it (tag push is blocked by `pre-tool-check.sh` for agents):

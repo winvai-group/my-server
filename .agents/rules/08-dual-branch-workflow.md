@@ -51,7 +51,7 @@ All three rulesets enforce `required_signatures: true` (under `Squash & Merge`, 
    ```bash
    make release-pr BUMP=<major|minor|patch>
    # After human signs os-matrix-state.json.asc:
-   make release-pr BUMP=<major|minor|patch> --reuse-valid-matrix
+   .agents/scripts/dev-workflow.sh release-pr --bump <major|minor|patch> --reuse-valid-matrix
    ```
    **Human** performs **Squash & Merge** on `chore/release-v<NEW_VER> -> develop` after green CI.
 2. Pull `develop` and open/update Release PR `develop -> main` (zero VM/Docker rebuilds), then **Human** merges via **Merge Commit** once `Main Branch Gatekeeper` passes:
@@ -93,7 +93,7 @@ See the Agent vs. Human execution boundary table in `AGENTS.md` Section 9 (enfor
 ### SOP-2: Release Verification & Promotion (`develop -> main -> CD`)
 1. Ensure local `develop` is up to date (`git checkout develop && git pull origin develop`).
 2. Run `make release-pr BUMP=<patch|minor|major>` (executes `check`, `run-docker-matrix.sh --profiles all --record`, sequential `run-vmware-matrix.sh --reclone --profiles all --verify-reboot --verify-live`, checks `os-matrix-state.json.asc`).
-3. **Human** signs `.agents/knowledge/os-matrix-state.json.asc` via `MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh`, then resumes `make release-pr BUMP=<patch|minor|major> --reuse-valid-matrix` (creates `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `.asc` + `VERSION`/`CHANGELOG.md`, verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes without `--force`, opens PR `chore/release-v<NEW_VER> -> develop`).
+3. **Human** signs `.agents/knowledge/os-matrix-state.json.asc` via `MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh`, then resumes `.agents/scripts/dev-workflow.sh release-pr --bump <patch|minor|major> --reuse-valid-matrix` (creates `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `.asc` + `VERSION`/`CHANGELOG.md`, verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes without `--force`, opens PR `chore/release-v<NEW_VER> -> develop`).
 4. After green CI, **Human** performs **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`, then runs `git checkout develop && git pull origin develop && make promote-main` to open/update Release PR `develop -> main` (zero VM/Docker rebuilds). **Human** merges via **Merge Commit**.
 5. **Human** pulls `main`, runs `.agents/scripts/release-version.sh --tag`, and pushes `v$(tr -d '[:space:]' < VERSION)` to trigger `.github/workflows/release.yml` (waits `15-min wait_timer` on `environment: release`).
 6. Deliver to CD server: `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (or `make cd CD_CONFIG=<path/to/server.conf>`; optional VMware lab CD: `.agents/scripts/run-vmware-matrix.sh --cd`).

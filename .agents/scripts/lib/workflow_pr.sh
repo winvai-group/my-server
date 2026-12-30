@@ -374,8 +374,7 @@ execute_release_pr_flow() {
         log_error "Matrix state attestation signature is missing or stale (operator action required)."
         log_error "Run the following operator-only commands, then re-run release-pr:"
         log_error "  MATRIX_SIGNING_KEY=\"${EXPECTED_MATRIX_ATTESTOR_SUB_FPR}!\" .agents/scripts/sign-matrix-state.sh"
-        log_error "  make release-pr BUMP=${bump_type} --reuse-valid-matrix"
-        log_error "  # Or: .agents/scripts/dev-workflow.sh release-pr --bump ${bump_type} --reuse-valid-matrix"
+        log_error "  .agents/scripts/dev-workflow.sh release-pr --bump ${bump_type} --reuse-valid-matrix"
         exit "${EXIT_CODE_GATE_BLOCKED}"
     fi
 

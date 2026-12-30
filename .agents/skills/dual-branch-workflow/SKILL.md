@@ -74,7 +74,7 @@ All `dev-workflow.sh` subcommands support `--dry-run` for safe command preview.
 2. **Human** signs the verified `8/8` matrix state (only when `.asc` was missing/stale), then resumes `release-pr` preserving the signed `.asc`:
    ```bash
    MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh
-   make release-pr BUMP=patch --reuse-valid-matrix
+   .agents/scripts/dev-workflow.sh release-pr --bump patch --reuse-valid-matrix
    ```
    `release-pr` creates `chore/release-v<NEW_VER>` from `origin/develop`, commits **both** `os-matrix-state.json` and `os-matrix-state.json.asc` (if modified), runs `.agents/scripts/release-version.sh --bump <type>` (`VERSION` + `CHANGELOG.md`), verifies `gatekeeper-main.sh --branch main --commit HEAD`, pushes `chore/release-v<NEW_VER>` (no force), and opens PR `chore/release-v<NEW_VER> -> develop`.
 3. Wait for green CI. **Human** performs **Squash & Merge** `chore/release-v<NEW_VER>` into `develop`.
