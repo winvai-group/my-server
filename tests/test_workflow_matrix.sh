@@ -523,6 +523,7 @@ json.dump({
     "releases": {
         "rhysd/actionlint": {"tag_name": "v1.7.12", "body": ""},
         "astral-sh/ruff": {"tag_name": "0.17.8", "body": ""},
+        "zizmorcore/zizmor": {"tag_name": "v1.34.0", "body": ""},
         "DNSCrypt/dnscrypt-proxy": {"tag_name": "2.1.22", "body": ""},
     },
     "advisories": {},
