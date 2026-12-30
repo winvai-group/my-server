@@ -159,14 +159,25 @@ if min_cov > 0 and total_pct < min_cov:
     sys.stderr.write(f"ERROR: Overall coverage {total_pct:.2f}% is below required threshold {min_cov:.2f}%.\n")
     sys.exit(1)
 
-# Per-module floor ratchet for security-critical modules (WP-4)
+# Per-module floor ratchet across all 15 core runtime/deploy/verify modules (WP-4 / M-7)
+# Note: lib/phase1_iam.sh, lib/phase5_nginx.sh, and lib/phase5_doh_nginx.sh mutate /etc & systemd
+#       and are covered end-to-end on clean Ubuntu 24.04 & 26.04 VMware clones (8/8 matrix).
 module_floors = {
+    "deploy.sh": 48.0,
+    "setup.sh": 63.0,
     "lib/common.sh": 53.0,
-    "lib/phase1_iam.sh": 32.0,
+    "lib/deploy_profile.sh": 81.0,
+    "lib/deploy_ssh.sh": 70.0,
+    "lib/phase1_iam.sh": 35.0,
     "lib/phase2_ssh.sh": 64.0,
-    "lib/phase3_perimeter.sh": 83.0,
+    "lib/phase3_perimeter.sh": 84.0,
     "lib/phase4_kernel.sh": 74.0,
+    "lib/phase5_doh_nginx.sh": 18.0,
+    "lib/phase5_nginx.sh": 22.0,
     "lib/phase6_audit.sh": 90.0,
+    "lib/verify.sh": 88.0,
+    "lib/verify_network.sh": 82.0,
+    "lib/verify_system.sh": 83.0,
 }
 floor_failures = []
 for mod_suffix, floor in module_floors.items():
