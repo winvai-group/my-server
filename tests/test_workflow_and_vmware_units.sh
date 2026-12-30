@@ -348,11 +348,27 @@ SH
     git -C "${fake_repo}" add CHANGELOG.md
     git -C "${fake_repo}" commit -m "docs: add 0.9.0 test changelog entry" > /dev/null 2>&1
     git -C "${fake_repo}" push origin develop > /dev/null 2>&1
+    # Negative test: missing/invalid detached signature exits 2 (EXIT_CODE_GATE_BLOCKED) and stays on develop
+    rc=0
+    local neg_out=""
+    neg_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
+        check_ok() { return 0; }
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "minor" "--reclone" "true" "check_ok" 2>&1
+    )" || rc=$?
+    assert_equals "2" "${rc}" "execute_release_pr_flow exits 2 when os-matrix-state.json.asc is missing"
+    assert_match "sign-matrix-state\.sh" "${neg_out}" "execute_release_pr_flow prints sign-matrix-state.sh instruction on missing .asc"
+    assert_equals "develop" "$(git -C "${fake_repo}" rev-parse --abbrev-ref HEAD)" "execute_release_pr_flow stays on develop when .asc missing"
+
+    # Happy path: execute_release_pr_flow with mocked signature check (hermetic: CI uses fetch-depth: 1 without origin/main)
     rc=0
     (
         export PATH="${fake_bin}:${old_path}"
         # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
         check_ok() { return 0; }
+        # shellcheck disable=SC2317,SC2329 # Hermetic stub isolating PR branch/commit flow from host GPG & origin/main
+        verify_matrix_state_signature() { return 0; }
         execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "minor" "--reclone" "true" "check_ok" > /dev/null 2>&1
     ) || rc=$?
     assert_equals "0" "${rc}" "execute_release_pr_flow creates chore/release-v0.9.0 and opens PR via fake gh"

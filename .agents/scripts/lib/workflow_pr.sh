@@ -345,13 +345,15 @@ execute_release_pr_flow() {
 
     # shellcheck source=.agents/scripts/lib/os_matrix_def.sh
     source "${script_dir}/lib/os_matrix_def.sh"
-    local matrix_state_file matrix_sig_file
-    matrix_state_file="$(get_matrix_state_file)"
+    local matrix_state_file matrix_sig_file matrix_manifest_file
+    matrix_state_file="${MATRIX_STATE_FILE:-${repo_root}/.agents/knowledge/os-matrix-state.json}"
     matrix_sig_file="${MATRIX_ATTESTATION_SIG:-${matrix_state_file}.asc}"
+    matrix_manifest_file="${MATRIX_PROFILES_MANIFEST:-${repo_root}/.agents/knowledge/matrix-profiles.json}"
 
     local matrix_already_signed=false
     if [[ "${reuse_valid_matrix}" == true ]] \
-        && verify_all_targets_passed "working-tree" > /dev/null 2>&1 \
+        && MATRIX_STATE_FILE="${matrix_state_file}" MATRIX_PROFILES_MANIFEST="${matrix_manifest_file}" \
+            verify_all_targets_passed "working-tree" "${matrix_manifest_file}" > /dev/null 2>&1 \
         && verify_matrix_state_signature "${matrix_state_file}" "${matrix_sig_file}" "${MATRIX_ATTESTOR_PUBKEY:-}" > /dev/null 2>&1; then
         matrix_already_signed=true
         log_info "Reusing valid signed 8/8 Docker + VMware matrix state (preserving os-matrix-state.json.asc)."
