@@ -276,6 +276,50 @@ EOF
     ) || rc=$?
     assert_equals "${EXIT_ERR_EXEC}" "${rc}" "validate_config rejects legacy MD5 (\$1\$) TARGET_ADMIN_PASSWORD_HASH"
 
+    # Case 7: cleanup_phase1_policy_rc removes temporary file only when created=true
+    local fake_policy_rc="${sandbox}/policy-rc.d"
+    touch "${fake_policy_rc}"
+    _PHASE1_POLICY_RC_FILE="${fake_policy_rc}"
+    _PHASE1_POLICY_RC_CREATED=false
+    cleanup_phase1_policy_rc
+    assert_equals "true" "$([[ -f "${fake_policy_rc}" ]] && echo true || echo false)" \
+        "cleanup_phase1_policy_rc leaves file intact when _PHASE1_POLICY_RC_CREATED=false"
+    _PHASE1_POLICY_RC_CREATED=true
+    cleanup_phase1_policy_rc
+    assert_equals "false" "$([[ -f "${fake_policy_rc}" ]] && echo true || echo false)" \
+        "cleanup_phase1_policy_rc removes file when _PHASE1_POLICY_RC_CREATED=true"
+
+    # Case 8: apply_target_admin_password_hash empty hash no-op & chpasswd failure aborts
+    rc=0
+    apply_target_admin_password_hash "secadmin" "" || rc=$?
+    assert_equals "0" "${rc}" "apply_target_admin_password_hash is a no-op when hash is empty"
+    cat << 'EOF' > "${mock_bin}/chpasswd"
+#!/bin/bash
+exit 1
+EOF
+    chmod +x "${mock_bin}/chpasswd"
+    rc=0
+    (
+        PATH="${mock_bin}:${PATH}" apply_target_admin_password_hash "secadmin" "${dummy_sha512_hash}"
+    ) > /dev/null 2>&1 || rc=$?
+    assert_equals "${EXIT_ERR_EXEC}" "${rc}" "apply_target_admin_password_hash aborts when chpasswd -e fails"
+
+    # Case 9: ensure_sudo_anti_lockout rejects 'LK' status
+    rc=0
+    (
+        PATH="${mock_bin}:${PATH}" MOCK_PASSWD_STATUS="LK" ensure_sudo_anti_lockout "secadmin" "false"
+    ) > /dev/null 2>&1 || rc=$?
+    assert_equals "${EXIT_ERR_EXEC}" "${rc}" "ensure_sudo_anti_lockout aborts when status is 'LK'"
+
+    # Case 10: update_hosts_file rejects empty hostname & creates missing directory/file for short hostname
+    rc=0
+    (update_hosts_file "${sandbox}/hosts_err" "") > /dev/null 2>&1 || rc=$?
+    assert_equals "${EXIT_ERR_EXEC}" "${rc}" "update_hosts_file aborts on empty hostname"
+    local nested_hosts="${sandbox}/nested/etc/hosts"
+    update_hosts_file "${nested_hosts}" "node1"
+    assert_match '127\.0\.1\.1 node1' "$(< "${nested_hosts}")" \
+        "update_hosts_file creates missing parent dir/file and writes canonical short hostname"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }

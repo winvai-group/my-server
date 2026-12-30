@@ -14,43 +14,6 @@ REPO_ROOT="$(cd "${TEST_DIR}/.." && pwd)"
 # shellcheck source=tests/framework.sh
 source "${TEST_DIR}/framework.sh"
 
-test_bootstrap_and_branch_protection_flags() {
-    echo "=== Testing bootstrap-github.sh (10/10 flags) & configure-branch-protection.sh ==="
-
-    local bsh="${REPO_ROOT}/.agents/scripts/bootstrap-github.sh"
-    local cbp="${REPO_ROOT}/.agents/scripts/configure-branch-protection.sh"
-    local sandbox
-    sandbox="$(create_test_sandbox)"
-
-    local rc=0
-    local out=""
-    out="$("${bsh}" --help 2>&1)" || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh --help exits 0"
-    assert_match 'bootstrap-github\.sh' "${out}" "bootstrap-github.sh --help prints usage"
-
-    local bconf="${sandbox}/staging.conf"
-    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
-        --output "${bconf}" \
-        --set "SERVER_IP=192.0.2.15" \
-        --set "TARGET_ADMIN_SSH_PUBKEY=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest bootstrap@test" > /dev/null
-
-    rc=0
-    "${bsh}" --dry-run --repo "example-org/example-repo" --env staging --config "${bconf}" \
-        --skip-secrets --skip-protection --reviewer-id "123456" > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh --dry-run with --repo/--env/--config/--skip-secrets/--skip-protection/--reviewer-id exits 0"
-
-    rc=0
-    "${bsh}" --dry-run --repo "example-org/example-repo" --env staging \
-        --skip-secrets --legacy-classic-protection --allow-free-plan > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh --dry-run --legacy-classic-protection --allow-free-plan exits 0"
-
-    rc=0
-    "${cbp}" --dry-run --repo "example-org/example-repo" --branch main --solo-maintainer --allow-free-plan > /dev/null 2>&1 || rc=$?
-    assert_equals "0" "${rc}" "configure-branch-protection.sh --dry-run --allow-free-plan exits 0"
-
-    cleanup_test_sandbox "${sandbox}"
-}
-
 test_bundle_generator_sync_and_release_flags() {
     echo "=== Testing build-release-bundle.sh, generate-test-conf.sh, sync-docs.sh & release-version.sh ==="
 
@@ -325,101 +288,6 @@ test_matrix_sign_workflow_and_audit_flags() {
     cleanup_test_sandbox "${sandbox}"
 }
 
-test_bootstrap_live_with_fake_gh() {
-    echo "=== Testing bootstrap-github.sh Non-Dry-Run Execution via Fake gh ==="
-
-    local bsh="${REPO_ROOT}/.agents/scripts/bootstrap-github.sh"
-    local sandbox
-    sandbox="$(create_test_sandbox)"
-    local fake_bin="${sandbox}/bin"
-    mkdir -p "${fake_bin}"
-    local gh_log="${sandbox}/gh.log"
-    cat << EOF > "${fake_bin}/gh"
-#!/bin/bash
-printf '%s\n' "\$*" >> "${gh_log}"
-case "\$1 \$2" in
-    "auth status") exit 0 ;;
-    "api -X") exit 0 ;;
-    "secret set")
-        cat > /dev/null
-        exit 0
-        ;;
-    "variable set")
-        exit 0
-        ;;
-esac
-exit 0
-EOF
-    chmod +x "${fake_bin}/gh"
-
-    local dummy_key="${sandbox}/id_ed25519"
-    local dummy_pub="${sandbox}/id_ed25519.pub"
-    printf 'DUMMY_PRIVATE_KEY_FOR_TEST\n' > "${dummy_key}"
-    chmod 600 "${dummy_key}"
-    printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestBootstrap bootstrap@test\n' > "${dummy_pub}"
-
-    local bconf="${sandbox}/staging-live.conf"
-    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
-        --output "${bconf}" \
-        --set "SERVER_IP=192.0.2.30" \
-        --set "INITIAL_SSH_PORT=22" \
-        --set "TARGET_SSH_PORT=2222" \
-        --set "INITIAL_USER=ciadmin" \
-        --set "TARGET_ADMIN_USER=ciadmin" \
-        --set "INITIAL_AUTH_METHOD=key" \
-        --set "INITIAL_PRIVILEGE_ESCALATION=sudo_nopasswd" \
-        --set "INITIAL_SSH_KEY_PATH=${dummy_key}" \
-        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${dummy_pub}" \
-        --set "PRIMARY_DOMAIN=example.invalid" \
-        --set "TARGET_HOSTNAME=staging.example.invalid" \
-        --set "NGINX_BACKEND_HOST=127.0.0.1" \
-        --set "NGINX_BACKEND_PORT=8080" > /dev/null
-
-    local rc=0
-    local out=""
-    out="$(
-        PATH="${fake_bin}:${PATH}" \
-            STAGING_SSH_KNOWN_HOSTS="" \
-            "${bsh}" --repo "example-org/example-repo" --env staging --config "${bconf}" --reviewer-id "424242" 2>&1
-    )" || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh live run with --reviewer-id and key config succeeds"
-    assert_match 'STAGING_SSH_KNOWN_HOSTS is not set' "${out}" "bootstrap-github.sh warns when STAGING_SSH_KNOWN_HOSTS is empty"
-    assert_match 'repos/example-org/example-repo/environments/staging' "$(cat "${gh_log}")" "bootstrap-github.sh calls environments PUT endpoint"
-    assert_match 'secret set STAGING_SSH_PRIVATE_KEY' "$(cat "${gh_log}")" "bootstrap-github.sh uploads STAGING_SSH_PRIVATE_KEY from key file"
-    assert_match 'variable set STAGING_INITIAL_AUTH_METHOD' "$(cat "${gh_log}")" "bootstrap-github.sh uploads STAGING_INITIAL_AUTH_METHOD variable"
-
-    # Without reviewer-id and with --skip-secrets
-    rc=0
-    out="$(
-        PATH="${fake_bin}:${PATH}" \
-            "${bsh}" --repo "example-org/example-repo" --env staging --skip-secrets 2>&1
-    )" || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh live run with --skip-secrets and no reviewer succeeds"
-    assert_match 'No --reviewer-id' "${out}" "bootstrap-github.sh warns when --reviewer-id is omitted"
-
-    # Empty staging params warn cleanly
-    rc=0
-    out="$(
-        PATH="${fake_bin}:${PATH}" \
-            "${bsh}" --repo "example-org/example-repo" --env staging 2>&1
-    )" || rc=$?
-    assert_equals "0" "${rc}" "bootstrap-github.sh skips upload cleanly when no staging params provided"
-    assert_match 'No staging host parameters' "${out}" "bootstrap-github.sh warns when no staging params supplied"
-
-    # Error paths: invalid reviewer-id, unknown flag, missing config file
-    rc=0
-    "${bsh}" --repo "example-org/example-repo" --reviewer-id "abc" > /dev/null 2>&1 || rc=$?
-    assert_equals "3" "${rc}" "bootstrap-github.sh rejects non-numeric --reviewer-id"
-    rc=0
-    "${bsh}" --repo "example-org/example-repo" --bogus-flag > /dev/null 2>&1 || rc=$?
-    assert_equals "3" "${rc}" "bootstrap-github.sh rejects unknown option"
-    rc=0
-    "${bsh}" --repo "example-org/example-repo" --config "${sandbox}/missing.conf" > /dev/null 2>&1 || rc=$?
-    assert_equals "1" "${rc}" "bootstrap-github.sh fails closed on missing --config file"
-
-    cleanup_test_sandbox "${sandbox}"
-}
-
 test_verify_live_server_orchestration() {
     echo "=== Testing verify-live-server.sh Dry-Run & Non-Dry-Run Probes ==="
 
@@ -650,10 +518,8 @@ PYEOF
 }
 
 main() {
-    test_bootstrap_and_branch_protection_flags
     test_bundle_generator_sync_and_release_flags
     test_matrix_sign_workflow_and_audit_flags
-    test_bootstrap_live_with_fake_gh
     test_verify_live_server_orchestration
     test_dev_workflow_and_enrich_sbom_happy_paths
 

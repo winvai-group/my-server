@@ -127,8 +127,8 @@ check_hardcoded_ips() {
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue
-            # If in tests, workflows, rules, or skills examples, allow standard RFC 1918 test subnets
-            if [[ "${rel_file}" =~ ^(tests/|\.agents/rules/|\.agents/skills/|\.agents/scripts/generate-test-conf\.sh|\.github/) ]]; then
+            # In tests, rules, and skills examples, allow standard RFC 1918 test subnets
+            if [[ "${rel_file}" =~ ^(tests/|\.agents/rules/|\.agents/skills/|\.agents/scripts/generate-test-conf\.sh) ]]; then
                 if grep -qE '(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' <<< "${line}"; then
                     continue
                 fi
@@ -136,6 +136,19 @@ check_hardcoded_ips() {
             log_warn "Hardcoded IP literal found in ${rel_file}:${line}"
             VIOLATIONS_FOUND=$((VIOLATIONS_FOUND + 1))
         done <<< "${matches}"
+    fi
+
+    # IPv6 literal check (require '::' or 4+ hex groups to avoid bash slices like ${1:0:1};
+    # exclude loopback ::1, unspecified ::, link-local fe80::, docs 2001:db8::)
+    local v6_matches
+    v6_matches="$(scan_code_without_comments "${file}" '\b([0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b' \
+        | grep -viE '(::1\b|fe80:|2001:db8:|0:0:0:0:0:0:0:1|sha256:|urn:uuid:|([0-9]{2}:){2}[0-9]{2})' || true)"
+    if [[ -n "${v6_matches}" ]]; then
+        while IFS= read -r line; do
+            [[ -z "${line}" ]] && continue
+            log_warn "Hardcoded IPv6 literal found in ${rel_file}:${line}"
+            VIOLATIONS_FOUND=$((VIOLATIONS_FOUND + 1))
+        done <<< "${v6_matches}"
     fi
 }
 
@@ -175,9 +188,12 @@ for rel_path in "${ALL_TRACKED_FILES[@]}"; do
             check_hardcoded_users "${abs_file}"
         fi
         check_hardcoded_ips "${abs_file}"
-    # Documentation, templates, configs, workflows: scan for hardcoded IPs
+    # Documentation, templates, configs, workflows: scan for hardcoded IPs (+ ports in workflows/actions)
     elif [[ "${rel_path}" =~ \.(md|template|yml|yaml|conf)$ ]]; then
         check_hardcoded_ips "${abs_file}"
+        if [[ "${rel_path}" =~ ^\.github/(workflows|actions)/.*\.ya?ml$ ]]; then
+            check_raw_ports "${abs_file}"
+        fi
     fi
 done
 

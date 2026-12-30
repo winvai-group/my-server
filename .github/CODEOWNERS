@@ -13,8 +13,15 @@
 /templates/ @winvai-group
 /config/server.conf.example @winvai-group
 
-# CI/CD workflows, GitHub governance, and agent automation
+# CI/CD workflows, GitHub governance, security configs, tests, and agent automation
 /.github/ @winvai-group
 /governance/ @winvai-group
 /.agents/ @winvai-group
+/SECURITY.md @winvai-group
+/.gitleaks.toml @winvai-group
+/.pre-commit-config.yaml @winvai-group
+/.yamllint.yml @winvai-group
+/VERSION @winvai-group
+/CHANGELOG.md @winvai-group
+/tests/ @winvai-group
 /Makefile @winvai-group
