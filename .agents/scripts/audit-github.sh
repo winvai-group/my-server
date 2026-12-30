@@ -66,7 +66,9 @@ for rel_path in "${REQUIRED_FILES[@]}"; do
 done
 
 # Content checks (P2-6 + WP-3 Enterprise hardening)
-if ! python3 - "${REPO_ROOT}" << 'PYEOF'
+# Avoid 'if ! cmd << EOF; then' for shfmt 3.8 / 3.15+ compatibility
+content_rc=0
+python3 - "${REPO_ROOT}" << 'PYEOF' || content_rc=$?
 import json
 import os
 import re
@@ -229,7 +231,7 @@ if errors:
         sys.stderr.write(f"[WARN] {e}\n")
     sys.exit(len(errors))
 PYEOF
-then
+if [[ "${content_rc}" -ne 0 ]]; then
     VIOLATIONS=$((VIOLATIONS + 1))
 fi
 
