@@ -469,7 +469,7 @@ run_single_vm_profile() {
     fi
 
     local ssh_extra_opts=""
-    # shellcheck disable=SC2329 # Invoked indirectly via run_logged_in_shell
+    # shellcheck disable=SC2317,SC2329 # Invoked indirectly via run_logged_in_shell
     pin_vm_host_key() {
         local target_ip="$1"
         local target_port="$2"
@@ -549,7 +549,7 @@ d.update(runtime)
 print(json.dumps(d))
 PYEOF
 
-    # shellcheck disable=SC2329 # Invoked indirectly via run_logged_in_shell
+    # shellcheck disable=SC2317,SC2329 # Invoked indirectly via run_logged_in_shell
     render_verify_conf() {
         local target_ip="$1"
         pin_vm_host_key "${target_ip}" "${VMWARE_TARGET_SSH_PORT}" || return 1
