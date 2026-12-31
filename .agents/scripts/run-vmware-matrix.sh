@@ -32,6 +32,9 @@ VERIFY_REBOOT=true
 VERIFY_LIVE=true
 DRY_RUN=false
 RECORD=true
+LOG_DIR="${VMWARE_LOG_DIR:-}"
+ACTIVE_LOG_DIR=""
+SUMMARY_LOG=""
 
 ACTIVE_CLONE_NAME=""
 ACTIVE_CLONE_VMX=""
@@ -65,6 +68,7 @@ Options:
       --no-verify-live            Skip live probes (diagnostic only; fails gatekeeper)
       --colocated                 Deprecated alias for --profile supabase-stack
       --no-record                 Do not update os-matrix-state.json
+      --log-dir <dir>             Directory for per-profile logs (default: logs/vmware-matrix/<utc-ts>)
   -n, --dry-run                   Preview all (OS x Profile) steps without booting VMs
   -h, --help                      Show this help message
 EOF
@@ -154,6 +158,14 @@ while [[ $# -gt 0 ]]; do
             RECORD=false
             shift 1
             ;;
+        --log-dir)
+            [[ $# -ge 2 ]] || {
+                log_error "Missing value for $1"
+                usage "${EXIT_CODE_INVALID_ARGS}"
+            }
+            LOG_DIR="$2"
+            shift 2
+            ;;
         -n | --dry-run)
             DRY_RUN=true
             shift 1
@@ -227,6 +239,118 @@ if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     CURRENT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2> /dev/null || echo "working-tree")"
 fi
 
+init_matrix_log_dir() {
+    if [[ -z "${ACTIVE_LOG_DIR}" ]]; then
+        local run_ts
+        run_ts="$(date -u +'%Y%m%d-%H%M%S')"
+        ACTIVE_LOG_DIR="${LOG_DIR:-${REPO_ROOT}/logs/vmware-matrix/${run_ts}}"
+    fi
+    SUMMARY_LOG="${ACTIVE_LOG_DIR}/summary.log"
+    if [[ "${DRY_RUN}" == false ]]; then
+        mkdir -p "${ACTIVE_LOG_DIR}"
+        chmod 700 "${ACTIVE_LOG_DIR}"
+        : >> "${SUMMARY_LOG}"
+        chmod 600 "${SUMMARY_LOG}"
+        log_info "Per-profile VMware logs directory: ${ACTIVE_LOG_DIR}"
+    fi
+}
+
+run_logged_step() {
+    local log_file="$1"
+    local step_name="$2"
+    shift 2
+
+    printf '\n=== [%s] STEP: %s ===\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "${step_name}" >> "${log_file}"
+    local pipe_rc=()
+    set +e
+    "$@" 2>&1 | tee -a "${log_file}"
+    pipe_rc=("${PIPESTATUS[@]}")
+    set -e
+    local step_rc="${pipe_rc[0]:-1}"
+    printf '=== [%s] END: %s (exit=%d) ===\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "${step_name}" "${step_rc}" >> "${log_file}"
+    return "${step_rc}"
+}
+
+run_logged_in_shell() {
+    local log_file="$1"
+    local step_name="$2"
+    shift 2
+
+    local step_tmp=""
+    step_tmp="$(mktemp)"
+    chmod 600 "${step_tmp}"
+    printf '\n=== [%s] STEP: %s ===\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "${step_name}" >> "${log_file}"
+    local step_rc=0
+    "$@" > "${step_tmp}" 2>&1 || step_rc=$?
+    tee -a "${log_file}" < "${step_tmp}"
+    rm -f "${step_tmp}"
+    printf '=== [%s] END: %s (exit=%d) ===\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "${step_name}" "${step_rc}" >> "${log_file}"
+    return "${step_rc}"
+}
+
+extract_sanitized_log_reason() {
+    local log_file="$1"
+    if [[ ! -f "${log_file}" ]]; then
+        return 0
+    fi
+    python3 - "${log_file}" << 'PYEOF' 2> /dev/null || true
+import re
+import sys
+
+ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+ipv4_re = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+home_re = re.compile(r"/home/[A-Za-z0-9._-]+")
+ts_re = re.compile(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\s*")
+
+lines = []
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    for raw in f:
+        cleaned = ansi_re.sub("", raw).strip()
+        if not cleaned or cleaned.startswith("==="):
+            continue
+        lines.append(cleaned)
+
+picked = ""
+for ln in reversed(lines):
+    if "[FATAL]" in ln or "[ERROR]" in ln:
+        picked = ln
+        break
+if not picked and lines:
+    picked = lines[-1]
+
+picked = ts_re.sub("", picked)
+picked = ipv4_re.sub("<IP>", picked)
+picked = home_re.sub("<HOME>", picked)
+picked = re.sub(r"\s+", " ", picked).strip()
+# Avoid breaking comma-delimited details formatting and cap length
+max_reason_len = 160
+picked = picked.replace(";", " ")[:max_reason_len]
+print(picked)
+PYEOF
+}
+
+record_summary_line() {
+    local status_label="$1"
+    local os_id="$2"
+    local profile_id="$3"
+    local step_name="$4"
+    local exit_code="$5"
+    local log_name="$6"
+    local reason="${7:-}"
+
+    if [[ -n "${SUMMARY_LOG}" && -f "${SUMMARY_LOG}" ]]; then
+        printf '[%s] %s os=%s profile=%s step=%s exit=%s log=%s%s\n' \
+            "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            "${status_label}" \
+            "${os_id}" \
+            "${profile_id}" \
+            "${step_name}" \
+            "${exit_code}" \
+            "${log_name}" \
+            "${reason:+ reason=${reason}}" >> "${SUMMARY_LOG}"
+    fi
+}
+
 run_single_vm_profile() {
     local entry="$1"
     local is_cd="$2"
@@ -244,12 +368,17 @@ run_single_vm_profile() {
     local clone_vmx
     clone_vmx="$(build_vmx_win_path "${VMWARE_VM_ROOT_WIN}" "${clone_name}")"
     local tmp_conf="${REPO_ROOT}/config/vmware-active-${os_id}-${profile_id}.conf"
+    local profile_log_name="${os_id}-${profile_id}.log"
+    local profile_log="${ACTIVE_LOG_DIR}/${profile_log_name}"
+    local failed_step=""
+    local sanitized_reason=""
 
     log_info "============================================================"
     log_info "VMware Target: ${os_id} | Profile: ${profile_id} | Clone: ${clone_name} | Clean: ${effective_clean_mode}"
     log_info "============================================================"
 
     if [[ "${DRY_RUN}" == true ]]; then
+        echo "[DRY-RUN] 0. Log output to '${profile_log}'"
         echo "[DRY-RUN] 1. Verify 0 running VMs via vmrun list"
         echo "[DRY-RUN] 2. Prepare clean clone '${clone_name}' (mode=${effective_clean_mode}, snapshot='${VMWARE_BASELINE_SNAPSHOT}', source='${template_name}')"
         echo "[DRY-RUN] 3. Start '${clone_vmx}' nogui"
@@ -270,24 +399,33 @@ run_single_vm_profile() {
         return 0
     fi
 
+    printf '=== [%s] START os=%s profile=%s clone=%s clean=%s commit=%s ===\n' \
+        "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "${os_id}" "${profile_id}" "${clone_name}" "${effective_clean_mode}" "${CURRENT_COMMIT}" > "${profile_log}"
+    chmod 600 "${profile_log}"
+    log_info "Profile log file: ${profile_log}"
+
     ACTIVE_CLONE_NAME="${clone_name}"
     ACTIVE_CLONE_VMX="${clone_vmx}"
     ACTIVE_TMP_CONF="${tmp_conf}"
 
-    if ! vm_prepare_clean_clone "${VMRUN_BIN}" "${template_name}" "${template_vmx}" "${clone_name}" "${clone_vmx}" "${effective_clean_mode}" "${VMWARE_BASELINE_SNAPSHOT}"; then
+    if ! run_logged_step "${profile_log}" "clone_prepare" vm_prepare_clean_clone "${VMRUN_BIN}" "${template_name}" "${template_vmx}" "${clone_name}" "${clone_vmx}" "${effective_clean_mode}" "${VMWARE_BASELINE_SNAPSHOT}"; then
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
+        sanitized_reason="$(extract_sanitized_log_reason "${profile_log}")"
+        record_summary_line "FAIL" "${os_id}" "${profile_id}" "clone_prepare" "1" "${profile_log_name}" "${sanitized_reason}"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name} (${effective_clean_mode})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
+            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware clone preparation failed for ${clone_name} (${effective_clean_mode}, log=${profile_log_name}${sanitized_reason:+, reason=${sanitized_reason}})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
         fi
         return 1
     fi
 
-    if ! vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
+    if ! run_logged_step "${profile_log}" "vm_start" vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
+        sanitized_reason="$(extract_sanitized_log_reason "${profile_log}")"
+        record_summary_line "FAIL" "${os_id}" "${profile_id}" "vm_start" "1" "${profile_log_name}" "${sanitized_reason}"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name}" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
+            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware start failed for ${clone_name} (log=${profile_log_name}${sanitized_reason:+, reason=${sanitized_reason}})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
         fi
         return 1
     fi
@@ -298,15 +436,25 @@ run_single_vm_profile() {
     fi
 
     local active_ip=""
-    if ! active_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${check_port}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
+    local wait_err_file=""
+    wait_err_file="$(mktemp)"
+    if ! active_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${check_port}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}" 2> "${wait_err_file}")"; then
+        cat "${wait_err_file}" >> "${profile_log}"
+        cat "${wait_err_file}" >&2
+        rm -f "${wait_err_file}"
         vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
+        sanitized_reason="$(extract_sanitized_log_reason "${profile_log}")"
+        record_summary_line "FAIL" "${os_id}" "${profile_id}" "wait_ssh" "1" "${profile_log_name}" "${sanitized_reason}"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "Timed out waiting for SSH on ${clone_name} (port ${check_port})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
+            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "Timed out waiting for SSH on ${clone_name} (port ${check_port}, log=${profile_log_name})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
         fi
         return 1
     fi
+    cat "${wait_err_file}" >> "${profile_log}"
+    cat "${wait_err_file}" >&2
+    rm -f "${wait_err_file}"
 
     local post_admin_user="${VMWARE_TARGET_ADMIN_USER}"
     if [[ "${init_user}" != "root" ]]; then
@@ -321,6 +469,7 @@ run_single_vm_profile() {
     fi
 
     local ssh_extra_opts=""
+    # shellcheck disable=SC2317,SC2329 # Invoked indirectly via run_logged_in_shell
     pin_vm_host_key() {
         local target_ip="$1"
         local target_port="$2"
@@ -347,14 +496,16 @@ run_single_vm_profile() {
         ssh_extra_opts="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=${ACTIVE_KNOWN_HOSTS}"
     }
 
-    if ! pin_vm_host_key "${active_ip}" "${check_port}"; then
+    if ! run_logged_in_shell "${profile_log}" "ssh_keyscan" pin_vm_host_key "${active_ip}" "${check_port}"; then
         rm -f "${ACTIVE_KNOWN_HOSTS}"
         ACTIVE_KNOWN_HOSTS=""
         vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
         ACTIVE_CLONE_NAME=""
         ACTIVE_CLONE_VMX=""
+        sanitized_reason="$(extract_sanitized_log_reason "${profile_log}")"
+        record_summary_line "FAIL" "${os_id}" "${profile_id}" "ssh_keyscan" "1" "${profile_log_name}" "${sanitized_reason}"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "ssh-keyscan failed for ${clone_name} (${active_ip}:${check_port})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
+            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "ssh-keyscan failed for ${clone_name} (port ${check_port}, log=${profile_log_name})" "real" "vmware-runner" "false" "false" "${PROFILES_MANIFEST}"
         fi
         return 1
     fi
@@ -398,6 +549,7 @@ d.update(runtime)
 print(json.dumps(d))
 PYEOF
 
+    # shellcheck disable=SC2317,SC2329 # Invoked indirectly via run_logged_in_shell
     render_verify_conf() {
         local target_ip="$1"
         pin_vm_host_key "${target_ip}" "${VMWARE_TARGET_SSH_PORT}" || return 1
@@ -454,39 +606,70 @@ PYEOF
     local did_live=false
 
     if [[ "${VERIFY_ONLY}" == true ]]; then
-        render_verify_conf "${active_ip}" || status=$?
+        run_logged_in_shell "${profile_log}" "render_verify_conf" render_verify_conf "${active_ip}" || {
+            status=$?
+            failed_step="render_verify_conf"
+        }
         if [[ "${status}" -eq 0 ]]; then
             log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-deploy --verify..."
             sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
-            "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+            run_logged_step "${profile_log}" "verify" "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || {
+                status=$?
+                failed_step="verify"
+            }
         fi
     else
-        "${REPO_ROOT}/deploy.sh" "${deploy_opts[@]}" || status=$?
+        run_logged_step "${profile_log}" "deploy" "${REPO_ROOT}/deploy.sh" "${deploy_opts[@]}" || {
+            status=$?
+            failed_step="deploy"
+        }
         if [[ "${status}" -eq 0 ]]; then
-            render_verify_conf "${active_ip}" || status=$?
+            run_logged_in_shell "${profile_log}" "render_verify_conf" render_verify_conf "${active_ip}" || {
+                status=$?
+                failed_step="render_verify_conf"
+            }
         fi
         if [[ "${status}" -eq 0 ]]; then
             log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-deploy --verify..."
             sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
-            "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+            run_logged_step "${profile_log}" "verify" "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || {
+                status=$?
+                failed_step="verify"
+            }
         fi
     fi
 
     if [[ "${status}" -eq 0 && "${VERIFY_REBOOT}" == true ]]; then
         log_info "Rebooting '${clone_name}' (${profile_id}) to verify post-reboot persistence..."
         vm_stop_clean "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${VMWARE_STOP_TIMEOUT_SEC}"
-        if ! vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
+        if ! run_logged_step "${profile_log}" "reboot_start" vm_start_nogui "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}"; then
             status=1
+            failed_step="reboot_start"
         else
             local reboot_ip=""
-            if ! reboot_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${VMWARE_TARGET_SSH_PORT}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}")"; then
+            local reboot_err_file=""
+            reboot_err_file="$(mktemp)"
+            if ! reboot_ip="$(vm_wait_ssh "${VMRUN_BIN}" "${clone_name}" "${clone_vmx}" "${host_ip}" "${nat_ip}" "${VMWARE_TARGET_SSH_PORT}" "${VMWARE_NETWORK_MODE}" "${VMWARE_BOOT_TIMEOUT_SEC}" 2> "${reboot_err_file}")"; then
+                cat "${reboot_err_file}" >> "${profile_log}"
+                cat "${reboot_err_file}" >&2
+                rm -f "${reboot_err_file}"
                 status=1
+                failed_step="reboot_wait_ssh"
             else
-                render_verify_conf "${reboot_ip}" || status=$?
+                cat "${reboot_err_file}" >> "${profile_log}"
+                cat "${reboot_err_file}" >&2
+                rm -f "${reboot_err_file}"
+                run_logged_in_shell "${profile_log}" "reboot_render_verify_conf" render_verify_conf "${reboot_ip}" || {
+                    status=$?
+                    failed_step="reboot_render_verify_conf"
+                }
                 if [[ "${status}" -eq 0 ]]; then
                     log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-reboot --verify..."
                     sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
-                    "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
+                    run_logged_step "${profile_log}" "reboot_verify" "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || {
+                        status=$?
+                        failed_step="reboot_verify"
+                    }
                     if [[ "${status}" -eq 0 ]]; then
                         did_reboot=true
                     fi
@@ -497,10 +680,11 @@ PYEOF
 
     if [[ "${status}" -eq 0 && "${VERIFY_LIVE}" == true ]]; then
         log_info "Running external live probes on '${clone_name}' (${profile_id}) via verify-live-server.sh..."
-        if "${_RUN_VMWARE_DIR}/verify-live-server.sh" --config "${tmp_conf}"; then
+        if run_logged_step "${profile_log}" "verify_live" "${_RUN_VMWARE_DIR}/verify-live-server.sh" --config "${tmp_conf}"; then
             did_live=true
         else
             status=$?
+            failed_step="verify_live"
         fi
     fi
 
@@ -516,21 +700,29 @@ PYEOF
     ACTIVE_CLONE_VMX=""
 
     if [[ "${status}" -eq 0 ]]; then
-        log_success "VMware target '${os_id}' profile '${profile_id}' (${clone_name}) PASSED!"
+        record_summary_line "PASS" "${os_id}" "${profile_id}" "complete" "0" "${profile_log_name}"
+        log_success "VMware target '${os_id}' profile '${profile_id}' (${clone_name}) PASSED! (log: ${profile_log})"
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
             update_os_profile_status "${os_id}" "${profile_id}" "PASS" "${CURRENT_COMMIT}" "VMware E2E passed on ${clone_name} (reboot=${did_reboot}, live=${did_live})" "real" "vmware-runner" "${did_reboot}" "${did_live}" "${PROFILES_MANIFEST}"
         fi
         return 0
     else
-        log_error "VMware target '${os_id}' profile '${profile_id}' (${clone_name}) FAILED (exit=${status})!"
+        sanitized_reason="$(extract_sanitized_log_reason "${profile_log}")"
+        record_summary_line "FAIL" "${os_id}" "${profile_id}" "${failed_step:-unknown}" "${status}" "${profile_log_name}" "${sanitized_reason}"
+        log_error "VMware target '${os_id}' profile '${profile_id}' (${clone_name}) FAILED (step=${failed_step:-unknown}, exit=${status})!"
+        log_error "Detailed log saved to: ${profile_log}"
+        if [[ -n "${sanitized_reason}" ]]; then
+            log_error "Last error line: ${sanitized_reason}"
+        fi
         if [[ "${is_cd}" == false && "${RECORD}" == true ]]; then
-            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (exit=${status}, reboot=${did_reboot}, live=${did_live})" "real" "vmware-runner" "${did_reboot}" "${did_live}" "${PROFILES_MANIFEST}"
+            update_os_profile_status "${os_id}" "${profile_id}" "FAIL" "${CURRENT_COMMIT}" "VMware E2E failed on ${clone_name} (step=${failed_step:-unknown}, exit=${status}, reboot=${did_reboot}, live=${did_live}, log=${profile_log_name}${sanitized_reason:+, reason=${sanitized_reason}})" "real" "vmware-runner" "${did_reboot}" "${did_live}" "${PROFILES_MANIFEST}"
         fi
         return 1
     fi
 }
 
 main() {
+    init_matrix_log_dir
     if [[ "${CD_MODE}" == true ]]; then
         if [[ -z "${VMWARE_CD_TARGET:-}" ]]; then
             log_fatal "VMWARE_CD_TARGET is not defined in '${CONF_FILE}'."
@@ -616,6 +808,9 @@ main() {
 
     log_info "============================================================"
     log_info "VMware Sequential Matrix Summary: Total=${total}, Passed=${passed}, Failed=${failed}"
+    if [[ -n "${SUMMARY_LOG}" && "${DRY_RUN}" == false ]]; then
+        log_info "Summary & per-profile logs: ${ACTIVE_LOG_DIR}"
+    fi
     log_info "============================================================"
 
     if [[ "${failed}" -gt 0 ]]; then

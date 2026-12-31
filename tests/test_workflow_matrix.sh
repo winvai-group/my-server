@@ -307,13 +307,30 @@ PYEOF
     assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
     local dry_reboot_out=""
+    local tmp_log_dir="${TMPDIR:-/tmp}/vmware-dry-logs-$$"
     rc=0
-    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --log-dir "${tmp_log_dir}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
     assert_match "profile='supabase-stack'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile supabase-stack"
     assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
     assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
+    assert_match "Log output to '${tmp_log_dir}/ubuntu-24\.04-supabase-stack\.log'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run previews per-profile log file path"
+    if [[ -d "${tmp_log_dir}" ]]; then
+        log_test_fail "run-vmware-matrix.sh --dry-run does not create log directory" "Found unexpected ${tmp_log_dir}"
+        rm -rf "${tmp_log_dir}"
+    else
+        log_test_pass "run-vmware-matrix.sh --dry-run does not create log directory"
+    fi
     rm -f "${tmp_dry_manifest}"
+
+    local vmw_runner_txt=""
+    vmw_runner_txt="$(cat "${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh")"
+    assert_match 'run_logged_step' "${vmw_runner_txt}" "run-vmware-matrix.sh logs commands via run_logged_step"
+    assert_match 'PIPESTATUS' "${vmw_runner_txt}" "run-vmware-matrix.sh preserves exit code via PIPESTATUS"
+    assert_match 'extract_sanitized_log_reason' "${vmw_runner_txt}" "run-vmware-matrix.sh sanitizes error reason before recording state"
+    assert_match 'chmod 700 "\$\{ACTIVE_LOG_DIR\}"' "${vmw_runner_txt}" "run-vmware-matrix.sh restricts log directory permissions to 0700"
+    assert_match 'chmod 600 "\$\{profile_log\}"' "${vmw_runner_txt}" "run-vmware-matrix.sh restricts per-profile log permissions to 0600"
+    assert_match 'remote_exit=' "$(cat "${REPO_ROOT}/deploy.sh")" "deploy.sh preserves remote setup exit code in fatal error message"
 
     # Regression: vm_resolve_reachable_ip must deduplicate identical host/NAT IPs (UFW LIMIT 6/30s)
     local dedup_count=""
