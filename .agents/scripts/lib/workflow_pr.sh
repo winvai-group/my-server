@@ -319,8 +319,34 @@ execute_release_pr_flow() {
     if [[ "${current_branch}" != "develop" ]]; then
         log_fatal "release-pr must be executed from branch 'develop' (current: '${current_branch}')."
     fi
-    if [[ -n "$(git -C "${repo_root}" status --porcelain)" ]]; then
-        log_fatal "Working tree on 'develop' is dirty. Commit or clean changes before preparing release PR."
+    local status_tmp="" status_rc=0
+    status_tmp="$(mktemp)"
+    git -C "${repo_root}" status --porcelain=v1 -z > "${status_tmp}" || status_rc=$?
+    if [[ "${status_rc}" -ne 0 ]]; then
+        rm -f "${status_tmp}"
+        log_fatal "Failed to inspect git working tree status on 'develop' (exit=${status_rc})."
+    fi
+    local status_entry="" status_xy="" status_path="" old_path="" dirty_error=""
+    while IFS= read -r -d '' status_entry; do
+        [[ -z "${status_entry}" ]] && continue
+        status_xy="${status_entry:0:2}"
+        status_path="${status_entry:3}"
+        if [[ "${status_xy:0:1}" == "R" || "${status_xy:0:1}" == "C" || "${status_xy:1:1}" == "R" || "${status_xy:1:1}" == "C" ]]; then
+            # Consume the extra NUL-delimited source path emitted by porcelain -z
+            IFS= read -r -d '' old_path || true
+            dirty_error="Working tree on 'develop' is dirty (rename/copy '${old_path}' -> '${status_path}'). Commit or clean changes before preparing release PR."
+            break
+        fi
+        if [[ "${reuse_valid_matrix}" == true ]] \
+            && [[ "${status_path}" == ".agents/knowledge/os-matrix-state.json" || "${status_path}" == ".agents/knowledge/os-matrix-state.json.asc" ]]; then
+            continue
+        fi
+        dirty_error="Working tree on 'develop' is dirty ('${status_path}'). Commit or clean changes before preparing release PR."
+        break
+    done < "${status_tmp}"
+    rm -f "${status_tmp}"
+    if [[ -n "${dirty_error}" ]]; then
+        log_fatal "${dirty_error}"
     fi
     resolve_gh_config_dir "${repo_root}"
     if ! command -v gh > /dev/null 2>&1; then

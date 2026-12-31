@@ -294,6 +294,65 @@ SH
     assert_equals "1" "${rc}" "execute_release_pr_flow refuses dirty working tree"
     rm -f "${fake_repo}/dirty.tmp"
 
+    # Negative & positive dirty-tree guard tests for --reuse-valid-matrix (WP-3)
+    local dirty_out=""
+    # Modify ONLY os-matrix-state.json and add untracked os-matrix-state.json.asc
+    printf '\n' >> "${fake_repo}/.agents/knowledge/os-matrix-state.json"
+    printf 'DUMMY_SIG\n' > "${fake_repo}/.agents/knowledge/os-matrix-state.json.asc"
+
+    # With reuse_valid_matrix=false, dirty os-matrix-state.json must fail closed
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "false" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses dirty os-matrix-state.json when reuse_valid_matrix=false"
+    assert_match "Working tree on 'develop' is dirty" "${dirty_out}" "dirty guard reports dirty tree when reuse_valid_matrix=false"
+
+    # With reuse_valid_matrix=true and ONLY matrix state + .asc dirty, guard must PASS (fails later on invalid semver)
+    cat << 'SH' > "${fake_scripts}/release-version.sh"
+#!/bin/bash
+if [[ "$1" == "--print-next" ]]; then
+    echo "not-semver"
+fi
+exit 0
+SH
+    chmod +x "${fake_scripts}/release-version.sh"
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow advances past dirty guard when only matrix files are dirty"
+    assert_match "Computed invalid next SemVer" "${dirty_out}" "dirty guard allowed matrix-only changes with reuse_valid_matrix=true"
+
+    # With reuse_valid_matrix=true and an unrelated dirty/untracked file (including spaces), must fail closed
+    printf 'extra\n' > "${fake_repo}/extra file.txt"
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses unrelated dirty file even with reuse_valid_matrix=true"
+    assert_match "Working tree on 'develop' is dirty \('extra file\.txt'\)" "${dirty_out}" "dirty guard catches unrelated file with spaces"
+    rm -f "${fake_repo}/extra file.txt"
+
+    # With reuse_valid_matrix=true and a staged rename, must fail closed
+    printf 'rename-src\n' > "${fake_repo}/README.md"
+    git -C "${fake_repo}" add README.md
+    git -C "${fake_repo}" commit -m "docs: add rename source" > /dev/null 2>&1
+    git -C "${fake_repo}" mv README.md .agents/knowledge/os-matrix-state.json.renamed
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses staged rename even with reuse_valid_matrix=true"
+    assert_match "rename/copy" "${dirty_out}" "dirty guard catches staged rename/copy"
+    git -C "${fake_repo}" reset --hard HEAD~1 > /dev/null 2>&1
+    git -C "${fake_repo}" checkout -- .agents/knowledge/os-matrix-state.json
+    rm -f "${fake_repo}/.agents/knowledge/os-matrix-state.json.asc"
+
     # Negative: execute_release_pr_flow rejects invalid computed SemVer & branch collision
     cat << 'SH' > "${fake_scripts}/release-version.sh"
 #!/bin/bash

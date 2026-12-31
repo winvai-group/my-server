@@ -569,8 +569,8 @@ PYEOF
     rm -rf "${reg_repo}"
 }
 
-test_code_tree_includes_github_actions() {
-    echo "=== Running code_tree_hash .github/actions Regression Test ==="
+test_code_tree_parity_with_origin_main() {
+    echo "=== Running code_tree_hash Parity & Post-Reboot Cooldown Contract Tests ==="
     local sandbox=""
     sandbox="$(mktemp -d)"
     local fake_repo="${sandbox}/repo"
@@ -598,13 +598,9 @@ test_code_tree_includes_github_actions() {
     c2="$(git -C "${fake_repo}" rev-parse HEAD)"
     h2="$(compute_code_tree_hash "${fake_repo}" "${c2}")"
 
-    if [[ "${h1}" == "${h2}" ]]; then
-        log_test_fail "Modifying .github/actions changes code_tree_hash" "Hash stayed identical: ${h1}"
-    else
-        log_test_pass "Modifying .github/actions changes code_tree_hash"
-    fi
+    assert_equals "${h1}" "${h2}" "Modifying .github/actions does not alter code_tree_hash (origin/main v2.6.0 parity)"
 
-    # Verify single source of truth array contains .github/actions
+    # Verify single source of truth array excludes .github/actions and keeps canonical dirs/files
     local found_actions="false"
     local d=""
     for d in "${MATRIX_CODE_TREE_DIRS[@]}"; do
@@ -613,7 +609,33 @@ test_code_tree_includes_github_actions() {
             break
         fi
     done
-    assert_equals "true" "${found_actions}" "MATRIX_CODE_TREE_DIRS includes .github/actions"
+    assert_equals "false" "${found_actions}" "MATRIX_CODE_TREE_DIRS excludes .github/actions for origin/main parity"
+
+    local expected_files="deploy.sh setup.sh config/server.conf.example Makefile .agents/knowledge/matrix-profiles.json"
+    local expected_dirs="lib templates .github/workflows .agents/scripts .agents/hooks tests"
+    assert_equals "${expected_files}" "${MATRIX_CODE_TREE_FILES[*]}" "MATRIX_CODE_TREE_FILES matches canonical origin/main file list"
+    assert_equals "${expected_dirs}" "${MATRIX_CODE_TREE_DIRS[*]}" "MATRIX_CODE_TREE_DIRS matches canonical origin/main dir list"
+
+    # Verify run-vmware-matrix.sh waits SSH_RATE_LIMIT_COOLDOWN_SEC between post-reboot render_verify_conf and --verify
+    local post_reboot_block=""
+    post_reboot_block="$(awk '/if \[\[ "\$\{status\}" -eq 0 && "\$\{VERIFY_REBOOT\}" == true \]\]; then/,/if \[\[ "\$\{status\}" -eq 0 && "\$\{VERIFY_LIVE\}" == true \]\]; then/' "${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh")"
+    assert_match 'render_verify_conf "\$\{reboot_ip\}"' "${post_reboot_block}" "post-reboot block renders verify conf for reboot_ip"
+    assert_match 'sleep "\$\{SSH_RATE_LIMIT_COOLDOWN_SEC\}"' "${post_reboot_block}" "post-reboot block waits SSH_RATE_LIMIT_COOLDOWN_SEC before --verify"
+    assert_match 'deploy\.sh" --config "\$\{tmp_conf\}" --verify' "${post_reboot_block}" "post-reboot block runs deploy.sh --verify"
+
+    local line_render="" line_sleep="" line_verify=""
+    # shellcheck disable=SC2016
+    line_render="$(grep -n 'render_verify_conf "${reboot_ip}"' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    # shellcheck disable=SC2016
+    line_sleep="$(grep -n 'sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    # shellcheck disable=SC2016
+    line_verify="$(grep -n 'deploy\.sh" --config "${tmp_conf}" --verify' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    if [[ -n "${line_render}" && -n "${line_sleep}" && -n "${line_verify}" && "${line_render}" -lt "${line_sleep}" && "${line_sleep}" -lt "${line_verify}" ]]; then
+        log_test_pass "post-reboot cooldown sleep is ordered between render_verify_conf and deploy.sh --verify"
+    else
+        log_test_fail "post-reboot cooldown sleep is ordered between render_verify_conf and deploy.sh --verify" \
+            "render=${line_render}, sleep=${line_sleep}, verify=${line_verify}"
+    fi
 
     # Verify workflow_pr.sh stages both os-matrix-state.json and os-matrix-state.json.asc
     local wf_pr_txt=""
@@ -631,7 +653,7 @@ main() {
     test_vmware_safety_guards
     test_generic_cd_orchestrator
     test_pr1_enterprise_hardening_contracts
-    test_code_tree_includes_github_actions
+    test_code_tree_parity_with_origin_main
 
     echo ""
     echo "Workflow & Matrix Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
