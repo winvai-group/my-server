@@ -174,6 +174,8 @@ test_dev_workflow_cli_and_dry_run() {
     assert_equals "0" "${rc}" "dev-workflow.sh release-pr --dry-run exits 0"
     assert_match "run-docker-matrix\.sh --profiles all --record" "${out}" "release-pr --dry-run previews docker matrix"
     assert_match "run-vmware-matrix\.sh --snapshot-revert" "${out}" "release-pr --dry-run respects --snapshot-revert"
+    assert_match "os-matrix-state\.json\.asc" "${out}" "release-pr --dry-run previews detached signature check and staging"
+    assert_match "sign-matrix-state\.sh" "${out}" "release-pr --dry-run mentions sign-matrix-state.sh operator step"
     assert_match "release-version\.sh --bump patch" "${out}" "release-pr --dry-run previews release-version.sh bump"
     assert_match "chore/release-v" "${out}" "release-pr --dry-run previews chore/release-v branch"
     assert_match "git (-C '[^']+' )?push -u origin 'chore/release-v" "${out}" "release-pr --dry-run previews push to chore/release-v"

@@ -12,7 +12,7 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 
 ## 2. Main Branch Gatekeeper (Ubuntu 24.04 & 26.04 LTS — Docker + VMware)
 - Supported OS targets (exclusively 2 Ubuntu LTS releases): `ubuntu-24.04`, `ubuntu-26.04`.
-- Updating or merging into the `main` branch is BLOCKED until both Ubuntu LTS targets pass both `docker_smoke` and `real_host_e2e` (sequential VMware clones) for the active `code_tree_hash`.
+- Updating or merging into the `main` branch is BLOCKED until both Ubuntu LTS targets × all 4 required profiles (`8/8`) pass both `docker_smoke` and `real_host_e2e` (sequential VMware clones, `verify_reboot=true`, `verify_live=true`) with a valid detached GPG attestation signature (`.agents/knowledge/os-matrix-state.json.asc`) for the active `code_tree_hash`.
 - Rule definition: [.agents/rules/01-os-matrix-gatekeeper.md](.agents/rules/01-os-matrix-gatekeeper.md).
 - Gatekeeper tool: `.agents/scripts/gatekeeper-main.sh`.
 
@@ -47,3 +47,25 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 - Non-interactive agent shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set); `.agents/scripts/` resolve it dynamically via `resolve_gh_config_dir`.
 - Never log into global `~/.config/gh`, never inspect/print `hosts.yml` or `gh auth token`, and never hardcode `/home/<user>` paths.
 - Rule definition: [.agents/rules/09-gh-cli-auth.md](.agents/rules/09-gh-cli-auth.md).
+
+## 9. Agent vs. Human Execution Boundaries (`pre-tool-check.sh`)
+All three GitHub Rulesets (`protect-develop`, `protect-main`, `protect-release-tags`) enforce `required_signatures: true` on GitHub Free (Public). Under `Squash & Merge`, GitHub requires all source commits in the PR branch to be signed. Subkey fingerprints are maintained solely in `governance/README.md`.
+
+| Stage | Owner | Command / Action | Hook / Policy Constraint |
+| :--- | :--- | :--- | :--- |
+| Start task | Agent | `make worktree-new BRANCH=feat/<name>` | Autonomous; installs hooks |
+| Local quality gate | Agent | `make check` | `doctor` (10 tools) + lint + test + audits + `sync-docs` + `gitleaks` + `trivy` (`zizmor` runs in CI) |
+| Open/update PR -> `develop` | Agent | `make pr-develop` | Do **not** run manual `git push --force-with-lease` (blocked by `pre-tool-check.sh`) |
+| Squash & Merge PR -> `develop` | **Human** (or `pr-develop --auto-squash`) | GitHub UI / auto-merge | Direct `gh pr merge` blocked by `pre-tool-check.sh` |
+| Prune merged worktree | Agent | `make worktree-prune` | `make worktree-clean` is dry-run only |
+| Matrix verification (8/8) | Agent / Human | `run-docker-matrix.sh --profiles all --record` + `run-vmware-matrix.sh --reclone --profiles all --verify-reboot --verify-live` | Sequential, 1 VM at a time |
+| Matrix attestation (`.asc`) | **Human** | `MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh` | Private subkey kept out of CI/agent; `sign-matrix-state.sh` blocked in CI |
+| Release-prep PR -> `develop` | Agent | `.agents/scripts/dev-workflow.sh release-pr --bump <type> --reuse-valid-matrix` | Commits `os-matrix-state.json` + `.asc` + `VERSION` + `CHANGELOG.md` |
+| Squash & Merge `chore/release-v*` -> `develop` | **Human** | GitHub UI | Direct `gh pr merge` blocked by `pre-tool-check.sh` |
+| Open Release PR `develop` -> `main` | Agent | `git checkout develop && git pull origin develop && make promote-main` | Zero rebuilds; verifies `gatekeeper-main.sh` |
+| Merge Commit `develop` -> `main` | **Human** | GitHub UI (**Merge Commit**) | Preserves ancestry per `protect-main` |
+| Sign & push tag `vX.Y.Z` | **Human** | `git checkout main && git pull origin main && .agents/scripts/release-version.sh --tag && git push origin "v$(tr -d '[:space:]' < VERSION)"` | Release subkey + `TAG` guard in `pre-tool-check.sh` |
+| Publish GitHub Release | GitHub Actions (`release.yml`) | Automatic after `15-min wait_timer` (`environment: release`) | `immutable-releases` + SLSA/SBOM attestations |
+| CD deploy | Human (or Agent on explicit request) | `make cd CD_CONFIG=<path>` + `make verify-live CD_CONFIG=<path>` | Requires private git-ignored `*.conf` |
+
+Additional `pre-tool-check.sh` restrictions: no `eval`, `bash -c`/`sh -c`, `--no-verify`, `--skip-gatekeeper`, reading `config/*.conf` or `hosts.yml`, or editing `.agents/knowledge/os-matrix-state.json*`, `matrix-profiles.json`, `matrix-attestor-pubkey.asc`, `.agents/hooks/`, or `.agents/rules/` without explicit human policy approval.

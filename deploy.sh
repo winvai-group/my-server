@@ -405,14 +405,14 @@ main() {
         exec_cmd="${exec_cmd} && ./setup.sh ${setup_args}"
     fi
 
-    local remote_exec_ok=false
+    local remote_exec_rc=0
     if [[ "${use_sudo_stdin}" == "true" ]]; then
-        run_remote_ssh_with_stdin "${SUDO_PASSWORD}" "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" && remote_exec_ok=true
+        run_remote_ssh_with_stdin "${SUDO_PASSWORD}" "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" || remote_exec_rc=$?
     else
-        run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" && remote_exec_ok=true
+        run_remote_ssh "${exec_cmd}" "${DEPLOY_EXECUTION_TIMEOUT_SEC}" || remote_exec_rc=$?
     fi
-    if [[ "${remote_exec_ok}" != "true" ]]; then
-        log_fatal "Remote setup execution failed on ${SERVER_IP}."
+    if [[ "${remote_exec_rc}" -ne 0 ]]; then
+        log_fatal "Remote setup execution failed on ${SERVER_IP} (remote_exit=${remote_exec_rc})."
     fi
 
     log_success "Remote setup execution finished."

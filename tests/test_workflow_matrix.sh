@@ -307,13 +307,30 @@ PYEOF
     assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
     local dry_reboot_out=""
+    local tmp_log_dir="${TMPDIR:-/tmp}/vmware-dry-logs-$$"
     rc=0
-    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --log-dir "${tmp_log_dir}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
     assert_match "profile='supabase-stack'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile supabase-stack"
     assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
     assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
+    assert_match "Log output to '${tmp_log_dir}/ubuntu-24\.04-supabase-stack\.log'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run previews per-profile log file path"
+    if [[ -d "${tmp_log_dir}" ]]; then
+        log_test_fail "run-vmware-matrix.sh --dry-run does not create log directory" "Found unexpected ${tmp_log_dir}"
+        rm -rf "${tmp_log_dir}"
+    else
+        log_test_pass "run-vmware-matrix.sh --dry-run does not create log directory"
+    fi
     rm -f "${tmp_dry_manifest}"
+
+    local vmw_runner_txt=""
+    vmw_runner_txt="$(cat "${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh")"
+    assert_match 'run_logged_step' "${vmw_runner_txt}" "run-vmware-matrix.sh logs commands via run_logged_step"
+    assert_match 'PIPESTATUS' "${vmw_runner_txt}" "run-vmware-matrix.sh preserves exit code via PIPESTATUS"
+    assert_match 'extract_sanitized_log_reason' "${vmw_runner_txt}" "run-vmware-matrix.sh sanitizes error reason before recording state"
+    assert_match 'chmod 700 "\$\{ACTIVE_LOG_DIR\}"' "${vmw_runner_txt}" "run-vmware-matrix.sh restricts log directory permissions to 0700"
+    assert_match 'chmod 600 "\$\{profile_log\}"' "${vmw_runner_txt}" "run-vmware-matrix.sh restricts per-profile log permissions to 0600"
+    assert_match 'remote_exit=' "$(cat "${REPO_ROOT}/deploy.sh")" "deploy.sh preserves remote setup exit code in fatal error message"
 
     # Regression: vm_resolve_reachable_ip must deduplicate identical host/NAT IPs (UFW LIMIT 6/30s)
     local dedup_count=""
@@ -569,12 +586,91 @@ PYEOF
     rm -rf "${reg_repo}"
 }
 
+test_code_tree_parity_with_origin_main() {
+    echo "=== Running code_tree_hash Parity & Post-Reboot Cooldown Contract Tests ==="
+    local sandbox=""
+    sandbox="$(mktemp -d)"
+    local fake_repo="${sandbox}/repo"
+    mkdir -p "${fake_repo}/.github/actions/build-and-scan-sbom" "${fake_repo}/lib" "${fake_repo}/config" "${fake_repo}/.agents/knowledge"
+    printf 'name: test\n' > "${fake_repo}/.github/actions/build-and-scan-sbom/action.yml"
+    printf '#!/bin/bash\n' > "${fake_repo}/deploy.sh"
+    cp "${REPO_ROOT}/config/server.conf.example" "${fake_repo}/config/server.conf.example"
+    cp "${REPO_ROOT}/.agents/knowledge/matrix-profiles.json" "${fake_repo}/.agents/knowledge/matrix-profiles.json"
+    git init -b develop "${fake_repo}" > /dev/null 2>&1
+    git -C "${fake_repo}" config user.name "Test"
+    git -C "${fake_repo}" config user.email "test@example.invalid"
+    git -C "${fake_repo}" config commit.gpgSign false
+    git -C "${fake_repo}" add -A
+    git -C "${fake_repo}" commit -m "base" > /dev/null 2>&1
+
+    # shellcheck source=.agents/scripts/lib/os_matrix_def.sh
+    source "${REPO_ROOT}/.agents/scripts/lib/os_matrix_def.sh"
+    local c1="" c2="" h1="" h2=""
+    c1="$(git -C "${fake_repo}" rev-parse HEAD)"
+    h1="$(compute_code_tree_hash "${fake_repo}" "${c1}")"
+
+    printf 'name: test-modified\n' > "${fake_repo}/.github/actions/build-and-scan-sbom/action.yml"
+    git -C "${fake_repo}" add .github/actions/build-and-scan-sbom/action.yml
+    git -C "${fake_repo}" commit -m "modify composite action" > /dev/null 2>&1
+    c2="$(git -C "${fake_repo}" rev-parse HEAD)"
+    h2="$(compute_code_tree_hash "${fake_repo}" "${c2}")"
+
+    assert_equals "${h1}" "${h2}" "Modifying .github/actions does not alter code_tree_hash (origin/main v2.6.0 parity)"
+
+    # Verify single source of truth array excludes .github/actions and keeps canonical dirs/files
+    local found_actions="false"
+    local d=""
+    for d in "${MATRIX_CODE_TREE_DIRS[@]}"; do
+        if [[ "${d}" == ".github/actions" ]]; then
+            found_actions="true"
+            break
+        fi
+    done
+    assert_equals "false" "${found_actions}" "MATRIX_CODE_TREE_DIRS excludes .github/actions for origin/main parity"
+
+    local expected_files="deploy.sh setup.sh config/server.conf.example Makefile .agents/knowledge/matrix-profiles.json"
+    local expected_dirs="lib templates .github/workflows .agents/scripts .agents/hooks tests"
+    assert_equals "${expected_files}" "${MATRIX_CODE_TREE_FILES[*]}" "MATRIX_CODE_TREE_FILES matches canonical origin/main file list"
+    assert_equals "${expected_dirs}" "${MATRIX_CODE_TREE_DIRS[*]}" "MATRIX_CODE_TREE_DIRS matches canonical origin/main dir list"
+
+    # Verify run-vmware-matrix.sh waits SSH_RATE_LIMIT_COOLDOWN_SEC between post-reboot render_verify_conf and --verify
+    local post_reboot_block=""
+    post_reboot_block="$(awk '/if \[\[ "\$\{status\}" -eq 0 && "\$\{VERIFY_REBOOT\}" == true \]\]; then/,/if \[\[ "\$\{status\}" -eq 0 && "\$\{VERIFY_LIVE\}" == true \]\]; then/' "${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh")"
+    assert_match 'render_verify_conf "\$\{reboot_ip\}"' "${post_reboot_block}" "post-reboot block renders verify conf for reboot_ip"
+    assert_match 'sleep "\$\{SSH_RATE_LIMIT_COOLDOWN_SEC\}"' "${post_reboot_block}" "post-reboot block waits SSH_RATE_LIMIT_COOLDOWN_SEC before --verify"
+    assert_match 'deploy\.sh" --config "\$\{tmp_conf\}" --verify' "${post_reboot_block}" "post-reboot block runs deploy.sh --verify"
+
+    local line_render="" line_sleep="" line_verify=""
+    # shellcheck disable=SC2016
+    line_render="$(grep -n 'render_verify_conf "${reboot_ip}"' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    # shellcheck disable=SC2016
+    line_sleep="$(grep -n 'sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    # shellcheck disable=SC2016
+    line_verify="$(grep -n 'deploy\.sh" --config "${tmp_conf}" --verify' <<< "${post_reboot_block}" | head -n 1 | cut -d: -f1)"
+    if [[ -n "${line_render}" && -n "${line_sleep}" && -n "${line_verify}" && "${line_render}" -lt "${line_sleep}" && "${line_sleep}" -lt "${line_verify}" ]]; then
+        log_test_pass "post-reboot cooldown sleep is ordered between render_verify_conf and deploy.sh --verify"
+    else
+        log_test_fail "post-reboot cooldown sleep is ordered between render_verify_conf and deploy.sh --verify" \
+            "render=${line_render}, sleep=${line_sleep}, verify=${line_verify}"
+    fi
+
+    # Verify workflow_pr.sh stages both os-matrix-state.json and os-matrix-state.json.asc
+    local wf_pr_txt=""
+    wf_pr_txt="$(cat "${REPO_ROOT}/.agents/scripts/lib/workflow_pr.sh")"
+    assert_match 'os-matrix-state\.json\.asc' "${wf_pr_txt}" "workflow_pr.sh handles os-matrix-state.json.asc"
+    assert_match 'verify_matrix_state_signature' "${wf_pr_txt}" "workflow_pr.sh verifies detached matrix signature before branching"
+    assert_match 'EXIT_CODE_GATE_BLOCKED' "${wf_pr_txt}" "workflow_pr.sh exits EXIT_CODE_GATE_BLOCKED when .asc signature is missing/stale"
+
+    rm -rf "${sandbox}"
+}
+
 main() {
     test_ubuntu_lts_matrix_definition
     test_dual_tier_gatekeeper_hash
     test_vmware_safety_guards
     test_generic_cd_orchestrator
     test_pr1_enterprise_hardening_contracts
+    test_code_tree_parity_with_origin_main
 
     echo ""
     echo "Workflow & Matrix Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

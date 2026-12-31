@@ -31,6 +31,24 @@ readonly REQUIRED_MATRIX_PROFILES=(
     "vpn-nftables"
 )
 
+# Single source of truth for code_tree_hash and commit-diff gatekeeper scope
+readonly MATRIX_CODE_TREE_FILES=(
+    "deploy.sh"
+    "setup.sh"
+    "config/server.conf.example"
+    "Makefile"
+    ".agents/knowledge/matrix-profiles.json"
+)
+
+readonly MATRIX_CODE_TREE_DIRS=(
+    "lib"
+    "templates"
+    ".github/workflows"
+    ".agents/scripts"
+    ".agents/hooks"
+    "tests"
+)
+
 get_matrix_state_file() {
     local repo_root
     repo_root="$(get_repo_root)"
@@ -370,7 +388,18 @@ compute_code_tree_hash() {
         repo_root="$(get_repo_root)"
     fi
 
-    python3 - "${repo_root}" "${commit_sha}" << 'PYEOF'
+    local files_csv dirs_csv
+    files_csv="$(
+        IFS=,
+        echo "${MATRIX_CODE_TREE_FILES[*]}"
+    )"
+    dirs_csv="$(
+        IFS=,
+        echo "${MATRIX_CODE_TREE_DIRS[*]}"
+    )"
+
+    # Keep env prefix on a single line so kcov properly skips the Python heredoc body
+    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" python3 - "${repo_root}" "${commit_sha}" << 'PYEOF'
 import hashlib
 import os
 import shutil
@@ -382,21 +411,8 @@ GIT_BIN = shutil.which("git") or "/usr/bin/git"
 repo_root = os.path.abspath(sys.argv[1])
 commit_sha = sys.argv[2].strip()
 
-file_targets = [
-    "deploy.sh",
-    "setup.sh",
-    "config/server.conf.example",
-    "Makefile",
-    ".agents/knowledge/matrix-profiles.json",
-]
-dir_targets = [
-    "lib",
-    "templates",
-    ".github/workflows",
-    ".agents/scripts",
-    ".agents/hooks",
-    "tests",
-]
+file_targets = [p for p in os.environ["MATRIX_CODE_TREE_FILES_CSV"].split(",") if p]
+dir_targets = [p for p in os.environ["MATRIX_CODE_TREE_DIRS_CSV"].split(",") if p]
 
 def in_scope(rel_path):
     rel_norm = rel_path.replace(os.sep, "/")
@@ -713,8 +729,20 @@ verify_all_targets_passed() {
         current_tree_hash="$(compute_code_tree_hash "${repo_root}")"
     fi
 
-    python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
+    local files_csv dirs_csv
+    files_csv="$(
+        IFS=,
+        echo "${MATRIX_CODE_TREE_FILES[*]}"
+    )"
+    dirs_csv="$(
+        IFS=,
+        echo "${MATRIX_CODE_TREE_DIRS[*]}"
+    )"
+
+    # Keep env prefix on a single line so kcov properly skips the Python heredoc body
+    MATRIX_CODE_TREE_FILES_CSV="${files_csv}" MATRIX_CODE_TREE_DIRS_CSV="${dirs_csv}" python3 - "${state_file}" "${manifest_path}" "${expected_commit}" "${current_tree_hash}" "${repo_root}" << 'PYEOF'
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -724,17 +752,10 @@ GIT_BIN = shutil.which("git") or "/usr/bin/git"
 state_file, manifest_path, expected_commit, current_tree_hash, repo_root = sys.argv[1:6]
 
 CODE_TREE_PATHS = [
-    "deploy.sh",
-    "setup.sh",
-    "config/server.conf.example",
-    "Makefile",
-    ".agents/knowledge/matrix-profiles.json",
-    "lib",
-    "templates",
-    ".github/workflows",
-    ".agents/scripts",
-    ".agents/hooks",
-    "tests",
+    p for p in (
+        os.environ["MATRIX_CODE_TREE_FILES_CSV"].split(",")
+        + os.environ["MATRIX_CODE_TREE_DIRS_CSV"].split(",")
+    ) if p
 ]
 
 with open(manifest_path, "r", encoding="utf-8") as f:

@@ -61,6 +61,26 @@ EOF
         log_test_pass "extract_release_notes_from_changelog stops at next heading"
     fi
 
+    # Prerelease heading guard: 2.6.0 must not match 2.6.0-rc.1 when rc appears earlier
+    local cl_pre="${sandbox}/CHANGELOG-pre.md"
+    cat << 'EOF' > "${cl_pre}"
+# Changelog
+
+## [2.6.0-rc.1] - 2026-12-29
+- rc entry
+
+## [2.6.0] - 2026-12-30
+- ga entry
+EOF
+    local pre_notes=""
+    pre_notes="$(extract_release_notes_from_changelog "${cl_pre}" "2.6.0")"
+    assert_match "ga entry" "${pre_notes}" "extract_release_notes_from_changelog matches exact GA heading"
+    if grep -q "rc entry" <<< "${pre_notes}"; then
+        log_test_fail "extract_release_notes_from_changelog skips prerelease prefix" "Matched 2.6.0-rc.1"
+    else
+        log_test_pass "extract_release_notes_from_changelog skips prerelease prefix"
+    fi
+
     # PR body builders
     local b1="" b2="" b3=""
     b1="$(build_develop_pr_body "feat/demo")"
@@ -274,6 +294,65 @@ SH
     assert_equals "1" "${rc}" "execute_release_pr_flow refuses dirty working tree"
     rm -f "${fake_repo}/dirty.tmp"
 
+    # Negative & positive dirty-tree guard tests for --reuse-valid-matrix (WP-3)
+    local dirty_out=""
+    # Modify ONLY os-matrix-state.json and add untracked os-matrix-state.json.asc
+    printf '\n' >> "${fake_repo}/.agents/knowledge/os-matrix-state.json"
+    printf 'DUMMY_SIG\n' > "${fake_repo}/.agents/knowledge/os-matrix-state.json.asc"
+
+    # With reuse_valid_matrix=false, dirty os-matrix-state.json must fail closed
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "false" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses dirty os-matrix-state.json when reuse_valid_matrix=false"
+    assert_match "Working tree on 'develop' is dirty" "${dirty_out}" "dirty guard reports dirty tree when reuse_valid_matrix=false"
+
+    # With reuse_valid_matrix=true and ONLY matrix state + .asc dirty, guard must PASS (fails later on invalid semver)
+    cat << 'SH' > "${fake_scripts}/release-version.sh"
+#!/bin/bash
+if [[ "$1" == "--print-next" ]]; then
+    echo "not-semver"
+fi
+exit 0
+SH
+    chmod +x "${fake_scripts}/release-version.sh"
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow advances past dirty guard when only matrix files are dirty"
+    assert_match "Computed invalid next SemVer" "${dirty_out}" "dirty guard allowed matrix-only changes with reuse_valid_matrix=true"
+
+    # With reuse_valid_matrix=true and an unrelated dirty/untracked file (including spaces), must fail closed
+    printf 'extra\n' > "${fake_repo}/extra file.txt"
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses unrelated dirty file even with reuse_valid_matrix=true"
+    assert_match "Working tree on 'develop' is dirty \('extra file\.txt'\)" "${dirty_out}" "dirty guard catches unrelated file with spaces"
+    rm -f "${fake_repo}/extra file.txt"
+
+    # With reuse_valid_matrix=true and a staged rename, must fail closed
+    printf 'rename-src\n' > "${fake_repo}/README.md"
+    git -C "${fake_repo}" add README.md
+    git -C "${fake_repo}" commit -m "docs: add rename source" > /dev/null 2>&1
+    git -C "${fake_repo}" mv README.md .agents/knowledge/os-matrix-state.json.renamed
+    rc=0
+    dirty_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "patch" "--reclone" "true" "true" 2>&1
+    )" || rc=$?
+    assert_equals "1" "${rc}" "execute_release_pr_flow refuses staged rename even with reuse_valid_matrix=true"
+    assert_match "rename/copy" "${dirty_out}" "dirty guard catches staged rename/copy"
+    git -C "${fake_repo}" reset --hard HEAD~1 > /dev/null 2>&1
+    git -C "${fake_repo}" checkout -- .agents/knowledge/os-matrix-state.json
+    rm -f "${fake_repo}/.agents/knowledge/os-matrix-state.json.asc"
+
     # Negative: execute_release_pr_flow rejects invalid computed SemVer & branch collision
     cat << 'SH' > "${fake_scripts}/release-version.sh"
 #!/bin/bash
@@ -328,11 +407,27 @@ SH
     git -C "${fake_repo}" add CHANGELOG.md
     git -C "${fake_repo}" commit -m "docs: add 0.9.0 test changelog entry" > /dev/null 2>&1
     git -C "${fake_repo}" push origin develop > /dev/null 2>&1
+    # Negative test: missing/invalid detached signature exits 2 (EXIT_CODE_GATE_BLOCKED) and stays on develop
+    rc=0
+    local neg_out=""
+    neg_out="$(
+        export PATH="${fake_bin}:${old_path}"
+        # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
+        check_ok() { return 0; }
+        execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "minor" "--reclone" "true" "check_ok" 2>&1
+    )" || rc=$?
+    assert_equals "2" "${rc}" "execute_release_pr_flow exits 2 when os-matrix-state.json.asc is missing"
+    assert_match "sign-matrix-state\.sh" "${neg_out}" "execute_release_pr_flow prints sign-matrix-state.sh instruction on missing .asc"
+    assert_equals "develop" "$(git -C "${fake_repo}" rev-parse --abbrev-ref HEAD)" "execute_release_pr_flow stays on develop when .asc missing"
+
+    # Happy path: execute_release_pr_flow with mocked signature check (hermetic: CI uses fetch-depth: 1 without origin/main)
     rc=0
     (
         export PATH="${fake_bin}:${old_path}"
         # shellcheck disable=SC2317,SC2329 # Invoked dynamically as check_fn callback
         check_ok() { return 0; }
+        # shellcheck disable=SC2317,SC2329 # Hermetic stub isolating PR branch/commit flow from host GPG & origin/main
+        verify_matrix_state_signature() { return 0; }
         execute_release_pr_flow "${fake_repo}" "${fake_scripts}" "false" "minor" "--reclone" "true" "check_ok" > /dev/null 2>&1
     ) || rc=$?
     assert_equals "0" "${rc}" "execute_release_pr_flow creates chore/release-v0.9.0 and opens PR via fake gh"

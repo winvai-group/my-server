@@ -461,7 +461,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ### Локальные зависимости и установка инструментов DevSecOps
 
-Все **10** инструментов ниже обязательны для выполнения `make doctor` и `make check` (политика fail-closed: отсутствие любой обязательной утилиты завершает проверку ненулевым кодом). Запрещено запускать удалённые скрипты через `curl | sh` — для всех релизных архивов и бинарников проверяйте контрольную сумму SHA-256.
+Все **10** инструментов ниже обязательны для выполнения `make doctor` и `make check` (политика fail-closed: отсутствие любой обязательной утилиты завершает проверку ненулевым кодом). `zizmor` запускается дополнительно в GitHub Actions CI (11-й инструмент, локально не обязателен). Запрещено запускать удалённые скрипты через `curl | sh` — для всех релизных архивов и бинарников проверяйте контрольную сумму SHA-256.
 
 | # | Инструмент | Назначение | Установка на Ubuntu 24.04 / 26.04 LTS | Команда проверки |
 | :-: | :--- | :--- | :--- | :--- |
@@ -487,13 +487,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | Команда / Скрипт | Назначение и основные флаги |
 | :--- | :--- |
 | `make worktree-new BRANCH=feat/<имя>` | `.agents/scripts/dev-workflow.sh worktree-new --branch feat/<имя> [--path <дир>] [--dry-run]` — обновляет `origin/develop`, создаёт worktree/ветку и устанавливает Git-хуки. |
-| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — единая локальная проверка: `bash -n`, `shellcheck`, `shfmt`, YAML, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check` и `audit-secrets.sh`. |
+| `make check` | `.agents/scripts/dev-workflow.sh check [--fix] [--dry-run]` — единая локальная проверка: `doctor` (10 инструментов), `bash -n`, `shellcheck`, `audit-inline-python.sh` (`ruff`), `shfmt`, `yamllint`, `actionlint`, `tests/run_tests.sh`, `audit-*`, `sync-docs.sh --check`, `audit-secrets.sh` и `trivy` (SBOM + поиск секретов). |
 | `make pr-develop` | `.agents/scripts/dev-workflow.sh pr-develop [--auto-squash] [--dry-run]` — выполняет `rebase` на `origin/develop`, запускает `check`, пушит ветку и создаёт/обновляет PR -> `develop`. |
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — безопасно удаляет смердженные worktree и локальные ветки. |
-| `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу, создаёт `chore/release-v<NEW_VER>` от `origin/develop` (fail-closed при коллизии), коммитит состояние матрицы и бамп SemVer и открывает PR `chore/release-v<NEW_VER> -> develop`. |
+| `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу (или переиспользует валидный подписанный `8/8` state), проверяет `os-matrix-state.json.asc` (выход `2` с командой подписи, если `.asc` отсутствует/устарел), создаёт `chore/release-v<NEW_VER>` от `origin/develop`, коммитит `os-matrix-state.json` + `.asc` + бамп SemVer и открывает PR `chore/release-v<NEW_VER> -> develop`. |
 | `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — проверяет чистый `develop`, `VERSION`, `CHANGELOG.md` и `gatekeeper-main.sh --branch main --commit HEAD` (без пересборки ВМ/Docker) и открывает/обновляет Release PR `develop -> main` (останавливается для Merge Commit человеком). |
 | `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--profiles all\|id1,id2] [--profiles-manifest <path>] [--record\|--no-record] [--dry-run]` — контейнерные smoke-проверки (Ubuntu 24.04 и 26.04 × 4 профиля) и unit-тесты. |
-| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--colocated] [--dry-run]` — последовательный E2E-прогон на VMware (2 ОС × 4 профиля = 8 запусков, откат `clean-baseline` перед каждым профилем, reboot и live-пробы включены по умолчанию) или CD-доставка. |
+| `.agents/scripts/run-os-matrix.sh` | `[-t <os_id>] [-p <id>] [-r FAIL\|PENDING] [--tier docker\|real] [--list] [--dry-run]` — ручная запись статусов `FAIL`/`PENDING` для схемы v2 (`PASS` строго запрещён; только раннерами). |
+| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--log-dir <dir>] [--colocated] [--dry-run]` — последовательный E2E-прогон на VMware (2 ОС × 4 профиля = 8 запусков, откат `clean-baseline` перед каждым профилем, reboot и live-пробы включены по умолчанию, по-профильные логи `0600` + `summary.log` в git-ignored `logs/vmware-matrix/<utc-ts>/`, реальный `remote_exit` из `deploy.sh`) или CD-доставка. |
 | `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <дир>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (или `make export-profiles`) — экспортирует локальные git-ignored `config/profiles/*.conf` (права `0600`) из `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <путь> [--dry-run]` (или `make verify-live CD_CONFIG=<путь>`) — недеструктивные внешние пробы SSH/forwarding и запуск `deploy.sh --verify` на сервере. |
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--repo-root <dir>] [--profiles-manifest <path>] [--summary]` — проверяет схему v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` с `verify_reboot=true` и `verify_live=true`) и detached GPG-подпись аттестации (`os-matrix-state.json.asc`) для активного `code_tree_hash`. |
@@ -521,16 +522,17 @@ flowchart TD
     end
 
     subgraph ReleasePromotion ["Последовательный VMware E2E и промоушен"]
-        DEV --> REL_PREP["Подготовка релиза<br/>1. Прогон чистых VMware-клонов Ubuntu 24.04 и 26.04 (по 1 ВМ)<br/>2. SemVer бамп: release-version.sh<br/>3. Обновление CHANGELOG.md и VERSION"]
-        REL_PREP --> PR2["Release PR develop -> main (Merge Commit)"]
+        DEV --> REL_PREP["Подготовка релиза<br/>1. 8/8 Docker + 8/8 VMware последовательный E2E (по 1 ВМ)<br/>2. Подпись человеком os-matrix-state.json.asc (sign-matrix-state.sh)<br/>3. release-pr: коммит state+.asc + VERSION/CHANGELOG -> PR develop"]
+        REL_PREP --> PR2["Release PR develop -> main (Merge Commit человеком)"]
         PR2 --> GATE["Гейткипер ветки main<br/>• gatekeeper-main.sh (8/8 Docker + 8/8 VMware)<br/>• Проверка code_tree_hash и GPG-подписи"]
         GATE --> MAIN["Ветка main<br/>(Неизменяемый production-источник)"]
     end
 
     subgraph Distribution ["Дистрибуция, релизы и CD"]
-        MAIN --> TAG["Аннотированный Git-тег (vMAJOR.MINOR.PATCH)"]
-        TAG --> GH_REL["GitHub Release + SBOM + SHA256SUMS"]
-        MAIN --> CD["Универсальный CD: run-cd-deploy.sh --config server.conf"]
+        MAIN --> TAG["GPG-подписанный тег человеком (vMAJOR.MINOR.PATCH)<br/>release-version.sh --tag && git push origin vX.Y.Z"]
+        TAG --> WAIT["environment: release<br/>15-мин wait_timer"]
+        WAIT --> GH_REL["Immutable GitHub Release + SBOM + SHA256SUMS + Attestations"]
+        MAIN --> CD["Универсальный CD: make cd CD_CONFIG=server.conf"]
     end
 ```
 
@@ -542,7 +544,8 @@ flowchart TD
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).
 - Автоматизированное повышение версий через `.agents/scripts/release-version.sh --bump <major|minor|patch>`.
-- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый при пуше тега `v*.*.*`: проверяет строгий формат SemVer до `git fetch --force`, совпадение с `VERSION`, верифицирует GPG-подпись тега (ровно 1 строка `VALIDSIG`) строго по ключу `origin/main:.github/release-gpg-pubkey.asc` во временном изолированном `GNUPGHOME`, выполняет fail-closed проверку `security-advisories` для `dnscrypt-proxy` в read-only job `verify-release-eligibility` (без передачи write-токена в composite action), запускает `gatekeeper-main.sh` из отдельного detached worktree `origin/main`, делегирует сборку бандла, обогащение воспроизводимого CycloneDX SBOM, проверку уязвимостей реального SHA-256-верифицированного бинарника `dnscrypt-proxy` и `trivy sbom` локальному composite action `.github/actions/build-and-scan-sbom` (`run-advisory-check: "false"`), ожидает 15-минутное окно `environment: release`, вычисляет `SHA256SUMS`, формирует аттестации **SLSA build provenance** и **типизированного CycloneDX SBOM** (`actions/attest`, для публичных репозиториев) и публикует неизменяемый релиз на GitHub.
+- Автоматический пайплайн релизов (`.github/workflows/release.yml`), запускаемый по `tags: ['v*']` (строгая SemVer-валидация до `git fetch --force`; prerelease-теги с `-` автоматически публикуются с `prerelease: true`), проверяет совпадение с `VERSION`, верифицирует GPG-подпись тега (ровно 1 строка `VALIDSIG`) строго по ключу `origin/main:.github/release-gpg-pubkey.asc` во временном изолированном `GNUPGHOME`, выполняет fail-closed проверку `security-advisories` для `dnscrypt-proxy` в read-only job `verify-release-eligibility` (без передачи write-токена в composite action), запускает `gatekeeper-main.sh` из отдельного detached worktree `origin/main`, делегирует сборку бандла, обогащение воспроизводимого CycloneDX SBOM, проверку уязвимостей реального SHA-256-верифицированного бинарника `dnscrypt-proxy` и `trivy sbom` локальному composite action `.github/actions/build-and-scan-sbom` (`run-advisory-check: "false"`), ожидает 15-минутное окно `environment: release`, вычисляет `SHA256SUMS`, формирует аттестации **SLSA build provenance** и **типизированного CycloneDX SBOM** (`actions/attest`, для публичных репозиториев) и публикует неизменяемый релиз на GitHub.
+  Примечание: все три GitHub Rulesets требуют `required_signatures: true`. При `Squash & Merge` GitHub проверяет подписи всех исходных коммитов в ветке PR (`git config --local user.signingkey "<RELEASE_SUB_FPR>!" && git config --local commit.gpgsign true`; отпечатки ключей хранятся только в `governance/README.md`).
   Локальная проверка выпущенных артефактов (официальная [документация Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)):
   ```bash
   git verify-tag v<VER>
@@ -554,6 +557,6 @@ flowchart TD
 - Серверно-независимый CD-оркестратор (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`, либо `make cd CD_CONFIG=<path>`) и последовательный прогон VMware с опциональным VMware CD (`.agents/scripts/run-vmware-matrix.sh`).
 
 ### Стандартные операционные процедуры (SOP)
-- **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge с автоудалением ветки) -> `make worktree-prune`.
-- **SOP-2: Промоушен релиза и CD**: `make release-pr BUMP=<тип>` (выполняет `check`, Docker + последовательный VMware E2E, создаёт `chore/release-v<NEW_VER>`, обновляет `VERSION`/`CHANGELOG.md`, открывает PR `chore/release-v<NEW_VER> -> develop`) -> Squash & Merge в `develop` -> `make promote-main` (проверяет `VERSION`/`CHANGELOG.md` и Gatekeeper без перезапуска ВМ, открывает Release PR `develop -> main`) -> Merge Commit человеком -> `release-version.sh --tag` на `main` -> CD деплой на целевой сервер (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` или `make cd CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
-- **SOP-3: Продакшн хотфикс**: Ответвление `hotfix/*` от `main` -> исправление и проверка Docker + VMware -> бамп патч-версии -> PR в `main` (Merge Commit) и тег -> обратный PR в `develop`.
+- **SOP-1: Задача в Worktree**: `make worktree-new BRANCH=feat/<имя>` -> реализация -> `make check` -> `make pr-develop` (Squash & Merge человеком или `--auto-squash`, автоудаление ветки) -> `make worktree-prune`.
+- **SOP-2: Промоушен релиза и CD**: `make release-pr BUMP=<тип>` (выполняет `check`, `8/8` Docker + последовательный `8/8` VMware E2E; если `.asc` отсутствует/устарел, завершается с кодом `2` и командой подписи) -> **Человек** подписывает `.agents/knowledge/os-matrix-state.json.asc` (`MATRIX_SIGNING_KEY="<MATRIX_SUB_FPR>!" .agents/scripts/sign-matrix-state.sh`) -> `.agents/scripts/dev-workflow.sh release-pr --bump <тип> --reuse-valid-matrix` (коммитит `os-matrix-state.json` + `.asc` + `VERSION`/`CHANGELOG.md`, открывает PR `chore/release-v<NEW_VER> -> develop`) -> **Человек** Squash & Merge в `develop` -> `make promote-main` (без перезапуска ВМ, открывает Release PR `develop -> main`) -> **Человек** Merge Commit -> **Человек** `.agents/scripts/release-version.sh --tag && git push origin "v$(tr -d '[:space:]' < VERSION)"` на `main` (`15-min wait_timer` на `environment: release`) -> CD деплой (`make cd CD_CONFIG=<path>` + `make verify-live CD_CONFIG=<path>`; опционально для VMware-лаборатории: `run-vmware-matrix.sh --cd`).
+- **SOP-3: Продакшн хотфикс (совместимый с `squash`-only `develop`)**: Ответвление `hotfix/*` от `main` -> исправление, `make check`, `8/8` Docker + `8/8` VMware -> **Человек** подписывает `.asc` (`sign-matrix-state.sh`) -> `release-version.sh --bump patch` -> PR в `main` (**Merge Commit** человеком) -> **Человек** `release-version.sh --tag && git push origin "v$(tr -d '[:space:]' < VERSION)"` (`15-min wait_timer`) -> обратный перенос через `cherry-pick` ветку `chore/backport-vX.Y.Z` от `origin/develop` -> PR в `develop` (**Squash & Merge**).

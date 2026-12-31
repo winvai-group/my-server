@@ -168,7 +168,7 @@ for target in "${TARGETS_TO_RUN[@]}"; do
             echo "[DRY-RUN] docker (${target}) profile='${pid}': generate-test-conf.sh --json-stdin && ./setup.sh --dry-run && ./deploy.sh --local --dry-run"
             PASSED_RUNS=$((PASSED_RUNS + 1))
         done
-        echo "[DRY-RUN] docker (${target}): tests/run_tests.sh (once per OS, module count >= 15)"
+        echo "[DRY-RUN] docker (${target}): tests/run_tests.sh (once per OS, module count >= 20)"
         continue
     fi
 
@@ -216,8 +216,8 @@ if [[ "${rc}" -ne 0 ]]; then
     exit "${rc}"
 fi
 count="$(printf "%s\n" "${out}" | awk "/^Total Test Modules :/ {print \$NF}")"
-if [[ -z "${count}" || "${count}" -lt 15 ]]; then
-    echo "ERROR: Expected >= 15 test modules executed, got ${count:-0}." >&2
+if [[ -z "${count}" || "${count}" -lt 20 ]]; then
+    echo "ERROR: Expected >= 20 test modules executed, got ${count:-0}." >&2
     exit 1
 fi
 '
