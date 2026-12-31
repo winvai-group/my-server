@@ -44,7 +44,6 @@ readonly MATRIX_CODE_TREE_DIRS=(
     "lib"
     "templates"
     ".github/workflows"
-    ".github/actions"
     ".agents/scripts"
     ".agents/hooks"
     "tests"

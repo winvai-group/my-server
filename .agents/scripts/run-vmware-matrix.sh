@@ -484,6 +484,8 @@ PYEOF
             else
                 render_verify_conf "${reboot_ip}" || status=$?
                 if [[ "${status}" -eq 0 ]]; then
+                    log_info "Waiting ${SSH_RATE_LIMIT_COOLDOWN_SEC}s to clear UFW SSH rate-limit window before post-reboot --verify..."
+                    sleep "${SSH_RATE_LIMIT_COOLDOWN_SEC}"
                     "${REPO_ROOT}/deploy.sh" --config "${tmp_conf}" --verify || status=$?
                     if [[ "${status}" -eq 0 ]]; then
                         did_reboot=true
