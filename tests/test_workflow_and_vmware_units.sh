@@ -5,7 +5,7 @@
 #          live_probes}.sh using isolated temp sandboxes and fake CLI binaries.
 #          Intentionally avoids 'env -i' so kcov traces every executed line.
 # ==============================================================================
-# shellcheck disable=SC2030,SC2031
+# shellcheck disable=SC2030,SC2031,SC2317
 
 set -euo pipefail
 
@@ -641,10 +641,210 @@ SH
     cleanup_test_sandbox "${sandbox}"
 }
 
+test_verify_flags_vmware_script() {
+    echo "=== Testing WP-12 verify-flags-vmware.sh Preview, Structure & Error Guards ==="
+    local script="${REPO_ROOT}/.agents/scripts/verify-flags-vmware.sh"
+    assert_file_exists "${script}" "verify-flags-vmware.sh exists"
+
+    # Script must NOT contain the old stub log_fatal or TODO placeholders
+    local src
+    src="$(< "${script}")"
+    if grep -qE 'requires active lab VM clones|TODO|FIXME' <<< "${src}"; then
+        log_test_fail "verify-flags-vmware.sh contains zero stubs/TODOs" "Found stub or TODO marker"
+    else
+        log_test_pass "verify-flags-vmware.sh contains zero stubs/TODOs"
+    fi
+
+    # Validate required evidence artifacts and shared library reuse
+    local token
+    for token in \
+        'lib/common\.sh' \
+        'lib/os_matrix_def\.sh' \
+        'lib/vmware_ctl\.sh' \
+        'commands\.log' \
+        '\.stdout\.log' \
+        '\.stderr\.log' \
+        'state-before\.txt' \
+        'state-run1\.txt' \
+        'state-run2\.txt' \
+        'state-run3\.txt' \
+        'state-post-reboot\.txt' \
+        'state-post-rollback\.txt' \
+        'SHA256SUMS'; do
+        assert_match "${token}" "${src}" "verify-flags-vmware.sh references required artifact/helper '${token}'"
+    done
+
+    local rc=0
+    local out=""
+    out="$("${script}" --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "verify-flags-vmware.sh --dry-run exits 0 without vmrun"
+    assert_match 'Target: ubuntu-24\.04' "${out}" "verify-flags-vmware.sh --dry-run includes ubuntu-24.04"
+    assert_match 'Target: ubuntu-26\.04' "${out}" "verify-flags-vmware.sh --dry-run includes ubuntu-26.04"
+    assert_match '7-step idempotency' "${out}" "verify-flags-vmware.sh --dry-run previews idempotency protocol"
+
+    rc=0
+    out="$("${script}" --target ubuntu-24.04 --dry-run 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "verify-flags-vmware.sh --target ubuntu-24.04 --dry-run exits 0"
+    if grep -q 'Target: ubuntu-26.04' <<< "${out}"; then
+        log_test_fail "verify-flags-vmware.sh --target ubuntu-24.04 excludes 26.04" "Found ubuntu-26.04"
+    else
+        log_test_pass "verify-flags-vmware.sh --target ubuntu-24.04 excludes 26.04"
+    fi
+
+    rc=0
+    "${script}" --target invalid-os --dry-run > /dev/null 2>&1 || rc=$?
+    assert_equals "3" "${rc}" "verify-flags-vmware.sh rejects invalid --target"
+
+    # Fail closed when config file is missing (non-dry-run)
+    local missing_out=""
+    rc=0
+    missing_out="$("${script}" --config "/tmp/nonexistent-vmware-lab-$$.conf" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "verify-flags-vmware.sh fails closed on missing config file"
+    assert_match 'not found' "${missing_out}" "verify-flags-vmware.sh reports missing config file"
+
+    # Fail closed when vmrun is missing even with a config file (non-dry-run)
+    local sb
+    sb="$(create_test_sandbox)"
+    local fake_lab_conf="${sb}/vmware-lab.conf"
+    cat << 'EOF' > "${fake_lab_conf}"
+VMRUN_BIN="/nonexistent/bin/vmrun"
+VMWARE_VM_ROOT_WIN="C:\\VMs"
+VMWARE_TEST_TARGETS=(
+    "ubuntu-24.04|test-u2404ser64b|clone-test-u2404ser64b|user|pw|192.0.2.10|198.51.100.10|sudo_password"
+)
+EOF
+    rc=0
+    missing_out="$(PATH="/usr/bin:/bin" "${script}" --config "${fake_lab_conf}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "verify-flags-vmware.sh fails closed when vmrun is absent"
+    assert_match 'vmrun is not available' "${missing_out}" "verify-flags-vmware.sh reports missing vmrun"
+    cleanup_test_sandbox "${sb}"
+}
+
+test_verify_flags_vmware_helpers() {
+    echo "=== Testing WP-12 verify-flags-vmware.sh Helper Functions (direct source) ==="
+    local sb
+    sb="$(create_test_sandbox)"
+    local saved_home="${HOME}"
+    local old_path="${PATH}"
+    local stub_bin="${sb}/bin"
+    local call_log="${sb}/calls.log"
+    mkdir -p "${stub_bin}" "${sb}/logs"
+    : > "${call_log}"
+
+    cat << 'SH' > "${stub_bin}/ssh"
+#!/bin/bash
+printf 'ssh %s\n' "$*" >> "${VF_CALL_LOG}"
+exit 0
+SH
+    cat << 'SH' > "${stub_bin}/scp"
+#!/bin/bash
+printf 'scp %s\n' "$*" >> "${VF_CALL_LOG}"
+exit 0
+SH
+    cat << 'SH' > "${stub_bin}/sshpass"
+#!/bin/bash
+printf 'sshpass %s\n' "$*" >> "${VF_CALL_LOG}"
+exit 0
+SH
+    cat << 'SH' > "${stub_bin}/ssh-keyscan"
+#!/bin/bash
+if [[ "${VF_KEYSCAN_EMPTY:-false}" == "true" ]]; then
+    exit 0
+fi
+printf '192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST\n'
+SH
+    chmod +x "${stub_bin}"/*
+
+    local helper_runner="${sb}/run_verify_flags_helpers.sh"
+    cat << 'RUNNER' > "${helper_runner}"
+#!/bin/bash
+# shellcheck disable=SC2030,SC2031,SC2317
+set -euo pipefail
+REPO_ROOT="$1"
+SB="$2"
+CALL_LOG="$3"
+source "${REPO_ROOT}/tests/framework.sh"
+export VF_CALL_LOG="${CALL_LOG}"
+source "${REPO_ROOT}/.agents/scripts/verify-flags-vmware.sh"
+
+TARGET_CHOICE="all"
+parse_args --config "${SB}/custom.conf" --target ubuntu-24.04 --log-dir "${SB}/logs" --dry-run
+assert_equals "${SB}/custom.conf" "${CONF_FILE}" "parse_args sets --config"
+assert_equals "ubuntu-24.04" "${TARGET_CHOICE}" "parse_args sets --target"
+assert_equals "${SB}/logs" "${LOG_DIR}" "parse_args sets --log-dir"
+assert_equals "true" "${DRY_RUN}" "parse_args sets --dry-run"
+assert_equals "ubuntu-24.04" "$(resolve_targets)" "resolve_targets returns single target"
+TARGET_CHOICE="all"
+assert_equals $'ubuntu-24.04\nubuntu-26.04' "$(resolve_targets)" "resolve_targets returns both Ubuntu LTS targets"
+assert_match 'clean-baseline' "$(print_plan_for_target ubuntu-24.04)" "print_plan_for_target includes baseline snapshot"
+
+fmt_out="$(format_cmd_for_log echo "hello world" "a;b")"
+assert_match 'hello\\ world' "${fmt_out}" "format_cmd_for_log escapes spaces"
+
+MASTER_COMMANDS_LOG="${SB}/logs/master-commands.log"
+: > "${MASTER_COMMANDS_LOG}"
+: > "${SB}/logs/commands.log"
+run_logged_cmd "${SB}/logs" "ok_case" "ok" true > /dev/null 2>&1
+assert_equals "1" "${PASSED_ASSERTIONS}" "run_logged_cmd counts passing ok assertion"
+run_logged_cmd "${SB}/logs" "exp_fail" "fail" false > /dev/null 2>&1
+assert_equals "2" "${PASSED_ASSERTIONS}" "run_logged_cmd counts expected fail assertion"
+run_logged_cmd "${SB}/logs" "unexp_fail" "ok" false > /dev/null 2>&1 || true
+assert_equals "1" "${FAILED_ASSERTIONS}" "run_logged_cmd counts unexpected failure"
+run_logged_cmd "${SB}/logs" "unexp_ok" "fail" true > /dev/null 2>&1 || true
+assert_equals "2" "${FAILED_ASSERTIONS}" "run_logged_cmd counts unexpected zero exit"
+assert_match 'id=ok_case' "$(< "${SB}/logs/commands.log")" "record_command_log writes target commands.log"
+assert_match 'id=exp_fail' "$(< "${MASTER_COMMANDS_LOG}")" "record_command_log writes master commands.log"
+
+printf 'payload\n' > "${SB}/logs/sample.txt"
+generate_sha256sums "${SB}/logs"
+assert_file_exists "${SB}/logs/SHA256SUMS" "generate_sha256sums creates SHA256SUMS"
+(cd "${SB}/logs" && sha256sum -c SHA256SUMS > /dev/null 2>&1)
+log_test_pass "generate_sha256sums produces valid checksums"
+
+render_conf "${SB}/rendered.conf" 'TARGET_ADMIN_USER=secadmin' 'TARGET_SSH_PORT=2222'
+assert_file_exists "${SB}/rendered.conf" "render_conf writes generated config"
+assert_match 'TARGET_ADMIN_USER="secadmin"' "$(< "${SB}/rendered.conf")" "render_conf sets TARGET_ADMIN_USER"
+
+ACTIVE_KNOWN_HOSTS="${SB}/known_hosts"
+: > "${ACTIVE_KNOWN_HOSTS}"
+pin_vm_host_key "clone-u2404" "192.0.2.10" "22"
+assert_match 'ssh-ed25519' "$(< "${ACTIVE_KNOWN_HOSTS}")" "pin_vm_host_key writes scanned ed25519 key"
+kh_rc=0
+VF_KEYSCAN_EMPTY=true pin_vm_host_key "clone-u2404" "192.0.2.10" "22" > /dev/null 2>&1 || kh_rc=$?
+assert_equals "1" "${kh_rc}" "pin_vm_host_key fails closed on empty scan"
+
+guest_ssh_exec "192.0.2.10" "22" "ubuntu" "password" "pw" "echo hi"
+guest_ssh_exec "192.0.2.10" "2222" "secadmin" "key" "${SB}/fake.key" "echo hi"
+guest_ssh_privileged "192.0.2.10" "22" "root" "password" "pw" "none" "" "id"
+guest_ssh_privileged "192.0.2.10" "2222" "secadmin" "key" "${SB}/fake.key" "sudo_nopasswd" "" "id"
+guest_ssh_privileged "192.0.2.10" "22" "ubuntu" "password" "pw" "sudo_password" "pw" "id"
+guest_ssh_privileged "192.0.2.10" "2222" "secadmin" "key" "${SB}/fake.key" "sudo_password" "pw" "id"
+upload_file_to_guest "192.0.2.10" "22" "ubuntu" "password" "pw" "${SB}/rendered.conf" "/tmp/r.conf"
+upload_file_to_guest "192.0.2.10" "2222" "secadmin" "key" "${SB}/fake.key" "${SB}/rendered.conf" "/tmp/r.conf"
+capture_guest_state "${SB}/state.txt" "192.0.2.10" "2222" "secadmin" "key" "${SB}/fake.key" "sudo_nopasswd" "" "/etc/ssl/custom/app.crt" "/var/lib/restic-repo"
+assert_file_exists "${SB}/state.txt" "capture_guest_state writes output file"
+assert_match 'sudo -n' "$(< "${CALL_LOG}")" "guest_ssh_privileged invokes sudo -n for sudo_nopasswd"
+assert_match 'sudo -S' "$(< "${CALL_LOG}")" "guest_ssh_privileged invokes sudo -S for sudo_password"
+assert_match 'scp ' "$(< "${CALL_LOG}")" "upload_file_to_guest invokes scp"
+
+rm -f "${ACTIVE_KNOWN_HOSTS}"
+((TEST_FAILED == 0)) || exit 1
+RUNNER
+    chmod +x "${helper_runner}"
+    local rc=0
+    PATH="${stub_bin}:${old_path}" bash "${helper_runner}" "${REPO_ROOT}" "${sb}" "${call_log}" || rc=$?
+    assert_equals "0" "${rc}" "verify-flags-vmware.sh helper runner passes all assertions"
+
+    HOME="${saved_home}"
+    cleanup_test_sandbox "${sb}"
+}
+
 main() {
     test_workflow_pr_helpers
     test_vmware_ctl_with_fake_vmrun
     test_live_probes_helpers
+    test_verify_flags_vmware_script
+    test_verify_flags_vmware_helpers
 
     echo ""
     echo "Workflow & VMware Unit Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

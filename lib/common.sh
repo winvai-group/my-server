@@ -85,6 +85,207 @@ log_fatal() {
     exit "${EXIT_ERR_EXEC}"
 }
 
+log_fatal_code() {
+    local code="$1"
+    shift
+    log_message "FATAL" "${COLOR_RED}" "$@"
+    exit "${code}"
+}
+
+#######################################
+# Escapes special replacement characters (\, |, &) for sed 's|...|...|g'.
+# Arguments:
+#   Raw string value
+# Outputs:
+#   Escaped string safe for sed replacement with '|' delimiter
+#######################################
+escape_sed_replacement() {
+    printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
+}
+
+#######################################
+# Validates a --rollback backup directory path against traversal and shell
+# metacharacters. Allows spaces in legitimate directory names (escaped with
+# printf '%q' for remote SSH invocation).
+# Arguments:
+#   Backup directory path string
+# Returns:
+#   0 if valid, 1 otherwise
+#######################################
+validate_rollback_dir_path() {
+    local dir="$1"
+    if [[ -z "${dir}" || "${dir}" != /* ]]; then
+        return 1
+    fi
+    if [[ "${dir}" =~ (^|/)\.\.(/|$) ]]; then
+        return 1
+    fi
+    # Reject control characters, newlines, tabs, and shell metacharacters.
+    if [[ ! "${dir}" =~ ^/[A-Za-z0-9._/\ -]+$ ]]; then
+        return 1
+    fi
+    return 0
+}
+
+#######################################
+# Verifies DNS resolution strictly by checking dig output for status: NOERROR
+# AND at least one valid IPv4/IPv6 answer record (never relying on exit code 0).
+# Arguments:
+#   Nameserver IP (without '@')
+#   Query domain (default: example.com)
+#   Optional transport flag ("" for UDP, "+tcp" for TCP)
+#   Optional timeout in seconds (default: DIG_TIMEOUT_SEC)
+#   Optional tries count (default: 1)
+# Returns:
+#   0 only when status: NOERROR and a valid A/AAAA answer IP are present
+#######################################
+verify_dns_resolution() {
+    local server_ip="$1"
+    local domain="${2:-example.com}"
+    local proto_flag="${3:-}"
+    local timeout_sec="${4:-${DIG_TIMEOUT_SEC}}"
+    local tries="${5:-1}"
+
+    if ! command -v dig > /dev/null 2>&1; then
+        return 1
+    fi
+
+    local dig_cmd=(dig)
+    if [[ -n "${proto_flag}" ]]; then
+        dig_cmd+=("${proto_flag}")
+    fi
+    dig_cmd+=("@${server_ip}" "${domain}" "+time=${timeout_sec}" "+tries=${tries}" "+noall" "+comments" "+answer")
+
+    local dig_out=""
+    if ! dig_out="$("${dig_cmd[@]}" 2> /dev/null)"; then
+        return 1
+    fi
+
+    if ! grep -qE 'status:[[:space:]]*NOERROR\b' <<< "${dig_out}"; then
+        return 1
+    fi
+
+    # Require at least one valid A or AAAA answer record (IPv4 octets 0..255 or valid IPv6 in rdata column)
+    if awk '
+        /^;/ || NF < 5 { next }
+        $4 == "A" {
+            if (split($5, p, ".") == 4) {
+                ok = 1
+                for (i = 1; i <= 4; i++) {
+                    if (p[i] !~ /^[0-9]+$/ || p[i] + 0 > 255) ok = 0
+                    if (length(p[i]) > 1 && substr(p[i], 1, 1) == "0") ok = 0
+                }
+                if (ok) { found = 1; exit 0 }
+            }
+        }
+        $4 == "AAAA" {
+            ip = $5
+            if (ip ~ /^[0-9A-Fa-f:]+$/ && index(ip, ":::") == 0 && gsub(/::/, "::", ip) <= 1) {
+                colons = gsub(/:/, ":", ip)
+                if (colons >= 2 && colons <= 7) { found = 1; exit 0 }
+            }
+        }
+        END { exit (found ? 0 : 1) }
+    ' <<< "${dig_out}"; then
+        return 0
+    fi
+    return 1
+}
+
+#######################################
+# Checks whether an exact username appears in a list of usernames (literal match).
+# Arguments:
+#   Target username
+#   Remaining arguments: candidate usernames
+# Returns:
+#   0 if exact match found, 1 otherwise
+#######################################
+_user_in_list() {
+    local needle="$1"
+    shift
+    local item
+    for item in "$@"; do
+        if [[ "${item}" == "${needle}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+#######################################
+# Splits and validates a space-separated list of TCP/UDP ports or A:B ranges.
+# Rejects port 22 (single or covered by range), duplicates, and invalid tokens.
+# Arguments:
+#   Space-separated port/range string
+#   Config variable name (for error messages)
+# Returns:
+#   0 if valid; exits with EXIT_ERR_CONFIG otherwise
+#######################################
+validate_ufw_extra_ports() {
+    local raw_list="$1"
+    local var_name="$2"
+    [[ -z "${raw_list}" ]] && return 0
+
+    local seen=" "
+    local token start_p end_p
+    for token in ${raw_list}; do
+        if [[ "${token}" =~ ^[1-9][0-9]*$ ]]; then
+            if ((10#${token} < MIN_VALID_PORT || 10#${token} > MAX_VALID_PORT)); then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: port '${token}' must be between ${MIN_VALID_PORT} and ${MAX_VALID_PORT}."
+            fi
+            if ((10#${token} == PORT_SSH_DEFAULT)); then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: port ${PORT_SSH_DEFAULT} is forbidden to preserve hardened SSH policy."
+            fi
+        elif [[ "${token}" =~ ^([1-9][0-9]*):([1-9][0-9]*)$ ]]; then
+            start_p="${BASH_REMATCH[1]}"
+            end_p="${BASH_REMATCH[2]}"
+            if ((10#${start_p} < MIN_VALID_PORT || 10#${end_p} > MAX_VALID_PORT || 10#${start_p} >= 10#${end_p})); then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: invalid port range '${token}' (expected A:B with ${MIN_VALID_PORT} <= A < B <= ${MAX_VALID_PORT})."
+            fi
+            if ((10#${start_p} <= PORT_SSH_DEFAULT && PORT_SSH_DEFAULT <= 10#${end_p})); then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: port range '${token}' must not include legacy SSH port ${PORT_SSH_DEFAULT}."
+            fi
+        else
+            log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: invalid port/range token '${token}'."
+        fi
+
+        if [[ "${seen}" == *" ${token} "* ]]; then
+            log_fatal_code "${EXIT_ERR_CONFIG}" "${var_name}: duplicate port/range entry '${token}'."
+        fi
+        seen+="${token} "
+    done
+}
+
+#######################################
+# Validates an IPv4 address or optional IPv4/CIDR token (octets 0..255, prefix 0..32).
+# Arguments:
+#   IPv4 or IPv4/CIDR string
+# Returns:
+#   0 if valid, 1 otherwise
+#######################################
+_is_valid_ipv4_or_cidr() {
+    local token="$1"
+    local ip_part="${token%%/*}"
+    local cidr_part=""
+    if [[ "${token}" == */* ]]; then
+        cidr_part="${token#*/}"
+        [[ "${token}" == */*/* ]] && return 1
+        if [[ ! "${cidr_part}" =~ ^[0-9]+$ ]] || ((cidr_part > 32)); then
+            return 1
+        fi
+    fi
+    if [[ ! "${ip_part}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+        return 1
+    fi
+    local octet
+    for octet in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"; do
+        if ((10#${octet} > 255)); then
+            return 1
+        fi
+    done
+    return 0
+}
+
 # ------------------------------------------------------------------------------
 # User Environment Helpers
 # ------------------------------------------------------------------------------
@@ -202,7 +403,90 @@ init_backup_directory() {
         chmod "${PERM_BACKUP_DIR}" "${BACKUP_RUN_DIR}"
         touch "${BACKUP_RUN_DIR}/manifest.log"
         chmod "${PERM_SECURE_CONFIG}" "${BACKUP_RUN_DIR}/manifest.log"
+        record_pre_run_state "${BACKUP_RUN_DIR}/state.env"
         log_info "Initialized atomic backup run directory: ${BACKUP_RUN_DIR}"
+    fi
+}
+
+#######################################
+# Captures pre-hardening runtime state (UFW, ssh.socket, apport, hostname,
+# timezone) as data-only key=value pairs for accurate rollback restoration.
+# Arguments:
+#   Path to state.env file inside BACKUP_RUN_DIR
+#######################################
+record_pre_run_state() {
+    local state_file="$1"
+    [[ -f "${state_file}" ]] && return 0
+
+    local pre_ufw_active="unknown"
+    if command -v ufw &> /dev/null; then
+        if ufw status 2> /dev/null | grep -qi "Status: active"; then
+            pre_ufw_active="true"
+        else
+            pre_ufw_active="false"
+        fi
+    fi
+
+    local pre_ssh_socket_enabled="false"
+    local pre_ssh_socket_active="false"
+    local pre_apport_enabled="unknown"
+    local pre_apport_active="false"
+    if command -v systemctl &> /dev/null; then
+        local sock_state
+        sock_state="$(systemctl is-enabled ssh.socket 2> /dev/null | head -n1 || true)"
+        if [[ "${sock_state}" == "enabled" || "${sock_state}" == "enabled-runtime" ]]; then
+            pre_ssh_socket_enabled="true"
+        fi
+        if systemctl is-active --quiet ssh.socket 2> /dev/null; then
+            pre_ssh_socket_active="true"
+        fi
+        pre_apport_enabled="$(systemctl is-enabled apport.service 2> /dev/null | head -n1 || true)"
+        pre_apport_enabled="${pre_apport_enabled:-absent}"
+        if systemctl is-active --quiet apport.service 2> /dev/null; then
+            pre_apport_active="true"
+        fi
+    fi
+
+    local pre_hostname=""
+    if command -v hostnamectl &> /dev/null; then
+        pre_hostname="$(hostnamectl --static 2> /dev/null || true)"
+    fi
+    if [[ -z "${pre_hostname}" ]]; then
+        pre_hostname="$(hostname 2> /dev/null || true)"
+    fi
+
+    local pre_timezone=""
+    if command -v timedatectl &> /dev/null; then
+        pre_timezone="$(timedatectl show -p Timezone --value 2> /dev/null || true)"
+    fi
+
+    {
+        printf 'PRE_UFW_ACTIVE=%s\n' "${pre_ufw_active}"
+        printf 'PRE_SSH_SOCKET_ENABLED=%s\n' "${pre_ssh_socket_enabled}"
+        printf 'PRE_SSH_SOCKET_ACTIVE=%s\n' "${pre_ssh_socket_active}"
+        printf 'PRE_APPORT_ENABLED=%s\n' "${pre_apport_enabled}"
+        printf 'PRE_APPORT_ACTIVE=%s\n' "${pre_apport_active}"
+        printf 'PRE_HOSTNAME=%s\n' "${pre_hostname}"
+        printf 'PRE_TIMEZONE=%s\n' "${pre_timezone}"
+    } > "${state_file}"
+    chmod "${PERM_SECURE_CONFIG}" "${state_file}"
+}
+
+#######################################
+# Records a non-file rollback state marker (e.g. STATE|UNIT|apport.service)
+# once per backup manifest.
+# Arguments:
+#   Marker type (e.g. UNIT, NEW_SWAP)
+#   Target identifier (e.g. apport.service, /swapfile)
+#######################################
+record_backup_marker() {
+    local marker_type="$1"
+    local target_id="$2"
+    init_backup_directory
+    if ! awk -F'|' -v m="${marker_type}" -v t="${target_id}" '$2 == m && $5 == t { found = 1 } END { exit !found }' "${BACKUP_RUN_DIR}/manifest.log"; then
+        local ts
+        ts="$(date '+%Y-%m-%d %H:%M:%S.%3N')"
+        echo "${ts}|${marker_type}|000|root:root|${target_id}" >> "${BACKUP_RUN_DIR}/manifest.log"
     fi
 }
 
@@ -287,6 +571,31 @@ restore_backup() {
     fi
 
     log_warn "Starting rollback from backup snapshot: ${backup_dir}"
+    log_warn "NOTE: Configuration rollback does NOT revert APT package upgrades or newly created OS users/groups; use a VM/VPS snapshot for full-OS recovery."
+
+    # Read optional pre-run state metadata safely as key=value data (never source)
+    local pre_ufw_active="unknown"
+    local pre_ssh_socket_enabled="false"
+    local pre_ssh_socket_active="false"
+    local pre_apport_enabled="unknown"
+    local pre_apport_active="false"
+    local pre_hostname=""
+    local pre_timezone=""
+    local state_file="${backup_dir}/state.env"
+    if [[ -f "${state_file}" ]]; then
+        local skey sval
+        while IFS='=' read -r skey sval || [[ -n "${skey}" ]]; do
+            case "${skey}" in
+                PRE_UFW_ACTIVE) pre_ufw_active="${sval}" ;;
+                PRE_SSH_SOCKET_ENABLED) pre_ssh_socket_enabled="${sval}" ;;
+                PRE_SSH_SOCKET_ACTIVE) pre_ssh_socket_active="${sval}" ;;
+                PRE_APPORT_ENABLED) pre_apport_enabled="${sval}" ;;
+                PRE_APPORT_ACTIVE) pre_apport_active="${sval}" ;;
+                PRE_HOSTNAME) pre_hostname="${sval}" ;;
+                PRE_TIMEZONE) pre_timezone="${sval}" ;;
+            esac
+        done < "${state_file}"
+    fi
 
     local restore_errors=0
     local touch_ssh=false
@@ -306,6 +615,16 @@ restore_backup() {
     local _ts orig_hash orig_perm orig_owner orig_file
     while IFS='|' read -r _ts orig_hash orig_perm orig_owner orig_file; do
         [[ -z "${orig_file}" ]] && continue
+
+        # Handle non-file unit state markers recorded in manifest.log
+        if [[ "${orig_hash}" == "STATE" ]]; then
+            case "${orig_file}" in
+                apport.service | apport*) touch_apport=true ;;
+                ssh.socket) touch_ssh=true ;;
+            esac
+            continue
+        fi
+
         # Validate absolute target path with no traversal segments
         if [[ "${orig_file}" != /* || "${orig_file}" =~ (^|/)\.\.(/|$) ]]; then
             log_error "Refusing unsafe rollback target path: '${orig_file}'"
@@ -314,7 +633,19 @@ restore_backup() {
         fi
 
         local modified_ok=false
-        if [[ "${orig_hash}" == "NEW" ]]; then
+        if [[ "${orig_hash}" == "NEW_SWAP" ]]; then
+            if [[ -e "${orig_file}" ]]; then
+                log_info "Deactivating and removing swapfile created during hardening run: ${orig_file}"
+                if command -v swapoff &> /dev/null; then
+                    swapoff "${orig_file}" 2> /dev/null || true
+                fi
+                if ! rm -f -- "${orig_file}"; then
+                    log_error "Failed to remove NEW_SWAP file '${orig_file}'."
+                    restore_errors=$((restore_errors + 1))
+                fi
+            fi
+            continue
+        elif [[ "${orig_hash}" == "NEW" ]]; then
             if [[ -d "${orig_file}" && ! -L "${orig_file}" ]]; then
                 log_error "Refusing to remove directory marked NEW during rollback: '${orig_file}'"
                 restore_errors=$((restore_errors + 1))
@@ -376,7 +707,7 @@ restore_backup() {
         if [[ "${modified_ok}" == "true" ]]; then
             case "${orig_file}" in
                 /etc/ssh/*) touch_ssh=true ;;
-                /etc/nginx/*) touch_nginx=true ;;
+                /etc/nginx/* | /etc/systemd/system/nginx.service.d/*) touch_nginx=true ;;
                 /etc/ufw/*) touch_ufw=true ;;
                 /etc/sysctl.d/*) touch_sysctl=true ;;
                 /etc/fail2ban/*) touch_fail2ban=true ;;
@@ -391,29 +722,64 @@ restore_backup() {
         fi
     done < <(tac "${manifest}")
 
+    # Restore original hostname & timezone if captured in state.env
+    if [[ -n "${pre_hostname}" ]] && command -v hostnamectl &> /dev/null; then
+        local cur_hostname
+        cur_hostname="$(hostnamectl --static 2> /dev/null || hostname 2> /dev/null || true)"
+        if [[ "${cur_hostname}" != "${pre_hostname}" ]]; then
+            log_info "Restoring original hostname: ${pre_hostname}"
+            hostnamectl set-hostname "${pre_hostname}" 2> /dev/null || true
+        fi
+    fi
+    if [[ -n "${pre_timezone}" ]] && command -v timedatectl &> /dev/null; then
+        local cur_tz
+        cur_tz="$(timedatectl show -p Timezone --value 2> /dev/null || true)"
+        if [[ "${cur_tz}" != "${pre_timezone}" ]]; then
+            log_info "Restoring original timezone: ${pre_timezone}"
+            timedatectl set-timezone "${pre_timezone}" 2> /dev/null || true
+        fi
+    fi
+
     # Reload/restart only subsystems whose configuration files were actually restored/removed
     if command -v systemctl &> /dev/null; then
-        if [[ "${touch_dnscrypt}" == "true" || "${touch_restic}" == "true" || "${touch_ssh}" == "true" || "${touch_apport}" == "true" ]]; then
+        if [[ "${touch_dnscrypt}" == "true" || "${touch_restic}" == "true" || "${touch_ssh}" == "true" || "${touch_apport}" == "true" || "${touch_nginx}" == "true" ]]; then
             systemctl daemon-reload 2> /dev/null || true
         fi
         if [[ "${touch_apport}" == "true" ]]; then
             systemctl unmask apport.service apport-autoreport.timer apport-autoreport.path 2> /dev/null || true
+            if [[ "${pre_apport_enabled}" == "enabled" || "${pre_apport_enabled}" == "enabled-runtime" ]]; then
+                systemctl enable apport.service 2> /dev/null || true
+            fi
+            if [[ "${pre_apport_active}" == "true" ]]; then
+                systemctl start apport.service 2> /dev/null || true
+            fi
         fi
         if [[ "${touch_ssh}" == "true" ]]; then
-            systemctl unmask ssh.socket 2> /dev/null || true
-            if command -v sshd &> /dev/null && ! sshd -t; then
-                log_error "Restored SSH configuration failed 'sshd -t'; skipping SSH reload."
-                restore_errors=$((restore_errors + 1))
-            elif _unit_exists "ssh.service"; then
-                systemctl reload ssh || {
-                    log_error "Failed to reload ssh.service after rollback."
+            if [[ "${pre_ssh_socket_enabled}" == "true" || "${pre_ssh_socket_active}" == "true" ]]; then
+                systemctl unmask ssh.socket 2> /dev/null || true
+                if command -v sshd &> /dev/null && ! sshd -t; then
+                    log_error "Restored SSH configuration failed 'sshd -t'; skipping ssh.socket restore."
                     restore_errors=$((restore_errors + 1))
-                }
-            elif _unit_exists "sshd.service"; then
-                systemctl reload sshd || {
-                    log_error "Failed to reload sshd.service after rollback."
+                else
+                    systemctl stop ssh.service sshd.service 2> /dev/null || true
+                    systemctl enable --now ssh.socket 2> /dev/null || true
+                fi
+            else
+                systemctl unmask ssh.socket 2> /dev/null || true
+                if command -v sshd &> /dev/null && ! sshd -t; then
+                    log_error "Restored SSH configuration failed 'sshd -t'; skipping SSH reload."
                     restore_errors=$((restore_errors + 1))
-                }
+                elif _unit_exists "ssh.service"; then
+                    systemctl reload ssh || {
+                        log_error "Failed to reload ssh.service after rollback."
+                        restore_errors=$((restore_errors + 1))
+                    }
+                elif _unit_exists "sshd.service"; then
+                    systemctl reload sshd || {
+                        log_error "Failed to reload sshd.service after rollback."
+                        restore_errors=$((restore_errors + 1))
+                    }
+                fi
             fi
         fi
         if [[ "${touch_nginx}" == "true" ]] && _unit_exists "nginx.service"; then
@@ -434,10 +800,18 @@ restore_backup() {
             }
         fi
         if [[ "${touch_ufw}" == "true" ]] && command -v ufw &> /dev/null; then
-            ufw reload > /dev/null || {
-                log_error "Failed to reload UFW firewall rules after rollback."
-                restore_errors=$((restore_errors + 1))
-            }
+            if [[ "${pre_ufw_active}" == "false" ]]; then
+                log_info "Restoring pre-hardening UFW disabled state..."
+                ufw --force disable > /dev/null || {
+                    log_error "Failed to disable UFW firewall during rollback."
+                    restore_errors=$((restore_errors + 1))
+                }
+            else
+                ufw reload > /dev/null || {
+                    log_error "Failed to reload UFW firewall rules after rollback."
+                    restore_errors=$((restore_errors + 1))
+                }
+            fi
         fi
         if [[ "${touch_fail2ban}" == "true" ]] && _unit_exists "fail2ban.service"; then
             systemctl restart fail2ban || {
@@ -659,15 +1033,18 @@ resolve_target_admin_user() {
         TARGET_ADMIN_USER="${DEFAULT_ADMIN_USER}"
         log_info "Single root user detected. Designating administrator: ${TARGET_ADMIN_USER}"
     else
-        # Non-root user(s) exist on the system
-        if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${INITIAL_USER}[[:space:]] ]]; then
+        # Non-root user(s) exist on the system: use exact literal comparison (never regex)
+        local allow_fallback="${ALLOW_ADMIN_USER_FALLBACK:-${DEFAULT_ALLOW_ADMIN_USER_FALLBACK}}"
+        if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" ]] && _user_in_list "${INITIAL_USER}" "${non_root_users[@]}"; then
             TARGET_ADMIN_USER="${INITIAL_USER}"
             log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
-        elif [[ -n "${TARGET_ADMIN_USER:-}" ]] && [[ " ${non_root_users[*]} " =~ [[:space:]]${TARGET_ADMIN_USER}[[:space:]] ]]; then
+        elif [[ -n "${TARGET_ADMIN_USER:-}" && "${TARGET_ADMIN_USER}" != "root" ]] && _user_in_list "${TARGET_ADMIN_USER}" "${non_root_users[@]}"; then
             log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
-        else
+        elif [[ "${allow_fallback}" == "true" ]]; then
             TARGET_ADMIN_USER="${non_root_users[0]}"
-            log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as administrator."
+            log_warn "ALLOW_ADMIN_USER_FALLBACK=true: falling back to first existing non-root user '${TARGET_ADMIN_USER}' (found: ${non_root_users[*]})."
+        else
+            log_fatal_code "${EXIT_ERR_CONFIG}" "Ambiguous existing non-root account(s) (${non_root_users[*]}): neither INITIAL_USER ('${INITIAL_USER:-}') nor TARGET_ADMIN_USER ('${TARGET_ADMIN_USER:-}') matches an existing user. Set TARGET_ADMIN_USER/INITIAL_USER explicitly, or set ALLOW_ADMIN_USER_FALLBACK='true' to allow legacy fallback."
         fi
     fi
     export TARGET_ADMIN_USER
@@ -688,15 +1065,60 @@ resolve_target_admin_user() {
 validate_config() {
     log_info "Validating configuration settings..."
 
-    # Validate TARGET_ADMIN_USER
+    # Validate TARGET_ADMIN_USER (EXIT_ERR_CONFIG on invalid/empty/root)
     if [[ -z "${TARGET_ADMIN_USER:-}" ]]; then
-        log_fatal "TARGET_ADMIN_USER is empty. A non-root admin user must be specified."
+        log_fatal_code "${EXIT_ERR_CONFIG}" "TARGET_ADMIN_USER is empty. A non-root admin user must be specified."
     fi
     if [[ "${TARGET_ADMIN_USER}" == "root" ]]; then
-        log_fatal "TARGET_ADMIN_USER cannot be 'root'. A dedicated administrator must be defined."
+        log_fatal_code "${EXIT_ERR_CONFIG}" "TARGET_ADMIN_USER cannot be 'root'. A dedicated administrator must be defined."
     fi
     if ! [[ "${TARGET_ADMIN_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
-        log_fatal "Invalid username format for TARGET_ADMIN_USER: ${TARGET_ADMIN_USER}"
+        log_fatal_code "${EXIT_ERR_CONFIG}" "Invalid username format for TARGET_ADMIN_USER: ${TARGET_ADMIN_USER}"
+    fi
+
+    # Validate ALLOW_ADMIN_USER_FALLBACK
+    ALLOW_ADMIN_USER_FALLBACK="${ALLOW_ADMIN_USER_FALLBACK:-${DEFAULT_ALLOW_ADMIN_USER_FALLBACK}}"
+    if [[ "${ALLOW_ADMIN_USER_FALLBACK}" != "true" && "${ALLOW_ADMIN_USER_FALLBACK}" != "false" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "ALLOW_ADMIN_USER_FALLBACK must be 'true' or 'false' (got '${ALLOW_ADMIN_USER_FALLBACK}')."
+    fi
+
+    # Validate INITIAL_PRIVILEGE_ESCALATION (reject unsupported 'su' mode explicitly)
+    if [[ -n "${INITIAL_PRIVILEGE_ESCALATION:-}" ]]; then
+        case "${INITIAL_PRIVILEGE_ESCALATION}" in
+            none | sudo_nopasswd | sudo_password) ;;
+            su)
+                log_fatal_code "${EXIT_ERR_CONFIG}" "INITIAL_PRIVILEGE_ESCALATION='su' is unsupported and disabled by security policy. Use only 'none', 'sudo_nopasswd', or 'sudo_password'."
+                ;;
+            *)
+                log_fatal_code "${EXIT_ERR_CONFIG}" "Invalid INITIAL_PRIVILEGE_ESCALATION '${INITIAL_PRIVILEGE_ESCALATION}'. Supported values: 'none', 'sudo_nopasswd', 'sudo_password'."
+                ;;
+        esac
+    fi
+
+    # Validate optional SSH_ALLOWED_USERS
+    SSH_ALLOWED_USERS="${SSH_ALLOWED_USERS:-}"
+    if [[ -n "${SSH_ALLOWED_USERS}" ]]; then
+        local seen_ssh_users=" "
+        local includes_target=false
+        local s_user
+        for s_user in ${SSH_ALLOWED_USERS}; do
+            if [[ "${s_user}" == "root" ]]; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "SSH_ALLOWED_USERS cannot contain 'root'."
+            fi
+            if [[ ! "${s_user}" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "SSH_ALLOWED_USERS contains invalid username '${s_user}'."
+            fi
+            if [[ "${seen_ssh_users}" == *" ${s_user} "* ]]; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "SSH_ALLOWED_USERS contains duplicate username '${s_user}'."
+            fi
+            seen_ssh_users+="${s_user} "
+            if [[ "${s_user}" == "${TARGET_ADMIN_USER}" ]]; then
+                includes_target=true
+            fi
+        done
+        if [[ "${includes_target}" != "true" ]]; then
+            log_fatal_code "${EXIT_ERR_CONFIG}" "SSH_ALLOWED_USERS must include TARGET_ADMIN_USER ('${TARGET_ADMIN_USER}') to prevent SSH lockout."
+        fi
     fi
 
     # Resolve and validate SSH connection ports
@@ -797,6 +1219,89 @@ validate_config() {
     if [[ "${PROTECT_UFW_APT_PIN}" != "true" && "${PROTECT_UFW_APT_PIN}" != "false" ]]; then
         log_fatal "PROTECT_UFW_APT_PIN must be 'true' or 'false' (got '${PROTECT_UFW_APT_PIN}')."
     fi
+
+    # Validate UFW reconciliation mode & extra ports (WP-03)
+    UFW_MODE="${UFW_MODE:-${DEFAULT_UFW_MODE}}"
+    case "${UFW_MODE}" in
+        reconcile | strict-reset) ;;
+        *)
+            log_fatal_code "${EXIT_ERR_CONFIG}" "UFW_MODE must be 'reconcile' or 'strict-reset' (got '${UFW_MODE}')."
+            ;;
+    esac
+    UFW_ALLOW_DESTRUCTIVE_RESET="${UFW_ALLOW_DESTRUCTIVE_RESET:-${DEFAULT_UFW_ALLOW_DESTRUCTIVE_RESET}}"
+    if [[ "${UFW_ALLOW_DESTRUCTIVE_RESET}" != "true" && "${UFW_ALLOW_DESTRUCTIVE_RESET}" != "false" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "UFW_ALLOW_DESTRUCTIVE_RESET must be 'true' or 'false' (got '${UFW_ALLOW_DESTRUCTIVE_RESET}')."
+    fi
+    if [[ "${UFW_MODE}" == "strict-reset" && "${UFW_ALLOW_DESTRUCTIVE_RESET}" != "true" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "UFW_MODE='strict-reset' requires explicit UFW_ALLOW_DESTRUCTIVE_RESET='true' confirmation."
+    fi
+    UFW_EXTRA_TCP_PORTS="${UFW_EXTRA_TCP_PORTS:-}"
+    UFW_EXTRA_UDP_PORTS="${UFW_EXTRA_UDP_PORTS:-}"
+    validate_ufw_extra_ports "${UFW_EXTRA_TCP_PORTS}" "UFW_EXTRA_TCP_PORTS"
+    validate_ufw_extra_ports "${UFW_EXTRA_UDP_PORTS}" "UFW_EXTRA_UDP_PORTS"
+
+    # Validate TLS certificate paths, HSTS flags & opt-in ACME (WP-05)
+    SSL_CERT_PATH="${SSL_CERT_PATH:-${DEFAULT_SSL_CERT_PATH}}"
+    SSL_KEY_PATH="${SSL_KEY_PATH:-${DEFAULT_SSL_KEY_PATH}}"
+    if ! validate_rollback_dir_path "${SSL_CERT_PATH}"; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "Invalid SSL_CERT_PATH '${SSL_CERT_PATH}': must be a safe absolute path."
+    fi
+    if ! validate_rollback_dir_path "${SSL_KEY_PATH}"; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "Invalid SSL_KEY_PATH '${SSL_KEY_PATH}': must be a safe absolute path."
+    fi
+    NGINX_HSTS_INCLUDE_SUBDOMAINS="${NGINX_HSTS_INCLUDE_SUBDOMAINS:-${DEFAULT_NGINX_HSTS_INCLUDE_SUBDOMAINS}}"
+    if [[ "${NGINX_HSTS_INCLUDE_SUBDOMAINS}" != "true" && "${NGINX_HSTS_INCLUDE_SUBDOMAINS}" != "false" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "NGINX_HSTS_INCLUDE_SUBDOMAINS must be 'true' or 'false' (got '${NGINX_HSTS_INCLUDE_SUBDOMAINS}')."
+    fi
+    NGINX_HSTS_PRELOAD="${NGINX_HSTS_PRELOAD:-${DEFAULT_NGINX_HSTS_PRELOAD}}"
+    if [[ "${NGINX_HSTS_PRELOAD}" != "true" && "${NGINX_HSTS_PRELOAD}" != "false" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "NGINX_HSTS_PRELOAD must be 'true' or 'false' (got '${NGINX_HSTS_PRELOAD}')."
+    fi
+    ENABLE_ACME_CERTBOT="${ENABLE_ACME_CERTBOT:-${DEFAULT_ENABLE_ACME_CERTBOT}}"
+    if [[ "${ENABLE_ACME_CERTBOT}" != "true" && "${ENABLE_ACME_CERTBOT}" != "false" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "ENABLE_ACME_CERTBOT must be 'true' or 'false' (got '${ENABLE_ACME_CERTBOT}')."
+    fi
+    ACME_EMAIL="${ACME_EMAIL:-}"
+    if [[ "${ENABLE_ACME_CERTBOT}" == "true" && -z "${ACME_EMAIL}" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "ACME_EMAIL is required when ENABLE_ACME_CERTBOT='true'."
+    fi
+
+    # Validate DNS mode, split domains, and extra DNS egress IPs (WP-06)
+    DNS_MODE="${DNS_MODE:-${DEFAULT_DNS_MODE}}"
+    case "${DNS_MODE}" in
+        doh-global | system-default | split-dns) ;;
+        *)
+            log_fatal_code "${EXIT_ERR_CONFIG}" "DNS_MODE must be 'doh-global', 'system-default', or 'split-dns' (got '${DNS_MODE}')."
+            ;;
+    esac
+    DNS_SPLIT_DOMAINS="${DNS_SPLIT_DOMAINS:-}"
+    if [[ -n "${DNS_SPLIT_DOMAINS}" ]]; then
+        local split_pair split_dom split_ip
+        for split_pair in ${DNS_SPLIT_DOMAINS}; do
+            if [[ "${split_pair}" != *:* ]]; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "DNS_SPLIT_DOMAINS entry '${split_pair}' must use format 'domain:upstream_ip'."
+            fi
+            split_dom="${split_pair%%:*}"
+            split_ip="${split_pair#*:}"
+            if [[ ! "${split_dom}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "DNS_SPLIT_DOMAINS contains invalid domain '${split_dom}'."
+            fi
+            if [[ "${split_ip}" == */* ]] || ! _is_valid_ipv4_or_cidr "${split_ip}"; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "DNS_SPLIT_DOMAINS contains invalid upstream IP '${split_ip}'."
+            fi
+        done
+    fi
+    ALLOW_DNS_EGRESS_IPS="${ALLOW_DNS_EGRESS_IPS:-}"
+    if [[ -n "${ALLOW_DNS_EGRESS_IPS}" ]]; then
+        local egress_ip
+        for egress_ip in ${ALLOW_DNS_EGRESS_IPS}; do
+            if ! _is_valid_ipv4_or_cidr "${egress_ip}"; then
+                log_fatal_code "${EXIT_ERR_CONFIG}" "ALLOW_DNS_EGRESS_IPS contains invalid IPv4/CIDR '${egress_ip}'."
+            fi
+        done
+    fi
+
+    RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-${DEFAULT_RESTIC_REPOSITORY}}"
 
     FAIL2BAN_BANACTION="${FAIL2BAN_BANACTION:-${DEFAULT_FAIL2BAN_BANACTION}}"
     case "${FAIL2BAN_BANACTION}" in
@@ -936,22 +1441,71 @@ apply_doh_egress_ufw_rules() {
         ufw delete allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
     fi
 
+    local extra_dns_ip
+    for extra_dns_ip in ${ALLOW_DNS_EGRESS_IPS:-}; do
+        ufw delete allow out on "${wan_iface}" to "${extra_dns_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp &> /dev/null || true
+        ufw delete allow out on "${wan_iface}" to "${extra_dns_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp &> /dev/null || true
+    done
+
+    # Prune obsolete lhs: Allow DNS egress rules when ALLOW_DNS_EGRESS_IPS shrinks
+    # (descending rule-index deletion preserves indices across dual-stack IPv4/(v6) entries)
+    local prefix="${UFW_MANAGED_COMMENT_PREFIX:-lhs:}"
+    local esc_prefix
+    esc_prefix="$(printf '%s' "${prefix}" | sed -e 's/[][(){}.+*?^$|\\]/\\&/g')"
+    local numbered_out=""
+    numbered_out="$(ufw status numbered 2> /dev/null || true)"
+    if [[ -n "${numbered_out}" ]]; then
+        local stale_dns_nums=()
+        local line num rule_dest keep
+        while IFS= read -r line; do
+            if [[ "${line}" =~ ^\[[[:space:]]*([0-9]+)\][[:space:]]+([^[:space:]]+).*ALLOW[[:space:]]+OUT.*#[[:space:]]*${esc_prefix}[[:space:]]*Allow[[:space:]]+DNS[[:space:]]+egress[[:space:]]*$ ]]; then
+                num="${BASH_REMATCH[1]}"
+                rule_dest="${BASH_REMATCH[2]}"
+                keep=false
+                local norm_dest="${rule_dest%/32}"
+                for extra_dns_ip in ${ALLOW_DNS_EGRESS_IPS:-}; do
+                    if [[ "${norm_dest}" == "${extra_dns_ip%/32}" ]]; then
+                        keep=true
+                        break
+                    fi
+                done
+                if [[ "${keep}" == "false" ]]; then
+                    stale_dns_nums+=("${num}")
+                fi
+            fi
+        done <<< "${numbered_out}"
+
+        if [[ "${#stale_dns_nums[@]}" -gt 0 ]]; then
+            local idx
+            for ((idx = ${#stale_dns_nums[@]} - 1; idx >= 0; idx--)); do
+                log_info "Removing obsolete managed DNS egress UFW rule #${stale_dns_nums[idx]}..."
+                ufw --force delete "${stale_dns_nums[idx]}" > /dev/null 2>&1 || true
+            done
+        fi
+    fi
+
     # Add deny-out rules first so subsequent 'ufw insert 1' rules always have rule #1 present
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "Block outbound plaintext DNS UDP"
-    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Block outbound plaintext DNS TCP"
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto udp comment "${UFW_MANAGED_COMMENT_PREFIX} Block outbound plaintext DNS UDP"
+    ufw deny out on "${wan_iface}" to any port "${PORT_DNS_PLAINTEXT}" proto tcp comment "${UFW_MANAGED_COMMENT_PREFIX} Block outbound plaintext DNS TCP"
 
     for resolver in ${bootstrap_list//,/ }; do
         local res_ip="${resolver%%:*}"
         [[ -z "${res_ip}" ]] && continue
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow DoH bootstrap UDP" 2> /dev/null || true
-        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow DoH bootstrap TCP" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow DoH bootstrap UDP" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${res_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow DoH bootstrap TCP" 2> /dev/null || true
     done
 
     if [[ -n "${ALLOW_CLOUD_DNS_IP:-}" ]]; then
         log_info "Allowing plaintext DNS egress exception for cloud DNS IP: ${ALLOW_CLOUD_DNS_IP}"
-        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "Allow Cloud DNS" 2> /dev/null || true
-        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "Allow Cloud DNS" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow Cloud DNS" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${ALLOW_CLOUD_DNS_IP}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow Cloud DNS" 2> /dev/null || true
     fi
+
+    for extra_dns_ip in ${ALLOW_DNS_EGRESS_IPS:-}; do
+        log_info "Allowing plaintext DNS egress exception for configured IP/CIDR: ${extra_dns_ip}"
+        ufw insert 1 allow out on "${wan_iface}" to "${extra_dns_ip}" port "${PORT_DNS_PLAINTEXT}" proto udp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow DNS egress" 2> /dev/null || true
+        ufw insert 1 allow out on "${wan_iface}" to "${extra_dns_ip}" port "${PORT_DNS_PLAINTEXT}" proto tcp comment "${UFW_MANAGED_COMMENT_PREFIX} Allow DNS egress" 2> /dev/null || true
+    done
 
     ufw reload
 }
@@ -1008,6 +1562,7 @@ ensure_functional_dns() {
         local nm_dns_conf="${nm_conf_dir}/99-hardening-dns.conf"
         if [[ ! -f "${nm_dns_conf}" ]]; then
             mkdir -p "${nm_conf_dir}"
+            backup_config_file "${nm_dns_conf}"
             cat << 'EOF' > "${nm_dns_conf}"
 [main]
 dns=none
@@ -1115,6 +1670,7 @@ ensure_sufficient_swap() {
         fi
 
         log_info "Creating automated ${SWAP_AUTO_SIZE_MB} MB swapfile at ${swap_file} to ensure package operations stability..."
+        record_backup_marker "NEW_SWAP" "${swap_file}"
         if command -v fallocate &> /dev/null; then
             fallocate -l "${SWAP_AUTO_SIZE_MB}M" "${swap_file}" 2> /dev/null \
                 || dd if=/dev/zero of="${swap_file}" bs=1M count="${SWAP_AUTO_SIZE_MB}" status=none

@@ -8,7 +8,7 @@ SCRIPT_FILES := $(shell find . \( -name "*.sh" -o -name "*.sh.template" -o -path
 
 .PHONY: help doctor check-tools lint lint-python syntax shellcheck yamllint actionlint format format-fix test coverage \
         audit audit-secrets trivy check-pins check worktree-new pr-develop worktree-prune release-pr promote-main \
-        matrix matrix-dry-run matrix-profiles export-profiles vmware-matrix vmware-dry-run \
+        matrix matrix-dry-run matrix-profiles export-profiles vmware-matrix vmware-dry-run vmware-flags-test \
         vmware-cd cd cd-dry-run verify-live verify-live-dry-run gatekeeper worktree-clean hooks github-bootstrap clean
 
 help: ## Show available Makefile targets
@@ -104,6 +104,9 @@ vmware-matrix: ## Run sequential Ubuntu 24.04 & 26.04 x 4-profile VMware E2E (1 
 
 vmware-dry-run: ## Preview sequential Ubuntu 24.04 & 26.04 x 4-profile VMware orchestration without booting VMs
 	.agents/scripts/run-vmware-matrix.sh --profiles "$(PROFILES)" --verify-reboot --verify-live --dry-run
+
+vmware-flags-test: ## Run real VMware CLI flag & 7-step idempotency verification suite (WP-12)
+	.agents/scripts/verify-flags-vmware.sh
 
 vmware-cd: ## Deploy verified release to Content Delivery VMware clone
 	.agents/scripts/run-vmware-matrix.sh --cd

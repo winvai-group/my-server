@@ -11,6 +11,8 @@ After=network.target
 Type=oneshot
 ExecStart=/usr/local/bin/restic-backup.sh
 EnvironmentFile=-/etc/restic/restic.env
+Environment=RESTIC_CACHE_DIR=/var/cache/restic-backup
+CacheDirectory=restic-backup
 Nice=19
 IOSchedulingClass=2
 IOSchedulingPriority=7

@@ -1134,6 +1134,38 @@ test_no_hardcoded_project_semver_literals() {
     fi
 }
 
+test_wp10_su_and_compliance_matrix() {
+    echo "=== Testing WP-10 su Rejection & Compliance Matrices ==="
+    # shellcheck source=lib/constants.sh
+    source "${REPO_ROOT}/lib/constants.sh"
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    local su_conf="${sandbox}/su_test.conf"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${su_conf}" \
+        --set 'INITIAL_PRIVILEGE_ESCALATION=su' > /dev/null
+    local rc=0
+    local out=""
+    out="$("${REPO_ROOT}/setup.sh" --config "${su_conf}" --dry-run 2>&1)" || rc=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc}" "setup.sh rejects INITIAL_PRIVILEGE_ESCALATION='su' with EXIT_ERR_CONFIG (2)"
+    assert_match 'unsupported and disabled by security policy' "${out}" "su rejection hits explicit su policy branch"
+    assert_match 'none.*sudo_nopasswd.*sudo_password' "${out}" "su rejection error lists supported modes"
+    cleanup_test_sandbox "${sandbox}"
+
+    local matrix_file
+    for matrix_file in "${REPO_ROOT}/docs/COMPLIANCE_MATRIX.md" "${REPO_ROOT}/docs/COMPLIANCE_MATRIX_RU.md"; do
+        assert_file_exists "${matrix_file}" "Compliance matrix exists: $(basename "${matrix_file}")"
+        local m_txt
+        m_txt="$(< "${matrix_file}")"
+        assert_match '# -e 2' "${m_txt}" "$(basename "${matrix_file}") documents auditd # -e 2 caveat"
+        local ref_path
+        while IFS= read -r ref_path; do
+            [[ -z "${ref_path}" ]] && continue
+            assert_file_exists "${REPO_ROOT}/${ref_path}" "$(basename "${matrix_file}") references existing file ${ref_path}"
+        done < <(grep -oE '(lib|templates)/[A-Za-z0-9_./-]+' "${matrix_file}" | sort -u)
+    done
+}
+
 main() {
     test_audit_magic_numbers_fail_closed
     test_pre_tool_hook_bypass_guards
@@ -1153,6 +1185,7 @@ main() {
     test_pr3_deploy_bundle_hardening
     test_pr4_governance_and_audit_contracts
     test_no_hardcoded_project_semver_literals
+    test_wp10_su_and_compliance_matrix
 
     echo ""
     echo "Remediation Contract Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."

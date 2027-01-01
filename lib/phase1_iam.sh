@@ -159,10 +159,12 @@ EOF
         fi
     fi
     if [[ ! -f "/root/.bashrc" ]]; then
+        backup_config_file "/root/.bashrc"
         touch "/root/.bashrc"
         chmod "${PERM_PUBLIC_CONFIG}" "/root/.bashrc"
     fi
     if ! grep -q "umask 027" "/root/.bashrc"; then
+        backup_config_file "/root/.bashrc"
         append_line_safely "/root/.bashrc" "umask 027"
     fi
 

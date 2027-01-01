@@ -145,8 +145,28 @@ disable_host_nginx_service() {
 #   PORT_HTTP, PORT_HTTPS, TARGET_ADMIN_USER, ADMIN_GROUP
 #   PERM_PUBLIC_CONFIG, PERM_SECURE_CONFIG
 #######################################
-escape_sed_replacement() {
-    printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
+# Build dynamic HSTS directive respecting NGINX_HSTS_INCLUDE_SUBDOMAINS / NGINX_HSTS_PRELOAD.
+build_nginx_hsts_directive() {
+    local max_age="${NGINX_HSTS_MAX_AGE}"
+    local directive="max-age=${max_age}"
+    if [[ "${NGINX_HSTS_INCLUDE_SUBDOMAINS:-${DEFAULT_NGINX_HSTS_INCLUDE_SUBDOMAINS}}" == "true" ]]; then
+        directive="${directive}; includeSubDomains"
+    fi
+    if [[ "${NGINX_HSTS_PRELOAD:-${DEFAULT_NGINX_HSTS_PRELOAD}}" == "true" ]]; then
+        directive="${directive}; preload"
+    fi
+    printf '%s' "${directive}"
+}
+
+render_security_headers_snippet() {
+    local output_path="$1"
+    local headers_template="${LIB_DIR}/../templates/nginx/security-headers.conf.template"
+    local hsts_directive esc_hsts_directive
+    hsts_directive="$(build_nginx_hsts_directive)"
+    esc_hsts_directive="$(escape_sed_replacement "${hsts_directive}")"
+    sed -e "s|{{NGINX_HSTS_DIRECTIVE}}|${esc_hsts_directive}|g" \
+        -e "s|{{NGINX_HSTS_MAX_AGE}}|${NGINX_HSTS_MAX_AGE}|g" \
+        "${headers_template}" > "${output_path}"
 }
 
 configure_nginx_reverse_proxy() {
@@ -162,7 +182,7 @@ configure_nginx_reverse_proxy() {
     log_info "Configuring hardened Nginx reverse proxy..."
 
     # Clean default directives from main nginx.conf and tune worker connection capacity
-    local main_nginx_conf="/etc/nginx/nginx.conf"
+    local main_nginx_conf="${NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}"
     if [[ -f "${main_nginx_conf}" ]]; then
         backup_config_file "${main_nginx_conf}"
         sed -i -E 's/^[[:space:]]*server_tokens[[:space:]]+/#server_tokens /' "${main_nginx_conf}" 2> /dev/null || true
@@ -188,7 +208,7 @@ configure_nginx_reverse_proxy() {
     fi
 
     # Deploy Global Hardening Configuration & Advisory Mitigations
-    local nginx_conf_dir="/etc/nginx/conf.d"
+    local nginx_conf_dir="${NGINX_CONF_DIR:-/etc/nginx/conf.d}"
     local nginx_hardening_conf="${nginx_conf_dir}/99-hardening.conf"
     mkdir -p "${nginx_conf_dir}"
     backup_config_file "${nginx_hardening_conf}"
@@ -213,7 +233,7 @@ configure_nginx_reverse_proxy() {
     chmod "${PERM_PUBLIC_CONFIG}" "${nginx_hardening_conf}"
 
     # Deploy Systemd Sandboxing Drop-in for Nginx Worker Isolation (Mitigates Worker RCE)
-    local nginx_service_dir="/etc/systemd/system/nginx.service.d"
+    local nginx_service_dir="${NGINX_SERVICE_DIR:-/etc/systemd/system/nginx.service.d}"
     local nginx_service_dropin="${nginx_service_dir}/99-hardening.conf"
     mkdir -p "${nginx_service_dir}"
     backup_config_file "${nginx_service_dropin}"
@@ -235,34 +255,78 @@ EOF
     chmod "${PERM_PUBLIC_CONFIG}" "${nginx_service_dropin}"
     systemctl daemon-reload
 
-    # Deploy Security Headers Snippet
-    local snippet_dir="/etc/nginx/snippets"
+    # Deploy Security Headers Snippet (safe HSTS defaults without forced includeSubDomains/preload)
+    local snippet_dir="${NGINX_SNIPPET_DIR:-/etc/nginx/snippets}"
     local headers_snippet="${snippet_dir}/security-headers.conf"
     mkdir -p "${snippet_dir}"
     backup_config_file "${headers_snippet}"
 
-    local headers_template="${LIB_DIR}/../templates/nginx/security-headers.conf.template"
-    sed -e "s|{{NGINX_HSTS_MAX_AGE}}|${NGINX_HSTS_MAX_AGE}|g" \
-        "${headers_template}" > "${headers_snippet}"
+    render_security_headers_snippet "${headers_snippet}"
     chmod "${PERM_PUBLIC_CONFIG}" "${headers_snippet}"
 
-    # Self-signed certificate bootstrap for initial HTTPS handshake readiness
-    local ssl_cert_path="/etc/ssl/certs/hardening-selfsigned.crt"
-    local ssl_key_path="/etc/ssl/private/hardening-selfsigned.key"
-    mkdir -p /etc/ssl/certs /etc/ssl/private
+    # Resolve site paths early so manual non-default certificates (e.g., Let's Encrypt)
+    # are preserved BEFORE deciding whether to generate a default self-signed fallback.
+    local sites_available_dir="${NGINX_SITES_AVAILABLE_DIR:-/etc/nginx/sites-available}"
+    local sites_enabled_dir="${NGINX_SITES_ENABLED_DIR:-/etc/nginx/sites-enabled}"
+    local site_http_target="${sites_available_dir}/hardening-http.conf"
+    local site_https_target="${sites_available_dir}/hardening-https.conf"
 
-    if [[ ! -f "${ssl_cert_path}" || ! -f "${ssl_key_path}" ]]; then
-        log_info "Generating temporary self-signed TLS certificate for ${PRIMARY_DOMAIN}..."
-        openssl req -x509 -nodes -days "${SSL_SELFSIGNED_DAYS}" -newkey "${SSL_SELFSIGNED_KEYSPEC}" \
-            -keyout "${ssl_key_path}" -out "${ssl_cert_path}" \
-            -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" > /dev/null 2>&1
-        chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
-        chmod "${PERM_PUBLIC_CONFIG}" "${ssl_cert_path}"
+    # TLS certificate path resolution (never overwrite custom configured paths)
+    local ssl_cert_path="${SSL_CERT_PATH:-${DEFAULT_SSL_CERT_PATH}}"
+    local ssl_key_path="${SSL_KEY_PATH:-${DEFAULT_SSL_KEY_PATH}}"
+    local is_default_cert=false
+    if [[ "${ssl_cert_path}" == "${DEFAULT_SSL_CERT_PATH}" && "${ssl_key_path}" == "${DEFAULT_SSL_KEY_PATH}" ]]; then
+        is_default_cert=true
+    fi
+
+    # Preserve manually replaced non-default cert paths (e.g. Let's Encrypt) when using default config
+    local preserved_manual_cert=false
+    if [[ "${is_default_cert}" == "true" && -f "${site_https_target}" ]]; then
+        local existing_cert existing_key
+        existing_cert="$(awk '/^[[:space:]]*ssl_certificate[[:space:]]+/ { gsub(/;/, "", $2); print $2; exit }' "${site_https_target}" 2> /dev/null || true)"
+        existing_key="$(awk '/^[[:space:]]*ssl_certificate_key[[:space:]]+/ { gsub(/;/, "", $2); print $2; exit }' "${site_https_target}" 2> /dev/null || true)"
+        if [[ -n "${existing_cert}" && "${existing_cert}" != "${DEFAULT_SSL_CERT_PATH}" && -f "${existing_cert}" && -r "${existing_cert}" && -f "${existing_key}" && -r "${existing_key}" ]]; then
+            log_warn "Preserving existing custom ssl_certificate '${existing_cert}' in ${site_https_target}."
+            ssl_cert_path="${existing_cert}"
+            ssl_key_path="${existing_key}"
+            preserved_manual_cert=true
+        fi
+    fi
+
+    if [[ "${preserved_manual_cert}" == "true" ]]; then
+        log_info "Skipping default self-signed certificate generation due to preserved custom certificate."
+    elif [[ "${is_default_cert}" == "true" ]]; then
+        mkdir -p "$(dirname "${ssl_cert_path}")" "$(dirname "${ssl_key_path}")"
+        if [[ ! -f "${ssl_cert_path}" || ! -f "${ssl_key_path}" ]]; then
+            log_info "Generating temporary self-signed TLS certificate for ${PRIMARY_DOMAIN}..."
+            openssl req -x509 -nodes -days "${SSL_SELFSIGNED_DAYS}" -newkey "${SSL_SELFSIGNED_KEYSPEC}" \
+                -keyout "${ssl_key_path}" -out "${ssl_cert_path}" \
+                -subj "/CN=${PRIMARY_DOMAIN}/O=Hardened Server/C=US" > /dev/null 2>&1
+            chmod "${PERM_SECURE_CONFIG}" "${ssl_key_path}"
+            chmod "${PERM_PUBLIC_CONFIG}" "${ssl_cert_path}"
+        else
+            log_info "Preserving existing self-signed TLS certificate at ${ssl_cert_path}."
+        fi
+    else
+        # Custom cert/key configured: fail closed if missing or unreadable (never fall back to self-signed)
+        if [[ ! -f "${ssl_cert_path}" || ! -r "${ssl_cert_path}" ]]; then
+            log_fatal_code "${EXIT_ERR_CONFIG}" "Custom SSL_CERT_PATH '${ssl_cert_path}' is missing or unreadable. Refusing to generate self-signed fallback over a configured custom path."
+        fi
+        if [[ ! -f "${ssl_key_path}" || ! -r "${ssl_key_path}" ]]; then
+            log_fatal_code "${EXIT_ERR_CONFIG}" "Custom SSL_KEY_PATH '${ssl_key_path}' is missing or unreadable. Refusing to generate self-signed fallback over a configured custom path."
+        fi
+        log_info "Using configured custom TLS certificate: ${ssl_cert_path}"
+    fi
+
+    # Opt-in ACME/Certbot note (never installs certbot by default)
+    if [[ "${ENABLE_ACME_CERTBOT:-${DEFAULT_ENABLE_ACME_CERTBOT}}" == "true" ]]; then
+        log_info "ENABLE_ACME_CERTBOT=true requested (ACME_EMAIL='${ACME_EMAIL:-}'). Ensure DNS points to this server before running certbot."
     fi
 
     # Ensure ACME webroot directory exists with correct permissions
-    mkdir -p /var/www/html
-    chmod "${PERM_WEBROOT_DIR}" /var/www/html
+    local webroot_dir="${NGINX_WEBROOT_DIR:-/var/www/html}"
+    mkdir -p "${webroot_dir}"
+    chmod "${PERM_WEBROOT_DIR}" "${webroot_dir}"
 
     # Detect existing non-Nginx listeners on HTTP/HTTPS ports before enabling sites
     local http_conflict_owner=""
@@ -283,10 +347,8 @@ EOF
     fi
 
     # Deploy Sites (Ubuntu sites-available/sites-enabled layout; preserve disabled templates on conflict)
-    mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
-    local site_http_target="/etc/nginx/sites-available/hardening-http.conf"
-    local site_https_target="/etc/nginx/sites-available/hardening-https.conf"
-    rm -f /etc/nginx/sites-enabled/default 2> /dev/null || true
+    mkdir -p "${sites_available_dir}" "${sites_enabled_dir}"
+    rm -f "${sites_enabled_dir}/default" 2> /dev/null || true
 
     backup_config_file "${site_http_target}"
     backup_config_file "${site_https_target}"
@@ -294,25 +356,29 @@ EOF
     render_nginx_site_configs "${site_http_target}" "${site_https_target}" "${ssl_cert_path}" "${ssl_key_path}"
 
     if [[ "${enable_http_site}" == "true" ]]; then
-        ln -sf "${site_http_target}" /etc/nginx/sites-enabled/
+        ln -sf "${site_http_target}" "${sites_enabled_dir}/"
     else
-        rm -f /etc/nginx/sites-enabled/hardening-http.conf 2> /dev/null || true
+        rm -f "${sites_enabled_dir}/hardening-http.conf" 2> /dev/null || true
     fi
     if [[ "${enable_https_site}" == "true" ]]; then
-        ln -sf "${site_https_target}" /etc/nginx/sites-enabled/
+        ln -sf "${site_https_target}" "${sites_enabled_dir}/"
     else
-        rm -f /etc/nginx/sites-enabled/hardening-https.conf 2> /dev/null || true
+        rm -f "${sites_enabled_dir}/hardening-https.conf" 2> /dev/null || true
     fi
 
     # Deploy stream VPN template
-    mkdir -p /etc/nginx/stream.d
-    local stream_vpn_example="/etc/nginx/stream.d/vpn-multiplex.conf.example"
+    local stream_dir="${NGINX_STREAM_DIR:-/etc/nginx/stream.d}"
+    mkdir -p "${stream_dir}"
+    local stream_vpn_example="${stream_dir}/vpn-multiplex.conf.example"
+    backup_config_file "${stream_vpn_example}"
     sed -e "s|{{PRIMARY_DOMAIN}}|${esc_primary_domain}|g" \
         -e "s|{{NGINX_STREAM_TIMEOUT}}|${NGINX_STREAM_TIMEOUT}|g" \
         "${LIB_DIR}/../templates/nginx/stream-vpn.conf.template" > "${stream_vpn_example}"
 
     # Deploy hardened systemd backend template
-    local backend_service_example="/etc/systemd/system/backend-sample.service.example"
+    local backend_service_example="${NGINX_BACKEND_EXAMPLE_PATH:-/etc/systemd/system/backend-sample.service.example}"
+    mkdir -p "$(dirname "${backend_service_example}")"
+    backup_config_file "${backend_service_example}"
     sed -e "s|{{TARGET_ADMIN_USER}}|${esc_admin_user}|g" \
         -e "s|{{ADMIN_GROUP}}|${esc_admin_group}|g" \
         "${LIB_DIR}/../templates/nginx/backend-sample.service.template" > "${backend_service_example}"

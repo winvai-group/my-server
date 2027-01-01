@@ -64,7 +64,7 @@ INITIAL_PASSWORD=""
 # - "none": INITIAL_USER is already root (EUID=0).
 # - "sudo_nopasswd": INITIAL_USER has passwordless sudo access.
 # - "sudo_password": INITIAL_USER requires sudo password to elevate.
-# - "su": Elevate via 'su -' (requires root password).
+# Note: "su" escalation is unsupported and rejected by validate_config().
 INITIAL_PRIVILEGE_ESCALATION="sudo_password"
 
 # Sudo/root password for INITIAL_USER (if INITIAL_PRIVILEGE_ESCALATION="sudo_password").
@@ -84,6 +84,16 @@ SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 # Dedicated non-root administrator account created and granted sudo.
 # Root login will be completely disabled.
 TARGET_ADMIN_USER="secadmin"
+
+# Allow legacy fallback selecting the first discovered non-root user (UID >= 1000)
+# when neither INITIAL_USER nor TARGET_ADMIN_USER matches an existing account.
+# Default "false" fails closed (EXIT_ERR_CONFIG) on ambiguity instead of guessing.
+ALLOW_ADMIN_USER_FALLBACK="false"
+
+# Optional space-separated list of usernames permitted in sshd AllowUsers.
+# When empty, defaults strictly to TARGET_ADMIN_USER. When set, MUST include TARGET_ADMIN_USER.
+# Must not contain "root" or duplicates.
+SSH_ALLOWED_USERS=""
 
 # Grant passwordless sudo (NOPASSWD:ALL) to TARGET_ADMIN_USER.
 # SECURITY WARNING: Set to "false" in production so sudo elevation requires an account password.
@@ -146,6 +156,30 @@ PRIMARY_DOMAIN="server.hardened.local"
 # Example: "api.example.com static.example.com"
 ADDITIONAL_DOMAINS=""
 
+# Path to TLS certificate served by Nginx HTTPS.
+# Defaults to the bootstrap self-signed certificate generated only if absent.
+# Custom paths are NEVER overwritten and must exist before Phase 5 runs.
+SSL_CERT_PATH="/etc/ssl/certs/hardening-selfsigned.crt"
+
+# Path to TLS private key matching SSL_CERT_PATH.
+# Custom paths are NEVER overwritten and must exist before Phase 5 runs.
+SSL_KEY_PATH="/etc/ssl/private/hardening-selfsigned.key"
+
+# Append '; includeSubDomains' to Strict-Transport-Security header.
+# Keep "false" unless every subdomain is strictly HTTPS-only.
+NGINX_HSTS_INCLUDE_SUBDOMAINS="false"
+
+# Append '; preload' to Strict-Transport-Security header.
+# Keep "false" unless you intentionally plan to submit the domain to HSTS preload lists.
+NGINX_HSTS_PRELOAD="false"
+
+# Opt-in ACME/Certbot TLS certificate automation (never installs certbot by default).
+# Keep "false" for offline, private-lab, or externally managed certificate environments.
+ENABLE_ACME_CERTBOT="false"
+
+# Contact email address for Let's Encrypt ACME registration (required only when ENABLE_ACME_CERTBOT="true").
+ACME_EMAIL=""
+
 # Internal backend host to which Nginx forwards reverse-proxied requests.
 # MUST be loopback or internal interface.
 NGINX_BACKEND_HOST="127.0.0.1"
@@ -155,7 +189,7 @@ NGINX_BACKEND_HOST="127.0.0.1"
 NGINX_BACKEND_PORT=8080
 
 # Enable IP forwarding (net.ipv4.ip_forward) in /etc/sysctl.d/99-zz-hardening.conf.
-# Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, VPN/WireGuard, and co-located Supabase containers).
+# Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, protected network gateways, and co-located Supabase containers).
 # Load-order caveat: 99-zz-hardening.conf sorts after /etc/sysctl.d/99-supabase-stack.conf (and most 99-*.conf files); if set to "false", systemd-sysctl reloads or reboots will overwrite net.ipv4.ip_forward back to 0.
 ENABLE_IP_FORWARDING="false"
 
@@ -169,8 +203,28 @@ RP_FILTER_MODE="auto"
 # Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress)
 ALLOW_CLOUD_DNS_IP=""
 
+# Optional space-separated IPv4/CIDR DNS egress allowlist in addition to ALLOW_CLOUD_DNS_IP.
+# Example: "192.0.2.53 198.51.100.0/24"
+ALLOW_DNS_EGRESS_IPS=""
+
+# UFW firewall reconciliation mode:
+# - "reconcile" (default): idempotently manages only lhs:-tagged rules and preserves operator rules.
+# - "strict-reset": resets UFW before re-applying baseline rules (requires UFW_ALLOW_DESTRUCTIVE_RESET="true").
+UFW_MODE="reconcile"
+
+# Explicit safety confirmation required to allow UFW_MODE="strict-reset" (destructive ufw --force reset).
+UFW_ALLOW_DESTRUCTIVE_RESET="false"
+
+# Optional space-separated additional inbound TCP ports or ranges (e.g., "8443" or "8081:8085").
+# Port 22 is always rejected to preserve the hardened SSH invariant.
+UFW_EXTRA_TCP_PORTS=""
+
+# Optional space-separated additional inbound UDP ports or ranges (e.g., "51820").
+# Port 22 is always rejected to preserve the hardened SSH invariant.
+UFW_EXTRA_UDP_PORTS=""
+
 # Protect UFW from silent APT removal via /etc/apt/preferences.d/99-hardening-firewall (Pin-Priority: -1 on iptables-persistent/netfilter-persistent).
-# Keeps ufw eligible for security upgrades while failing loudly if any package tries to replace it.
+# Conflicts with packages requiring iptables-persistent/netfilter-persistent; set "false" to disable the pin.
 PROTECT_UFW_APT_PIN="true"
 
 # Fail2ban firewall banaction backend: "ufw" (default), "nftables-multiport", or "iptables-multiport".
@@ -187,6 +241,16 @@ FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 # SECTION 4: DoH DNS, Logging & Backup Settings
 # Configures outgoing DNS-over-HTTPS, systemd-journald limits, and restic backups.
 # ==============================================================================
+
+# DNS resolution & egress policy mode:
+# - "doh-global" (default): routes host DNS through local dnscrypt-proxy DoH and blocks WAN port 53.
+# - "system-default": keeps existing /etc/resolv.conf and WAN port 53 egress untouched.
+# - "split-dns": uses local DoH for public domains and forwards DNS_SPLIT_DOMAINS to designated resolvers.
+DNS_MODE="doh-global"
+
+# Optional space-separated domain:upstream-IP pairs for DNS_MODE="split-dns".
+# Example: "internal.corp:192.0.2.53 lab.local:198.51.100.2"
+DNS_SPLIT_DOMAINS=""
 
 # Upstream DoH servers used by dnscrypt-proxy.
 # Space-separated list of recognized server stamps (Quad9, Cloudflare, etc.).
@@ -208,9 +272,10 @@ DOH_LISTEN_PORT=53
 JOURNALD_MAX_USE="500M"
 
 # Restic encrypted backup destination repository.
-# Local path, SFTP path, or object storage URL.
-# Examples: "/var/backups/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket"
-RESTIC_REPOSITORY="/var/backups/restic-repo"
+# Off-host S3 or SFTP storage is strongly recommended for true 3-2-1 resilience.
+# Local repositories default outside /var/backups and are always auto-excluded from backups.
+# Examples: "/var/lib/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket", "sftp:backup@host:/srv/restic"
+RESTIC_REPOSITORY="/var/lib/restic-repo"
 
 # Retention duration for snapshots in days.
 BACKUP_RETENTION_DAYS=30

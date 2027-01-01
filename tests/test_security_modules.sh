@@ -5,6 +5,7 @@
 #          phase1_iam, phase2_ssh, phase3_perimeter, phase4_kernel,
 #          phase5_nginx, phase5_doh_nginx, phase6_audit, deploy_ssh, and common.
 # ==============================================================================
+# shellcheck disable=SC2030,SC2031
 
 set -euo pipefail
 
@@ -321,6 +322,163 @@ test_phase5_nginx_helpers() {
         disable_host_nginx_service > /dev/null 2>&1
     ) || rc=$?
     assert_equals "0" "${rc}" "disable_host_nginx_service executes cleanly with mocked systemctl"
+
+    # WP-05: Missing/unreadable custom SSL_CERT_PATH and SSL_KEY_PATH fail closed with EXIT_ERR_CONFIG (2) without self-signed fallback
+    local ng_box
+    ng_box="$(create_test_sandbox)"
+    local openssl_trace="${ng_box}/openssl.trace"
+    : > "${openssl_trace}"
+    mkdir -p "${ng_box}/backups/run"
+    printf 'worker_connections 768;\n' > "${ng_box}/nginx.conf"
+
+    rc=0
+    (
+        export NGINX_MAIN_CONF="${ng_box}/nginx.conf"
+        export NGINX_CONF_DIR="${ng_box}/conf.d"
+        export NGINX_SERVICE_DIR="${ng_box}/nginx.service.d"
+        export NGINX_SNIPPET_DIR="${ng_box}/snippets"
+        export NGINX_SITES_AVAILABLE_DIR="${ng_box}/sites-available"
+        export NGINX_SITES_ENABLED_DIR="${ng_box}/sites-enabled"
+        export NGINX_STREAM_DIR="${ng_box}/stream.d"
+        export NGINX_BACKEND_EXAMPLE_PATH="${ng_box}/backend-sample.service.example"
+        export NGINX_WEBROOT_DIR="${ng_box}/www"
+        export BACKUP_BASE_DIR="${ng_box}/backups"
+        export BACKUP_RUN_DIR="${ng_box}/backups/run"
+        export ENABLE_HOST_NGINX="true"
+        export PRIMARY_DOMAIN="example.com"
+        export ADDITIONAL_DOMAINS=""
+        export TARGET_ADMIN_USER="test-admin"
+        export ADMIN_GROUP="test-admin"
+        export ENABLE_ACME_CERTBOT="false"
+        export NGINX_BACKEND_HOST="${LOOPBACK_IPV4}"
+        export NGINX_BACKEND_PORT="${PORT_NGINX_BACKEND_DEFAULT}"
+        export SSL_CERT_PATH="${ng_box}/custom/missing.crt"
+        export SSL_KEY_PATH="${ng_box}/custom/missing.key"
+        # shellcheck disable=SC2317,SC2329
+        systemctl() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        openssl() {
+            echo "openssl $*" >> "${openssl_trace}"
+            return 0
+        }
+        # shellcheck disable=SC2317,SC2329
+        nginx() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        get_external_tcp_port_owner() { return 1; }
+        configure_nginx_reverse_proxy > /dev/null 2>&1
+    ) || rc=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc}" "configure_nginx_reverse_proxy fails closed with EXIT_ERR_CONFIG (2) on missing custom SSL_CERT_PATH"
+    if [[ -s "${openssl_trace}" ]]; then
+        log_test_fail "configure_nginx_reverse_proxy does NOT generate self-signed fallback for missing custom cert" "openssl was called"
+    else
+        log_test_pass "configure_nginx_reverse_proxy does NOT generate self-signed fallback for missing custom cert"
+    fi
+
+    # Missing custom SSL_KEY_PATH when cert exists also fails closed with EXIT_ERR_CONFIG (2)
+    mkdir -p "${ng_box}/custom"
+    printf 'FAKE CERT\n' > "${ng_box}/custom/present.crt"
+    rc=0
+    (
+        export NGINX_MAIN_CONF="${ng_box}/nginx.conf"
+        export NGINX_CONF_DIR="${ng_box}/conf.d"
+        export NGINX_SERVICE_DIR="${ng_box}/nginx.service.d"
+        export NGINX_SNIPPET_DIR="${ng_box}/snippets"
+        export NGINX_SITES_AVAILABLE_DIR="${ng_box}/sites-available"
+        export NGINX_SITES_ENABLED_DIR="${ng_box}/sites-enabled"
+        export NGINX_STREAM_DIR="${ng_box}/stream.d"
+        export NGINX_BACKEND_EXAMPLE_PATH="${ng_box}/backend-sample.service.example"
+        export NGINX_WEBROOT_DIR="${ng_box}/www"
+        export BACKUP_BASE_DIR="${ng_box}/backups"
+        export BACKUP_RUN_DIR="${ng_box}/backups/run"
+        export ENABLE_HOST_NGINX="true"
+        export PRIMARY_DOMAIN="example.com"
+        export ADDITIONAL_DOMAINS=""
+        export TARGET_ADMIN_USER="test-admin"
+        export ADMIN_GROUP="test-admin"
+        export ENABLE_ACME_CERTBOT="false"
+        export NGINX_BACKEND_HOST="${LOOPBACK_IPV4}"
+        export NGINX_BACKEND_PORT="${PORT_NGINX_BACKEND_DEFAULT}"
+        export SSL_CERT_PATH="${ng_box}/custom/present.crt"
+        export SSL_KEY_PATH="${ng_box}/custom/missing.key"
+        # shellcheck disable=SC2317,SC2329
+        systemctl() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        openssl() {
+            echo "openssl $*" >> "${openssl_trace}"
+            return 0
+        }
+        # shellcheck disable=SC2317,SC2329
+        nginx() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        get_external_tcp_port_owner() { return 1; }
+        configure_nginx_reverse_proxy > /dev/null 2>&1
+    ) || rc=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc}" "configure_nginx_reverse_proxy fails closed with EXIT_ERR_CONFIG (2) on missing custom SSL_KEY_PATH"
+    if [[ -s "${openssl_trace}" ]]; then
+        log_test_fail "configure_nginx_reverse_proxy does NOT generate self-signed fallback for missing custom key" "openssl was called"
+    else
+        log_test_pass "configure_nginx_reverse_proxy does NOT generate self-signed fallback for missing custom key"
+    fi
+
+    # Manual non-default cert preservation (e.g. Let's Encrypt) when using default config
+    local le_dir="${ng_box}/letsencrypt/live/example.com"
+    mkdir -p "${le_dir}" "${ng_box}/sites-available"
+    printf 'LE CERT\n' > "${le_dir}/fullchain.pem"
+    printf 'LE KEY\n' > "${le_dir}/privkey.pem"
+    printf 'server {\n    ssl_certificate %s/fullchain.pem;\n    ssl_certificate_key %s/privkey.pem;\n}\n' "${le_dir}" "${le_dir}" \
+        > "${ng_box}/sites-available/hardening-https.conf"
+    : > "${openssl_trace}"
+    rc=0
+    (
+        export NGINX_MAIN_CONF="${ng_box}/nginx.conf"
+        export NGINX_CONF_DIR="${ng_box}/conf.d"
+        export NGINX_SERVICE_DIR="${ng_box}/nginx.service.d"
+        export NGINX_SNIPPET_DIR="${ng_box}/snippets"
+        export NGINX_SITES_AVAILABLE_DIR="${ng_box}/sites-available"
+        export NGINX_SITES_ENABLED_DIR="${ng_box}/sites-enabled"
+        export NGINX_STREAM_DIR="${ng_box}/stream.d"
+        export NGINX_BACKEND_EXAMPLE_PATH="${ng_box}/backend-sample.service.example"
+        export NGINX_WEBROOT_DIR="${ng_box}/www"
+        export BACKUP_BASE_DIR="${ng_box}/backups"
+        export BACKUP_RUN_DIR="${ng_box}/backups/run"
+        export ENABLE_HOST_NGINX="true"
+        export PRIMARY_DOMAIN="example.com"
+        export ADDITIONAL_DOMAINS=""
+        export TARGET_ADMIN_USER="test-admin"
+        export ADMIN_GROUP="test-admin"
+        export ENABLE_ACME_CERTBOT="false"
+        export NGINX_BACKEND_HOST="${LOOPBACK_IPV4}"
+        export NGINX_BACKEND_PORT="${PORT_NGINX_BACKEND_DEFAULT}"
+        export SSL_CERT_PATH="${DEFAULT_SSL_CERT_PATH}"
+        export SSL_KEY_PATH="${DEFAULT_SSL_KEY_PATH}"
+        # shellcheck disable=SC2317,SC2329
+        systemctl() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        openssl() {
+            echo "openssl $*" >> "${openssl_trace}"
+            return 0
+        }
+        # shellcheck disable=SC2317,SC2329
+        nginx() {
+            if [[ "${1:-}" == "-v" ]]; then echo "nginx version: nginx/1.26.0" >&2; fi
+            return 0
+        }
+        # shellcheck disable=SC2317,SC2329
+        get_external_tcp_port_owner() { return 1; }
+        configure_nginx_reverse_proxy > /dev/null 2>&1
+    ) || rc=$?
+    assert_equals "0" "${rc}" "configure_nginx_reverse_proxy succeeds when preserving manual Let's Encrypt cert"
+    if [[ -s "${openssl_trace}" ]]; then
+        log_test_fail "configure_nginx_reverse_proxy skips openssl self-signed generation when preserving manual cert" "openssl was called: $(< "${openssl_trace}")"
+    else
+        log_test_pass "configure_nginx_reverse_proxy skips openssl self-signed generation when preserving manual cert"
+    fi
+    assert_match "ssl_certificate ${le_dir}/fullchain.pem;" "$(< "${ng_box}/sites-available/hardening-https.conf")" \
+        "configure_nginx_reverse_proxy preserves manual Let's Encrypt ssl_certificate"
+    assert_match "ssl_certificate_key ${le_dir}/privkey.pem;" "$(< "${ng_box}/sites-available/hardening-https.conf")" \
+        "configure_nginx_reverse_proxy preserves manual Let's Encrypt ssl_certificate_key"
+
+    cleanup_test_sandbox "${ng_box}"
 }
 
 test_phase5_doh_cleanup_and_backup_restore() {
@@ -350,8 +508,11 @@ test_phase5_doh_cleanup_and_backup_restore() {
         BACKUP_BASE_DIR="${sandbox}/backups"
         BACKUP_RUN_DIR="${sandbox}/backups/doh"
         mkdir -p "${BACKUP_RUN_DIR}"
-        # shellcheck disable=SC2317
-        dig() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        dig() {
+            printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\nexample.com.\t300\tIN\tA\t192.0.2.1\n'
+            return 0
+        }
         # shellcheck disable=SC2317
         detect_wan_interface() { echo "eth0"; }
         # shellcheck disable=SC2317
@@ -367,7 +528,7 @@ test_phase5_doh_cleanup_and_backup_restore() {
     local doh_fail_rc=0
     (
         BACKUP_BASE_DIR="${sandbox}/backups"
-        # shellcheck disable=SC2317
+        # shellcheck disable=SC2317,SC2329
         dig() { return 1; }
         # shellcheck disable=SC2317
         sleep() { return 0; }
@@ -379,6 +540,47 @@ test_phase5_doh_cleanup_and_backup_restore() {
         log_test_fail "verify_and_switch_doh_resolver fails closed when dig fails" "Expected non-zero exit"
     fi
     assert_match 'nameserver 9\.9\.9\.9' "$(< "${fail_resolv}")" "verify_and_switch_doh_resolver leaves resolv.conf untouched on failure"
+
+    # WP-06: DNS_MODE="system-default" leaves resolv.conf untouched and skips WAN port 53 egress blocks
+    local sysdef_trace="${sandbox}/sysdef.trace"
+    local sysdef_fstab="${sandbox}/sysdef.fstab"
+    printf 'tmpfs /dev/shm tmpfs defaults 0 0\n' > "${sysdef_fstab}"
+    : > "${sysdef_trace}"
+    local sysdef_rc=0
+    (
+        export DNS_MODE="system-default"
+        export ENABLE_HOST_NGINX="false"
+        export FSTAB_FILE="${sysdef_fstab}"
+        export BACKUP_BASE_DIR="${sandbox}/backups"
+        # shellcheck disable=SC2317
+        wait_for_apt_lock() { return 0; }
+        # shellcheck disable=SC2317
+        apt-cache() { return 0; }
+        # shellcheck disable=SC2317
+        timeout() { return 0; }
+        # shellcheck disable=SC2317
+        verify_and_switch_doh_resolver() { printf 'verify_and_switch_doh_resolver\n' >> "${sysdef_trace}"; }
+        # shellcheck disable=SC2317,SC2329
+        apply_doh_egress_ufw_rules() { printf 'apply_doh_egress_ufw_rules\n' >> "${sysdef_trace}"; }
+        # shellcheck disable=SC2317
+        systemctl() { printf 'systemctl %s\n' "$*" >> "${sysdef_trace}"; }
+        # shellcheck disable=SC2317
+        aa-status() { return 0; }
+        # shellcheck disable=SC2317
+        backup_config_file() { return 0; }
+        # shellcheck disable=SC2317
+        mount() { return 0; }
+        # shellcheck disable=SC2317
+        configure_nginx_reverse_proxy() { printf 'configure_nginx_reverse_proxy\n' >> "${sysdef_trace}"; }
+        run_phase5_doh_nginx > /dev/null 2>&1
+    ) || sysdef_rc=$?
+    assert_equals "0" "${sysdef_rc}" "run_phase5_doh_nginx exits 0 with DNS_MODE=system-default"
+    if grep -qE 'verify_and_switch_doh_resolver|apply_doh_egress_ufw_rules|dnscrypt-proxy' "${sysdef_trace}"; then
+        log_test_fail "DNS_MODE=system-default skips resolv.conf switch, DoH daemon, and WAN port 53 egress block" "Unexpected calls: $(< "${sysdef_trace}")"
+    else
+        log_test_pass "DNS_MODE=system-default skips resolv.conf switch, DoH daemon, and WAN port 53 egress block"
+    fi
+    assert_match 'configure_nginx_reverse_proxy' "$(< "${sysdef_trace}")" "DNS_MODE=system-default still runs configure_nginx_reverse_proxy"
 
     # backup_config_file + restore_backup round-trip
     local target="${sandbox}/sample.conf"
@@ -678,6 +880,93 @@ test_phase2_phase4_phase6_mocked_flows() {
     ) || rc=$?
     assert_equals "0" "${rc}" "run_phase2_ssh succeeds in mocked socket-migration run"
     assert_match 'mask ssh\.socket' "$(< "${p2_trace}")" "run_phase2_ssh masks ssh.socket during migration"
+
+    # 2b. phase2_ssh: runtime systemctl restart failure (non-socket) triggers restore_backup
+    local bkp_dir="${sandbox}/bkp-restart"
+    mkdir -p "${bkp_dir}"
+    echo "manifest-entry" > "${bkp_dir}/manifest.log"
+    rm -f "${restore_marker}"
+    rc=0
+    (
+        # shellcheck disable=SC2317
+        get_user_home() { echo "${home_dir}"; }
+        # shellcheck disable=SC2317
+        mkdir() { return 0; }
+        # shellcheck disable=SC2317
+        chmod() { return 0; }
+        # shellcheck disable=SC2317
+        backup_config_file() { return 0; }
+        # shellcheck disable=SC2317
+        grep() { return 0; }
+        # shellcheck disable=SC2317
+        sanitize_sshd_directives() { return 0; }
+        # shellcheck disable=SC2317
+        render_ssh_hardening_dropin() { return 0; }
+        # shellcheck disable=SC2317
+        sshd() { return 0; }
+        # shellcheck disable=SC2317
+        ufw() { return 0; }
+        # shellcheck disable=SC2317
+        systemctl() {
+            if [[ "${1:-}" == "restart" ]]; then return 1; fi
+            return 0
+        }
+        # shellcheck disable=SC2317
+        restore_backup() { touch "${restore_marker}"; }
+        TARGET_ADMIN_USER="test-admin"
+        TARGET_SSH_PORT="${test_port}"
+        SSH_SOCKET_ACTIVATION="false"
+        SSH_SERVICE_NAME="ssh"
+        BACKUP_RUN_DIR="${bkp_dir}"
+        run_phase2_ssh > /dev/null 2>&1
+    ) || rc=$?
+    if ((rc != 0)) && [[ -f "${restore_marker}" ]]; then
+        log_test_pass "run_phase2_ssh restores backup when systemctl restart fails"
+    else
+        log_test_fail "run_phase2_ssh restores backup when systemctl restart fails" "rc=${rc}, restored=$([[ -f "${restore_marker}" ]] && echo yes || echo no)"
+    fi
+
+    # 2c. phase2_ssh: runtime systemctl enable --now failure (socket migration) triggers restore_backup
+    rm -f "${restore_marker}"
+    rc=0
+    (
+        # shellcheck disable=SC2317
+        get_user_home() { echo "${home_dir}"; }
+        # shellcheck disable=SC2317
+        mkdir() { return 0; }
+        # shellcheck disable=SC2317
+        chmod() { return 0; }
+        # shellcheck disable=SC2317
+        backup_config_file() { return 0; }
+        # shellcheck disable=SC2317
+        grep() { return 0; }
+        # shellcheck disable=SC2317
+        sanitize_sshd_directives() { return 0; }
+        # shellcheck disable=SC2317
+        render_ssh_hardening_dropin() { return 0; }
+        # shellcheck disable=SC2317
+        sshd() { return 0; }
+        # shellcheck disable=SC2317
+        ufw() { return 0; }
+        # shellcheck disable=SC2317
+        systemctl() {
+            if [[ "${1:-}" == "enable" ]]; then return 1; fi
+            return 0
+        }
+        # shellcheck disable=SC2317
+        restore_backup() { touch "${restore_marker}"; }
+        TARGET_ADMIN_USER="test-admin"
+        TARGET_SSH_PORT="${test_port}"
+        SSH_SOCKET_ACTIVATION="true"
+        SSH_SERVICE_NAME="ssh"
+        BACKUP_RUN_DIR="${bkp_dir}"
+        run_phase2_ssh > /dev/null 2>&1
+    ) || rc=$?
+    if ((rc != 0)) && [[ -f "${restore_marker}" ]]; then
+        log_test_pass "run_phase2_ssh restores backup when systemctl enable fails during socket migration"
+    else
+        log_test_fail "run_phase2_ssh restores backup when systemctl enable fails during socket migration" "rc=${rc}, restored=$([[ -f "${restore_marker}" ]] && echo yes || echo no)"
+    fi
 
     # 3. phase4_kernel: fails closed when fs.suid_dumpable != 0 outside container
     rc=0

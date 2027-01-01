@@ -31,6 +31,7 @@ disable_apport_and_coredumps() {
 
     if command -v systemctl &> /dev/null; then
         local unit
+        record_backup_marker "STATE" "apport.service"
         # Note: apport.service on Ubuntu 24.04/26.04 is a SysV-generated unit
         # that does not appear in 'systemctl list-unit-files', so stop/disable/mask directly.
         for unit in apport.service apport-autoreport.timer apport-autoreport.path apport-forward.socket; do
@@ -67,6 +68,7 @@ run_phase4_kernel() {
 
     local bbr_mod_file="/etc/modules-load.d/bbr.conf"
     if [[ ! -f "${bbr_mod_file}" ]]; then
+        backup_config_file "${bbr_mod_file}"
         echo "tcp_bbr" > "${bbr_mod_file}"
         chmod "${PERM_PUBLIC_CONFIG}" "${bbr_mod_file}"
     fi
@@ -115,8 +117,12 @@ run_phase4_kernel() {
         log_fatal "Sysctl template not found at ${template_file}"
     fi
 
-    sed -e "s|{{IP_FORWARD}}|${ip_fwd_val}|g" \
-        -e "s|{{RP_FILTER}}|${rp_filter_val}|g" \
+    local esc_ip_fwd esc_rp_filter
+    esc_ip_fwd="$(escape_sed_replacement "${ip_fwd_val}")"
+    esc_rp_filter="$(escape_sed_replacement "${rp_filter_val}")"
+
+    sed -e "s|{{IP_FORWARD}}|${esc_ip_fwd}|g" \
+        -e "s|{{RP_FILTER}}|${esc_rp_filter}|g" \
         "${template_file}" > "${sysctl_file}"
 
     chmod "${PERM_PUBLIC_CONFIG}" "${sysctl_file}"
