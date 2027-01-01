@@ -65,11 +65,41 @@ fi
 echo "Checking repository availability and clearing stale locks..."
 restic -r "${RESTIC_REPO}" unlock
 
+# Build exclusion list; always exclude local absolute RESTIC_REPO to prevent recursive self-backup
+exclude_args=(--exclude-caches)
+if [[ "${RESTIC_REPO}" == /* ]]; then
+    normalized_repo="${RESTIC_REPO%/}"
+    if [[ -n "${normalized_repo}" ]]; then
+        exclude_args+=(--exclude "${normalized_repo}")
+    fi
+    if command -v df > /dev/null 2>&1; then
+        repo_check_path="${normalized_repo}"
+        while [[ ! -e "${repo_check_path}" && "${repo_check_path}" != "/" ]]; do
+            repo_check_path="$(dirname "${repo_check_path}")"
+        done
+        repo_mount=""
+        etc_mount=""
+        backups_mount=""
+        if df_out="$(df -P "${repo_check_path}" 2> /dev/null)"; then
+            repo_mount="$(awk 'NR==2 {print $6}' <<< "${df_out}")"
+        fi
+        if df_out="$(df -P /etc 2> /dev/null)"; then
+            etc_mount="$(awk 'NR==2 {print $6}' <<< "${df_out}")"
+        fi
+        if df_out="$(df -P /var/backups 2> /dev/null)"; then
+            backups_mount="$(awk 'NR==2 {print $6}' <<< "${df_out}")"
+        fi
+        if [[ -n "${repo_mount}" && ("${repo_mount}" == "${etc_mount}" || "${repo_mount}" == "${backups_mount}") ]]; then
+            echo "WARN: Local RESTIC_REPOSITORY '${RESTIC_REPO}' resides on the same filesystem (${repo_mount}) as backed-up data. Consider off-host S3 or SFTP storage for 3-2-1 resilience." >&2
+        fi
+    fi
+fi
+
 # Run backup of critical system states and configurations
 echo "Starting restic backup snapshot..."
 backup_rc=0
 restic -r "${RESTIC_REPO}" backup \
-    --exclude-caches \
+    "${exclude_args[@]}" \
     /etc \
     /var/backups \
     /root \

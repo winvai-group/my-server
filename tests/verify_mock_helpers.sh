@@ -18,7 +18,7 @@ create_hardened_mock_env() {
     echo "2026-12-01 00:00:00.001|abc|600|root:root|/etc/hosts" > "${sandbox}/backups/hardening-20261201-000000.001/manifest.log"
     echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${mock_admin_home}/.ssh/authorized_keys"
 
-    printf '#!/bin/bash\nexit 0\n' > "${sandbox}/restic-backup.sh"
+    printf '#!/bin/bash\nrestic backup --exclude-caches --exclude /var/lib/restic-repo /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
     chmod +x "${sandbox}/restic-backup.sh"
     echo "test-admin ALL=(ALL) ALL" > "${sandbox}/99-hardening-admin"
     echo "umask 027" > "${sandbox}/root.bashrc"
@@ -64,8 +64,14 @@ exit 1
 EOF
     cat << 'EOF' > "${mock_bin}/dig"
 #!/bin/bash
-if [[ "${1:-}" == "@${LOOPBACK_IPV4:-127.0.0.1}" ]]; then exit 0; fi
-if [[ "${1:-}" == "+tcp" && "${MOCK_TCP_DNS_LEAK:-false}" == "true" ]]; then exit 0; fi
+if [[ "${1:-}" == "@${LOOPBACK_IPV4:-127.0.0.1}" ]]; then
+    printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\nexample.com.\t300\tIN\tA\t192.0.2.1\n'
+    exit 0
+fi
+if [[ "${1:-}" == "+tcp" && "${MOCK_TCP_DNS_LEAK:-false}" == "true" ]]; then
+    printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 2\nexample.com.\t300\tIN\tA\t192.0.2.1\n'
+    exit 0
+fi
 exit 1
 EOF
     cat << 'EOF' > "${mock_bin}/sysctl"

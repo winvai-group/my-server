@@ -316,8 +316,37 @@ test_agent_scripts_cli_flags() {
     fi
 }
 
+test_rollback_path_validation() {
+    echo "=== Running WP-09 --rollback Path Validation Tests ==="
+    local bad_path
+    local code output
+    local bt_path
+    bt_path="/var/backups/$(printf '\140')id$(printf '\140')"
+    # shellcheck disable=SC2016
+    for bad_path in '/var/backups/x;id' '/var/backups/$(id)' "${bt_path}" '/var/backups/../etc' 'relative/backup'; do
+        code=0
+        output="$("${REPO_ROOT}/deploy.sh" --rollback "${bad_path}" 2>&1)" || code=$?
+        assert_equals "${EXIT_ERR_ARGS}" "${code}" "deploy.sh --rollback rejects unsafe path '${bad_path}'"
+
+        code=0
+        output="$("${REPO_ROOT}/setup.sh" --rollback "${bad_path}" 2>&1)" || code=$?
+        assert_equals "${EXIT_ERR_ARGS}" "${code}" "setup.sh --rollback rejects unsafe path '${bad_path}'"
+    done
+
+    # Valid paths with timestamp dots or spaces pass path validation (source lib/common.sh)
+    local rc=0
+    (
+        # shellcheck source=lib/common.sh
+        source "${REPO_ROOT}/lib/common.sh"
+        validate_rollback_dir_path "/var/backups/hardening-20261231-120000.123" \
+            && validate_rollback_dir_path "/var/backups/my backup 20261231.123"
+    ) || rc=$?
+    assert_equals "0" "${rc}" "validate_rollback_dir_path accepts valid timestamp and space paths"
+}
+
 main() {
     test_help_flags
+    test_rollback_path_validation
     test_invalid_options
     test_missing_arguments
     test_phase_range_validation

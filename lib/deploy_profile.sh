@@ -215,15 +215,21 @@ resolve_remote_admin_account() {
         return 0
     fi
 
-    local user_list=" ${remote_users[*]} "
-    if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" && "${user_list}" == *" ${INITIAL_USER} "* ]]; then
+    local allow_fallback="${ALLOW_ADMIN_USER_FALLBACK:-${DEFAULT_ALLOW_ADMIN_USER_FALLBACK}}"
+    if [[ -n "${INITIAL_USER:-}" && "${INITIAL_USER}" != "root" ]] && _user_in_list "${INITIAL_USER}" "${remote_users[@]}"; then
         TARGET_ADMIN_USER="${INITIAL_USER}"
-    elif [[ -n "${TARGET_ADMIN_USER:-}" && "${TARGET_ADMIN_USER}" != "root" && "${user_list}" == *" ${TARGET_ADMIN_USER} "* ]]; then
-        : # Retain existing TARGET_ADMIN_USER
-    else
+        log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
+    elif [[ -n "${TARGET_ADMIN_USER:-}" && "${TARGET_ADMIN_USER}" != "root" ]] && _user_in_list "${TARGET_ADMIN_USER}" "${remote_users[@]}"; then
+        log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
+    elif [[ "${allow_fallback}" == "true" ]]; then
         TARGET_ADMIN_USER="${remote_users[0]}"
+        log_warn "ALLOW_ADMIN_USER_FALLBACK=true: falling back to first existing non-root user '${TARGET_ADMIN_USER}' (found: ${remote_users[*]})."
+    else
+        log_fatal_code "${EXIT_ERR_CONFIG}" "Ambiguous remote non-root account(s) (${remote_users[*]}): neither INITIAL_USER ('${INITIAL_USER:-}') nor TARGET_ADMIN_USER ('${TARGET_ADMIN_USER:-}') matches an existing user. Set TARGET_ADMIN_USER/INITIAL_USER explicitly, or set ALLOW_ADMIN_USER_FALLBACK='true' to allow legacy fallback."
     fi
-    log_info "Retaining existing non-root user '${TARGET_ADMIN_USER}' as TARGET_ADMIN_USER."
+    if [[ "${CONNECT_USER}" != "${TARGET_ADMIN_USER}" ]]; then
+        log_warn "Connected SSH user '${CONNECT_USER}' differs from resolved TARGET_ADMIN_USER '${TARGET_ADMIN_USER}'."
+    fi
 }
 
 resolve_remote_privilege_escalation() {

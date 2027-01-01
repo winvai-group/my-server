@@ -208,6 +208,102 @@ verify_auditd_section() {
 }
 
 #######################################
+# Checks whether a Restic backup script contains a non-comment self-exclusion
+# matching the configured local RESTIC_REPOSITORY (normalized without trailing
+# slashes). Accepts either:
+#   1. The rendered template pattern: RESTIC_REPO="<norm_repo>" (optional
+#      trailing slash) plus exclude_args+=(--exclude "${normalized_repo}")
+#      (or "${RESTIC_REPO}"), OR
+#   2. An explicit --exclude "<norm_repo>" / --exclude '<norm_repo>' /
+#      --exclude=<norm_repo> / --exclude <norm_repo> with proper token
+#      boundaries (rejecting unrelated paths like /tmp or prefix collisions
+#      like /var/lib/restic-repo-other).
+# Arguments:
+#   Script path
+#   Configured RESTIC_REPOSITORY value
+# Returns:
+#   0 if matching self-exclusion is found, 1 otherwise
+#######################################
+restic_script_excludes_repo() {
+    local script_path="$1"
+    local repo_cfg="$2"
+
+    local norm_repo="${repo_cfg}"
+    while [[ "${norm_repo}" != "/" && "${norm_repo}" == */ ]]; do
+        norm_repo="${norm_repo%/}"
+    done
+
+    local has_repo_var=false
+    local has_tpl_exclude=false
+    local line trimmed after_eq val candidate search before after lchar rchar
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        [[ -z "${trimmed}" || "${trimmed}" == \#* ]] && continue
+
+        # Match rendered template assignment: RESTIC_REPO="<norm_repo>"
+        if [[ "${trimmed}" == RESTIC_REPO=* ]]; then
+            after_eq="${trimmed#RESTIC_REPO=}"
+            after_eq="${after_eq%"${after_eq##*[![:space:]]}"}"
+            if [[ "${after_eq}" == \"*\" || "${after_eq}" == \'*\' ]]; then
+                val="${after_eq:1:${#after_eq}-2}"
+            else
+                val="${after_eq}"
+            fi
+            while [[ "${val}" != "/" && "${val}" == */ ]]; do
+                val="${val%/}"
+            done
+            if [[ "${val}" == "${norm_repo}" ]]; then
+                has_repo_var=true
+            else
+                has_repo_var=false
+            fi
+        fi
+
+        # Match rendered template exclusion array line
+        # shellcheck disable=SC2016
+        if [[ "${trimmed}" == *'exclude_args+=(--exclude "${normalized_repo}")'* ]] \
+            || [[ "${trimmed}" == *'exclude_args+=(--exclude "${RESTIC_REPO}")'* ]]; then
+            has_tpl_exclude=true
+        fi
+
+        # Match explicit --exclude targeting the normalized repository path
+        for candidate in \
+            "--exclude \"${norm_repo}\"" \
+            "--exclude \"${norm_repo}/\"" \
+            "--exclude '${norm_repo}'" \
+            "--exclude '${norm_repo}/'" \
+            "--exclude ${norm_repo}" \
+            "--exclude ${norm_repo}/" \
+            "--exclude=\"${norm_repo}\"" \
+            "--exclude=\"${norm_repo}/\"" \
+            "--exclude='${norm_repo}'" \
+            "--exclude='${norm_repo}/'" \
+            "--exclude=${norm_repo}" \
+            "--exclude=${norm_repo}/"; do
+            if [[ "${trimmed}" == *"${candidate}"* ]]; then
+                search="${trimmed}"
+                while [[ "${search}" == *"${candidate}"* ]]; do
+                    before="${search%%"${candidate}"*}"
+                    after="${search#*"${candidate}"}"
+                    lchar="${before: -1}"
+                    rchar="${after:0:1}"
+                    if [[ (-z "${before}" || "${lchar}" == [[:space:]\(]) && (-z "${after}" || "${rchar}" == [[:space:]\)\;\&\|]) ]]; then
+                        return 0
+                    fi
+                    search="${after}"
+                done
+            fi
+        done
+    done < "${script_path}"
+
+    if [[ "${has_repo_var}" == "true" && "${has_tpl_exclude}" == "true" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+#######################################
 # Check 10: Backup Manifest Integrity & Restic Readiness
 #######################################
 verify_backup_and_restic_section() {
@@ -227,7 +323,26 @@ verify_backup_and_restic_section() {
     fi
 
     local restic_script="${RESTIC_BACKUP_SCRIPT:-/usr/local/bin/restic-backup.sh}"
+    local restic_service="${RESTIC_BACKUP_SERVICE:-/etc/systemd/system/restic-backup.service}"
     if [[ -x "${restic_script}" ]]; then
+        local restic_repo_cfg="${RESTIC_REPOSITORY:-${DEFAULT_RESTIC_REPOSITORY}}"
+        if [[ "${restic_repo_cfg}" == /* ]]; then
+            if restic_script_excludes_repo "${restic_script}" "${restic_repo_cfg}"; then
+                report_result "Restic Self-Exclusion" "PASS" "Restic backup script contains self-exclusion guard matching local repository '${restic_repo_cfg}'."
+            else
+                report_result "Restic Self-Exclusion" "FAIL" "Local RESTIC_REPOSITORY '${restic_repo_cfg}' configured, but ${restic_script} is missing a matching '--exclude' guard for that path!"
+            fi
+        else
+            report_result "Restic Self-Exclusion" "PASS" "RESTIC_REPOSITORY '${restic_repo_cfg}' is non-local; local self-exclusion guard is not required."
+        fi
+        if [[ -f "${restic_service}" ]]; then
+            if grep -qE '^Environment=RESTIC_CACHE_DIR=' "${restic_service}"; then
+                report_result "Restic Cache Dir Config" "PASS" "restic-backup.service sets explicit RESTIC_CACHE_DIR."
+            else
+                report_result "Restic Cache Dir Config" "FAIL" "restic-backup.service missing Environment=RESTIC_CACHE_DIR (risk under ProtectHome=read-only)."
+            fi
+        fi
+
         local restic_creds=false
         if [[ -s "/etc/restic/password" ]] \
             || [[ -n "${RESTIC_PASSWORD:-}" ]] \

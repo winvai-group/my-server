@@ -350,6 +350,221 @@ EOF
     assert_match '\[ .*FAIL.* \] External Plaintext Port 53 TCP Block' "${no_dig_out}" \
         "Missing dig binary reports FAIL instead of false PASS on TCP port 53 block"
 
+    # WP-02 AC-02.4: Removing --exclude (leaving only --exclude-caches or a comment) fails verification
+    create_hardened_mock_env "${sandbox}"
+    printf '#!/bin/bash\n# --exclude /var/lib/restic-repo\nrestic backup --exclude-caches /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Missing standalone --exclude in restic-backup.sh fails verification (AC-02.4)"
+    assert_match '\[ .*FAIL.* \] Restic Self-Exclusion' "${out}" "Missing standalone --exclude emits FAIL on Restic Self-Exclusion"
+
+    # WP-02 AC-02.4 tightened: unrelated --exclude /tmp fails when RESTIC_REPOSITORY=/var/lib/restic-repo
+    printf '#!/bin/bash\nrestic backup --exclude-caches --exclude /tmp /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Unrelated --exclude /tmp fails when RESTIC_REPOSITORY=/var/lib/restic-repo"
+    assert_match '\[ .*FAIL.* \] Restic Self-Exclusion' "${out}" "Unrelated --exclude /tmp emits FAIL on Restic Self-Exclusion"
+
+    # Prefix collision (--exclude /var/lib/restic-repo-old) must also fail
+    printf '#!/bin/bash\nrestic backup --exclude-caches --exclude /var/lib/restic-repo-old /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Prefix collision --exclude /var/lib/restic-repo-old fails verification"
+
+    # Explicit --exclude with trailing slash and rendered template pattern must pass
+    printf '#!/bin/bash\nrestic backup --exclude-caches --exclude="/var/lib/restic-repo/" /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "Matching --exclude with trailing slash passes verification"
+    assert_match '\[ .*PASS.* \] Restic Self-Exclusion' "${out}" "Matching --exclude with trailing slash emits PASS on Restic Self-Exclusion"
+
+    # Rendered template pattern matching RESTIC_REPOSITORY (with trailing slash) passes
+    cat << 'EOF' > "${sandbox}/restic-backup.sh"
+#!/bin/bash
+RESTIC_REPO="/var/lib/restic-repo/"
+exclude_args=(--exclude-caches)
+exclude_args+=(--exclude "${normalized_repo}")
+EOF
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "Rendered template pattern matching RESTIC_REPOSITORY passes verification"
+    assert_match '\[ .*PASS.* \] Restic Self-Exclusion' "${out}" "Rendered template pattern emits PASS on Restic Self-Exclusion"
+
+    # Rendered template pattern with mismatched RESTIC_REPO fails
+    cat << 'EOF' > "${sandbox}/restic-backup.sh"
+#!/bin/bash
+RESTIC_REPO="/var/lib/other-repo"
+exclude_args=(--exclude-caches)
+exclude_args+=(--exclude "${normalized_repo}")
+EOF
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Template RESTIC_REPO mismatch fails Restic Self-Exclusion verification"
+    assert_match '\[ .*FAIL.* \] Restic Self-Exclusion' "${out}" "Template RESTIC_REPO mismatch emits FAIL on Restic Self-Exclusion"
+
+    # Rendered template pattern with overwritten RESTIC_REPO fails
+    cat << 'EOF' > "${sandbox}/restic-backup.sh"
+#!/bin/bash
+RESTIC_REPO="/var/lib/restic-repo"
+RESTIC_REPO="/var/lib/other-repo"
+exclude_args=(--exclude-caches)
+exclude_args+=(--exclude "${normalized_repo}")
+EOF
+    chmod +x "${sandbox}/restic-backup.sh"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=/var/lib/restic-repo run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Overwritten RESTIC_REPO fails Restic Self-Exclusion verification"
+    assert_match '\[ .*FAIL.* \] Restic Self-Exclusion' "${out}" "Overwritten RESTIC_REPO emits FAIL on Restic Self-Exclusion"
+
+    # Non-local repository reports non-local message rather than misleading local guard message
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false RESTIC_REPOSITORY=s3:https://s3.example.invalid/bucket run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "Non-local S3 RESTIC_REPOSITORY passes Restic Self-Exclusion check"
+    assert_match 'is non-local; local self-exclusion guard is not required' "${out}" "Non-local RESTIC_REPOSITORY emits accurate message"
+
+    printf '#!/bin/bash\nrestic backup --exclude-caches --exclude /var/lib/restic-repo /etc\nexit 0\n' > "${sandbox}/restic-backup.sh"
+
+    # WP-07 AC-07.3: Exact AllowUsers set equality fails if unexpected extra user appears
+    cat << 'EOF' > "${sandbox}/bin/sshd"
+#!/bin/bash
+printf "permitrootlogin no\npasswordauthentication no\npubkeyauthentication yes\nport 2222\nallowusers test-admin rogue-user\nallowtcpforwarding no\ngatewayports no\nx11forwarding no\nallowagentforwarding no\npermittunnel no\n"
+EOF
+    chmod +x "${sandbox}/bin/sshd"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Extra unexpected user in AllowUsers fails verification"
+    assert_match '\[ .*FAIL.* \] SSH AllowUsers.*mismatch' "${out}" "AllowUsers mismatch emits accurate diagnostic"
+
+    cleanup_test_sandbox "${sandbox}"
+    trap - EXIT
+}
+
+test_verify_network_modes_and_extra_ports() {
+    echo "=== Running Network Verify Coverage Tests (DNS_MODE, UFW extra ports, APT pin) ==="
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    # shellcheck disable=SC2064
+    trap "cleanup_test_sandbox '${sandbox}'" EXIT
+    create_hardened_mock_env "${sandbox}"
+
+    # 1. DNS_MODE=system-default with working getent -> PASS + WARN (skip port 53 block)
+    cat << 'EOF' > "${sandbox}/bin/getent"
+#!/bin/bash
+exit "${MOCK_GETENT_RC:-0}"
+EOF
+    chmod +x "${sandbox}/bin/getent"
+    local rc=0
+    local out=""
+    out="$(ENABLE_HOST_NGINX=false DNS_MODE=system-default MOCK_GETENT_RC=0 run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "DNS_MODE=system-default passes when getent resolves"
+    assert_match '\[ .*PASS.* \] System Default DNS Resolution' "${out}" "system-default logs PASS when getent succeeds"
+    assert_match '\[ .*WARN.* \] External Plaintext Port 53 Block' "${out}" "system-default warns that port 53 check is skipped"
+
+    # 2. DNS_MODE=system-default with failing getent -> FAIL
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false DNS_MODE=system-default MOCK_GETENT_RC=2 run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "DNS_MODE=system-default fails when getent cannot resolve"
+    assert_match '\[ .*FAIL.* \] System Default DNS Resolution' "${out}" "system-default logs FAIL when getent fails"
+
+    # 3. UFW_EXTRA_TCP_PORTS / UFW_EXTRA_UDP_PORTS missing -> FAIL listing ports
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false UFW_EXTRA_TCP_PORTS="8443" UFW_EXTRA_UDP_PORTS="51820" run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Missing UFW extra TCP/UDP ports fail verification"
+    assert_match '8443/tcp.*51820/udp' "${out}" "Missing UFW extra ports reported in diagnostic"
+
+    # 4. UFW_EXTRA_TCP_PORTS / UFW_EXTRA_UDP_PORTS present -> PASS
+    cat << 'EOF' > "${sandbox}/bin/ufw"
+#!/bin/bash
+cat << 'UFWOUT'
+Status: active
+Default: deny (incoming), allow (outgoing), disabled (routed)
+80/tcp ALLOW IN Anywhere
+443/tcp ALLOW IN Anywhere
+2222/tcp LIMIT IN Anywhere
+8443/tcp ALLOW IN Anywhere
+51820/udp ALLOW IN Anywhere
+UFWOUT
+EOF
+    chmod +x "${sandbox}/bin/ufw"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false UFW_EXTRA_TCP_PORTS="8443" UFW_EXTRA_UDP_PORTS="51820" run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "Present UFW extra TCP/UDP ports pass verification"
+
+    # 5. PROTECT_UFW_APT_PIN=true missing pin file -> FAIL
+    mv "${sandbox}/99-hardening-firewall" "${sandbox}/99-hardening-firewall.bak"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false PROTECT_UFW_APT_PIN=true run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    mv "${sandbox}/99-hardening-firewall.bak" "${sandbox}/99-hardening-firewall"
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Missing APT pin file fails verification when PROTECT_UFW_APT_PIN=true"
+    assert_match '\[ .*FAIL.* \] UFW APT Pin Protection' "${out}" "Missing APT pin emits FAIL"
+
+    # 6. Conflicting package installed -> FAIL
+    cat << 'EOF' > "${sandbox}/bin/dpkg-query"
+#!/bin/bash
+if [[ "${3:-}" == "iptables-persistent" ]]; then
+    echo "install ok installed"
+    exit 0
+fi
+exit 1
+EOF
+    chmod +x "${sandbox}/bin/dpkg-query"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Installed iptables-persistent fails verification"
+    assert_match '\[ .*FAIL.* \] Conflicting Firewall Packages' "${out}" "Conflicting package emits FAIL"
+
+    # 7. Fail2ban banaction branches (nftables-multiport, iptables-multiport, missing, unsupported)
+    cat << 'EOF' > "${sandbox}/bin/nft"
+#!/bin/bash
+exit 0
+EOF
+    cat << 'EOF' > "${sandbox}/bin/iptables"
+#!/bin/bash
+exit 0
+EOF
+    chmod +x "${sandbox}/bin/nft" "${sandbox}/bin/iptables"
+    cat << 'EOF' > "${sandbox}/bin/dpkg-query"
+#!/bin/bash
+exit 1
+EOF
+    printf 'banaction = nftables-multiport\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "banaction=nftables-multiport passes when nft is available"
+    assert_match 'banaction=nftables-multiport and nft binary is available' "${out}" "nftables-multiport PASS logged"
+
+    printf 'banaction = iptables-multiport\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "banaction=iptables-multiport passes when iptables is available"
+    assert_match 'banaction=iptables-multiport and iptables binary is available' "${out}" "iptables-multiport PASS logged"
+
+    printf 'banaction = bogus\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Unsupported banaction fails verification"
+    assert_match "Unsupported banaction 'bogus'" "${out}" "Unsupported banaction FAIL logged"
+
+    : > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Missing banaction directive fails verification"
+    assert_match 'Missing banaction directive' "${out}" "Missing banaction FAIL logged"
+
+    printf 'banaction = ufw\n' > "${sandbox}/jail.local"
+    printf '2027-01-01 ERROR ufw: not found\n' > "${sandbox}/fail2ban.log"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Fail2ban action error in log fails verification"
+    assert_match '\[ .*FAIL.* \] Fail2ban Action Errors' "${out}" "Fail2ban action error FAIL logged"
+    rm -f "${sandbox}/fail2ban.log"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }
@@ -360,6 +575,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     test_verify_container_warnings
     test_verify_host_nginx_disabled
     test_verify_m1_to_m4_regressions
+    test_verify_network_modes_and_extra_ports
     echo ""
     echo "Verification Suite Unit Tests Completed: ${TEST_PASSED}/${TEST_COUNT} passed."
     ((TEST_FAILED == 0)) || exit 1

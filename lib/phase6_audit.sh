@@ -56,7 +56,9 @@ run_phase6_audit() {
     backup_config_file "${journald_dropin}"
 
     local journald_template="${LIB_DIR}/../templates/journald/99-limits.conf.template"
-    sed -e "s|{{JOURNALD_MAX_USE}}|${JOURNALD_MAX_USE}|g" \
+    local esc_journald_max_use
+    esc_journald_max_use="$(escape_sed_replacement "${JOURNALD_MAX_USE}")"
+    sed -e "s|{{JOURNALD_MAX_USE}}|${esc_journald_max_use}|g" \
         "${journald_template}" > "${journald_dropin}"
     chmod "${PERM_PUBLIC_CONFIG}" "${journald_dropin}"
 
@@ -97,8 +99,11 @@ run_phase6_audit() {
     backup_config_file "${restic_script}"
 
     local restic_template="${LIB_DIR}/../templates/restic/restic-backup.sh.template"
-    sed -e "s|{{RESTIC_REPOSITORY}}|${RESTIC_REPOSITORY}|g" \
-        -e "s|{{BACKUP_RETENTION_DAYS}}|${BACKUP_RETENTION_DAYS}|g" \
+    local esc_restic_repo esc_retention_days
+    esc_restic_repo="$(escape_sed_replacement "${RESTIC_REPOSITORY}")"
+    esc_retention_days="$(escape_sed_replacement "${BACKUP_RETENTION_DAYS}")"
+    sed -e "s|{{RESTIC_REPOSITORY}}|${esc_restic_repo}|g" \
+        -e "s|{{BACKUP_RETENTION_DAYS}}|${esc_retention_days}|g" \
         "${restic_template}" > "${restic_script}"
     chmod "${PERM_EXEC_SCRIPT}" "${restic_script}"
 

@@ -91,12 +91,58 @@ EOF
     assert_equals "deployer" "${TARGET_ADMIN_USER}" \
         "Multiple non-root users: picks designated INITIAL_USER 'deployer'"
 
-    # Scenario 5: Multiple non-root users where INITIAL_USER is root
+    # Scenario 5a: Multiple non-root users where INITIAL_USER is root and ALLOW_ADMIN_USER_FALLBACK=false -> MUST fail closed (EXIT_ERR_CONFIG)
+    local rc_ambig=0
+    (
+        TARGET_ADMIN_USER="secadmin"
+        INITIAL_USER="root"
+        ALLOW_ADMIN_USER_FALLBACK="false"
+        resolve_target_admin_user "${passwd_multi_user}" > /dev/null 2>&1
+    ) || rc_ambig=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc_ambig}" \
+        "Multiple non-root users with no match and ALLOW_ADMIN_USER_FALLBACK=false fails closed (EXIT_ERR_CONFIG)"
+
+    # Scenario 5b: Legacy fallback ONLY when ALLOW_ADMIN_USER_FALLBACK=true
     TARGET_ADMIN_USER="secadmin"
     INITIAL_USER="root"
+    ALLOW_ADMIN_USER_FALLBACK="true"
     resolve_target_admin_user "${passwd_multi_user}"
     assert_equals "cloud-user" "${TARGET_ADMIN_USER}" \
-        "Multiple non-root users with root connection: retains existing user 'cloud-user'"
+        "Multiple non-root users with ALLOW_ADMIN_USER_FALLBACK=true retains first user 'cloud-user'"
+    ALLOW_ADMIN_USER_FALLBACK="false"
+
+    # Scenario 5c: Substring collision ('dev' vs 'devops') MUST NOT false-match
+    local passwd_collision="${sandbox}/passwd_collision"
+    printf 'root:x:0:0:root:/root:/bin/bash\ndevops:x:1000:1000:devops:/home/devops:/bin/bash\n' > "${passwd_collision}"
+    rc_ambig=0
+    (
+        TARGET_ADMIN_USER="dev"
+        INITIAL_USER="root"
+        ALLOW_ADMIN_USER_FALLBACK="false"
+        resolve_target_admin_user "${passwd_collision}" > /dev/null 2>&1
+    ) || rc_ambig=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc_ambig}" \
+        "Substring collision ('dev' vs 'devops') fails closed instead of false-matching"
+
+    # Scenario 5d: SSH_ALLOWED_USERS validation (must include TARGET_ADMIN_USER, reject root & duplicates)
+    local pubkey_tmp="${sandbox}/iam_ssh.pub"
+    echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGenericCiTestKeyForDryRunValidationOnly001 user@test" > "${pubkey_tmp}"
+    local ssh_conf="${sandbox}/iam_ssh.conf"
+    "${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+        --output "${ssh_conf}" \
+        --set "TARGET_ADMIN_SSH_PUBKEY_FILE=${pubkey_tmp}" > /dev/null
+    local rc_ssh=0
+    (load_config "${ssh_conf}" > /dev/null 2>&1 && SSH_ALLOWED_USERS="secadmin opsadmin" && validate_config > /dev/null 2>&1) || rc_ssh=$?
+    assert_equals "0" "${rc_ssh}" "validate_config accepts SSH_ALLOWED_USERS containing TARGET_ADMIN_USER"
+    rc_ssh=0
+    (load_config "${ssh_conf}" > /dev/null 2>&1 && SSH_ALLOWED_USERS="opsadmin" && validate_config > /dev/null 2>&1) || rc_ssh=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc_ssh}" "validate_config rejects SSH_ALLOWED_USERS missing TARGET_ADMIN_USER"
+    rc_ssh=0
+    (load_config "${ssh_conf}" > /dev/null 2>&1 && SSH_ALLOWED_USERS="secadmin root" && validate_config > /dev/null 2>&1) || rc_ssh=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc_ssh}" "validate_config rejects 'root' in SSH_ALLOWED_USERS"
+    rc_ssh=0
+    (load_config "${ssh_conf}" > /dev/null 2>&1 && SSH_ALLOWED_USERS="secadmin secadmin" && validate_config > /dev/null 2>&1) || rc_ssh=$?
+    assert_equals "${EXIT_ERR_CONFIG}" "${rc_ssh}" "validate_config rejects duplicates in SSH_ALLOWED_USERS"
 
     # Scenario 6: Verify get_user_home without eval
     local root_home

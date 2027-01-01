@@ -17,12 +17,22 @@ source "${REPO_ROOT}/lib/constants.sh"
 # shellcheck source=lib/common.sh
 source "${REPO_ROOT}/lib/common.sh"
 
+_ROLLBACK_TEST_SANDBOX=""
+
+cleanup_rollback_test_sandbox() {
+    if [[ -n "${_ROLLBACK_TEST_SANDBOX}" ]]; then
+        cleanup_test_sandbox "${_ROLLBACK_TEST_SANDBOX}"
+        _ROLLBACK_TEST_SANDBOX=""
+    fi
+}
+
 run_rollback_integrity_tests() {
     echo "=== Running Rollback Integrity & NEW-File Cleanup Tests (WP-04) ==="
 
     local sandbox
     sandbox="$(create_test_sandbox)"
-    trap 'cleanup_test_sandbox "${sandbox}"' EXIT
+    _ROLLBACK_TEST_SANDBOX="${sandbox}"
+    trap cleanup_rollback_test_sandbox EXIT
 
     local custom_backup_base="${sandbox}/backups"
     mkdir -p "${custom_backup_base}"
@@ -101,7 +111,78 @@ run_rollback_integrity_tests() {
     assert_equals "0" "${rc}" "Legacy manifest without NEW entries restores cleanly"
     assert_equals "LEGACY=ok" "$(cat "${legacy_file}")" "Legacy manifest restores original file content"
 
-    cleanup_test_sandbox "${sandbox}"
+    # 7. WP-08 Bug 1-5: nginx.service.d daemon-reload, STATE|apport, NEW_SWAP swapoff+rm,
+    #    PRE_UFW_ACTIVE=false disable, PRE_SSH_SOCKET_ENABLED=true restore, idempotent double rollback
+    BACKUP_RUN_DIR=""
+    init_backup_directory
+    local swap_file="${sandbox}/fake-swapfile"
+    printf 'swap\n' > "${swap_file}"
+    record_backup_marker "NEW_SWAP" "${swap_file}"
+    record_backup_marker "STATE" "apport.service"
+    # Never record real /etc/* paths as NEW in unit tests (on CI runners /etc/ufw/user.rules exists & is root-owned).
+    local rb_nginx_rule_check
+    rb_nginx_rule_check="$(grep -nE '/etc/systemd/system/nginx\.service\.d/\*' "${REPO_ROOT}/lib/common.sh" || true)"
+    assert_match 'touch_nginx=true' "${rb_nginx_rule_check}" "restore_backup marks touch_nginx=true for nginx.service.d drop-ins"
+    local rb_reload_check
+    rb_reload_check="$(grep -nE 'systemctl daemon-reload' -B 2 "${REPO_ROOT}/lib/common.sh" || true)"
+    assert_match 'touch_nginx' "${rb_reload_check}" "restore_backup includes touch_nginx in daemon-reload condition"
+    printf 'PRE_UFW_ACTIVE=false\nPRE_SSH_SOCKET_ENABLED=true\nPRE_SSH_SOCKET_ACTIVE=true\nPRE_APPORT_ENABLED=enabled\nPRE_APPORT_ACTIVE=true\nPRE_HOSTNAME=orig-host\nPRE_TIMEZONE=Etc/UTC\n' > "${BACKUP_RUN_DIR}/state.env"
+
+    local rb_mock="${sandbox}/rb_bin"
+    local rb_log="${sandbox}/rb_calls.log"
+    mkdir -p "${rb_mock}"
+    : > "${rb_log}"
+    cat << 'EOF' > "${rb_mock}/swapoff"
+#!/bin/bash
+printf 'swapoff %s\n' "$*" >> "${MOCK_RB_LOG}"
+exit 0
+EOF
+    cat << 'EOF' > "${rb_mock}/systemctl"
+#!/bin/bash
+printf 'systemctl %s\n' "$*" >> "${MOCK_RB_LOG}"
+exit 0
+EOF
+    cat << 'EOF' > "${rb_mock}/ufw"
+#!/bin/bash
+printf 'ufw %s\n' "$*" >> "${MOCK_RB_LOG}"
+exit 0
+EOF
+    cat << 'EOF' > "${rb_mock}/hostnamectl"
+#!/bin/bash
+if [[ "${1:-}" == "--static" ]]; then echo "changed-host"; exit 0; fi
+printf 'hostnamectl %s\n' "$*" >> "${MOCK_RB_LOG}"
+exit 0
+EOF
+    cat << 'EOF' > "${rb_mock}/timedatectl"
+#!/bin/bash
+if [[ "${1:-}" == "show" ]]; then echo "America/New_York"; exit 0; fi
+printf 'timedatectl %s\n' "$*" >> "${MOCK_RB_LOG}"
+exit 0
+EOF
+    chmod +x "${rb_mock}"/*
+
+    local rb_out=""
+    rb_out="$(PATH="${rb_mock}:${PATH}" MOCK_RB_LOG="${rb_log}" restore_backup "${BACKUP_RUN_DIR}" 2>&1)"
+    assert_match 'does NOT revert APT package upgrades' "${rb_out}" "restore_backup emits explicit rollback limit disclaimer"
+    if [[ ! -e "${swap_file}" ]]; then
+        log_test_pass "restore_backup removes NEW_SWAP file"
+    else
+        log_test_fail "restore_backup removes NEW_SWAP file" "Swapfile still exists"
+    fi
+    local rb_calls
+    rb_calls="$(< "${rb_log}")"
+    assert_match "swapoff ${swap_file}" "${rb_calls}" "restore_backup runs swapoff on NEW_SWAP"
+    assert_match 'systemctl unmask apport\.service' "${rb_calls}" "restore_backup unmasks apport.service from STATE marker"
+    assert_match 'systemctl enable apport\.service' "${rb_calls}" "restore_backup re-enables originally enabled apport.service"
+    assert_match 'hostnamectl set-hostname orig-host' "${rb_calls}" "restore_backup restores original hostname from state.env"
+    assert_match 'timedatectl set-timezone Etc/UTC' "${rb_calls}" "restore_backup restores original timezone from state.env"
+
+    # Double rollback must succeed idempotently
+    rc=0
+    (PATH="${rb_mock}:${PATH}" MOCK_RB_LOG="${rb_log}" restore_backup "${BACKUP_RUN_DIR}" > /dev/null 2>&1) || rc=$?
+    assert_equals "0" "${rc}" "restore_backup runs cleanly twice (idempotent rollback)"
+
+    cleanup_rollback_test_sandbox
     trap - EXIT
 }
 

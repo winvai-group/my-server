@@ -1,8 +1,8 @@
 # linux-hardening-setup: Security Headers Snippet
 # Snippet: /etc/nginx/snippets/security-headers.conf
 
-# HTTP Strict Transport Security (HSTS - 2 Years with preload)
-add_header Strict-Transport-Security "max-age={{NGINX_HSTS_MAX_AGE}}; includeSubDomains; preload" always;
+# HTTP Strict Transport Security (HSTS - includeSubDomains and preload are opt-in)
+add_header Strict-Transport-Security "{{NGINX_HSTS_DIRECTIVE}}" always;
 
 # Prevent MIME type sniffing
 add_header X-Content-Type-Options "nosniff" always;

@@ -87,6 +87,7 @@ bad_cases=(
     "ENABLE_IP_FORWARDING=maybe"
     "PROTECT_UFW_APT_PIN=maybe"
     "NGINX_BACKEND_PORT=70000"
+    "ENABLE_ACME_CERTBOT=true"
 )
 idx=0
 for kv in "${bad_cases[@]}"; do
@@ -100,6 +101,19 @@ for kv in "${bad_cases[@]}"; do
     ) || rc=$?
     assert_nz "${rc}" "validate_config rejects ${kv}"
 done
+
+# WP-05: ENABLE_ACME_CERTBOT=true with empty ACME_EMAIL fails closed with EXIT_ERR_CONFIG (2)
+acme_conf="${SANDBOX}/acme-empty-email.conf"
+"${REPO_ROOT}/.agents/scripts/generate-test-conf.sh" \
+    --output "${acme_conf}" \
+    --set "ENABLE_ACME_CERTBOT=true" \
+    --set "ACME_EMAIL=" > /dev/null
+rc=0
+(
+    load_config "${acme_conf}" > /dev/null 2>&1
+    validate_config > /dev/null 2>&1
+) || rc=$?
+assert_eq "${EXIT_ERR_CONFIG}" "${rc}" "validate_config rejects ENABLE_ACME_CERTBOT=true with empty ACME_EMAIL using EXIT_ERR_CONFIG (2)"
 
 # Valid config including yescrypt hash and boolean alias normalization
 ok_conf="${SANDBOX}/ok.conf"
@@ -184,6 +198,9 @@ printf '%s %s 01/01/2026\n' "$2" "${FAKE_PW_STATUS:-P}"
 SH
 cat << 'SH' > "${STUB_BIN}/dig"
 #!/bin/bash
+if [[ "${FAKE_DIG_RC:-0}" -eq 0 ]]; then
+    printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\nexample.com.\t300\tIN\tA\t192.0.2.1\n'
+fi
 exit "${FAKE_DIG_RC:-0}"
 SH
 cat << 'SH' > "${STUB_BIN}/sleep"

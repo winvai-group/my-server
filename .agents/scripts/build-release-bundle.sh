@@ -95,9 +95,13 @@ tar -C "${REPO_ROOT}" \
     --numeric-owner \
     --exclude='*.conf' \
     --exclude='.env' \
+    --exclude='.env.*' \
     --exclude='id_*' \
     --exclude='*.pem' \
     --exclude='*.key' \
+    --exclude='known_hosts' \
+    --exclude='*.log' \
+    --exclude='*.swp' \
     -cf - \
     "${ALLOWLIST[@]}" \
     | gzip -n > "${TMP_ARCHIVE}"

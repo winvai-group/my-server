@@ -103,10 +103,32 @@ verify_ssh_hardening_section() {
         report_result "SSH Effective Port" "FAIL" "Effective port does not match ${TARGET_SSH_PORT}."
     fi
 
-    if awk -v u="${TARGET_ADMIN_USER}" 'tolower($1) == "allowusers" { for (i = 2; i <= NF; i++) if ($i == u) found = 1 } END { exit (found ? 0 : 1) }' <<< "${effective_sshd}"; then
-        report_result "SSH AllowUsers" "PASS" "AllowUsers restricts access to '${TARGET_ADMIN_USER}'."
+    local expected_users_str="${SSH_ALLOWED_USERS:-${TARGET_ADMIN_USER}}"
+    local allowusers_match=false
+    if awk -v expected="${expected_users_str}" '
+        BEGIN {
+            n = split(expected, exp_arr, /[[:space:]]+/)
+            for (i = 1; i <= n; i++) if (exp_arr[i] != "") exp_set[exp_arr[i]] = 1
+        }
+        tolower($1) == "allowusers" {
+            saw_directive = 1
+            for (i = 2; i <= NF; i++) if ($i != "") act_set[$i] = 1
+        }
+        END {
+            if (!saw_directive) exit 1
+            for (u in exp_set) if (!(u in act_set)) exit 1
+            for (u in act_set) if (!(u in exp_set)) exit 1
+            exit 0
+        }
+    ' <<< "${effective_sshd}"; then
+        allowusers_match=true
+    fi
+    if [[ "${allowusers_match}" == "true" ]]; then
+        report_result "SSH AllowUsers" "PASS" "AllowUsers matches expected exact set: '${expected_users_str}'."
     else
-        report_result "SSH AllowUsers" "FAIL" "AllowUsers does not include '${TARGET_ADMIN_USER}'."
+        local actual_allowusers
+        actual_allowusers="$(awk 'tolower($1) == "allowusers" { for (i = 2; i <= NF; i++) printf "%s ", $i }' <<< "${effective_sshd}" | sed 's/[[:space:]]*$//')"
+        report_result "SSH AllowUsers" "FAIL" "AllowUsers mismatch: expected '${expected_users_str}', got '${actual_allowusers:-unset}'."
     fi
 
     local expected_fwd="${SSH_ALLOW_TCP_FORWARDING:-${DEFAULT_SSH_ALLOW_TCP_FORWARDING}}"
@@ -179,8 +201,19 @@ verify_firewall_section() {
                 missing_ports+=("${req_port}/tcp")
             fi
         done
+        local extra_p
+        for extra_p in ${UFW_EXTRA_TCP_PORTS:-}; do
+            if ! grep -qE "^${extra_p}/tcp[[:space:]]+(ALLOW|LIMIT)\b" <<< "${ufw_verbose}"; then
+                missing_ports+=("${extra_p}/tcp")
+            fi
+        done
+        for extra_p in ${UFW_EXTRA_UDP_PORTS:-}; do
+            if ! grep -qE "^${extra_p}/udp[[:space:]]+(ALLOW|LIMIT)\b" <<< "${ufw_verbose}"; then
+                missing_ports+=("${extra_p}/udp")
+            fi
+        done
         if [[ "${#missing_ports[@]}" -eq 0 ]]; then
-            report_result "UFW Required Inbound Ports" "PASS" "Active rules allow ${PORT_HTTP}/tcp, ${PORT_HTTPS}/tcp, and ${TARGET_SSH_PORT}/tcp."
+            report_result "UFW Required Inbound Ports" "PASS" "Active rules allow ${PORT_HTTP}/tcp, ${PORT_HTTPS}/tcp, ${TARGET_SSH_PORT}/tcp, and all configured extra ports."
         else
             report_result "UFW Required Inbound Ports" "FAIL" "Missing UFW allow/limit rule(s) for: ${missing_ports[*]}"
         fi
@@ -223,6 +256,17 @@ verify_doh_dns_section() {
     echo ""
     echo "--- 4. DoH Resolution & Plaintext Port 53 Block ---"
 
+    local dns_mode="${DNS_MODE:-${DEFAULT_DNS_MODE}}"
+    if [[ "${dns_mode}" == "system-default" ]]; then
+        if getent ahosts example.com > /dev/null 2>&1; then
+            report_result "System Default DNS Resolution" "PASS" "DNS_MODE=system-default active; system resolver resolves example.com."
+        else
+            report_result "System Default DNS Resolution" "FAIL" "DNS_MODE=system-default active, but system resolver failed to resolve example.com."
+        fi
+        report_result "External Plaintext Port 53 Block" "WARN" "Skipped (DNS_MODE=system-default preserves existing WAN port 53 egress)."
+        return 0
+    fi
+
     if ! command -v dig &> /dev/null; then
         report_result "Local DoH Query" "FAIL" "'dig' utility is not installed; cannot verify local DoH resolution."
         report_result "External Plaintext Port 53 UDP Block" "FAIL" "'dig' utility is not installed; cannot verify UDP port 53 egress block."
@@ -234,7 +278,7 @@ verify_doh_dns_section() {
     local doh_ready=false
     local doh_i
     for ((doh_i = 1; doh_i <= doh_attempts; doh_i++)); do
-        if dig "@${LOOPBACK_IPV4}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=2 +short &> /dev/null; then
+        if verify_dns_resolution "${LOOPBACK_IPV4}" "example.com" "" "${DIG_TIMEOUT_SEC}" 2; then
             doh_ready=true
             break
         fi
@@ -244,18 +288,18 @@ verify_doh_dns_section() {
     done
 
     if [[ "${doh_ready}" == "true" ]]; then
-        report_result "Local DoH Query" "PASS" "DNS query via local DoH proxy (@${LOOPBACK_IPV4}) succeeded."
+        report_result "Local DoH Query" "PASS" "Strict DNS query (NOERROR + A/AAAA) via local DoH proxy (@${LOOPBACK_IPV4}) succeeded."
     else
-        report_result "Local DoH Query" "FAIL" "DNS query via local DoH proxy failed."
+        report_result "Local DoH Query" "FAIL" "Local DoH proxy failed strict NOERROR + A/AAAA validation."
     fi
 
-    if dig "@${TEST_EXTERNAL_DNS_IP}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
+    if verify_dns_resolution "${TEST_EXTERNAL_DNS_IP}" "example.com" "" "${DIG_TIMEOUT_SEC}" 1; then
         report_result "External Plaintext Port 53 UDP Block" "FAIL" "Plaintext UDP DNS query to ${TEST_EXTERNAL_DNS_IP}:53 succeeded! Egress leak detected."
     else
         report_result "External Plaintext Port 53 UDP Block" "PASS" "Plaintext UDP DNS query to ${TEST_EXTERNAL_DNS_IP}:53 correctly blocked/dropped."
     fi
 
-    if dig +tcp "@${TEST_EXTERNAL_DNS_IP}" example.com +time="${DIG_TIMEOUT_SEC}" +tries=1 +short &> /dev/null; then
+    if verify_dns_resolution "${TEST_EXTERNAL_DNS_IP}" "example.com" "+tcp" "${DIG_TIMEOUT_SEC}" 1; then
         report_result "External Plaintext Port 53 TCP Block" "FAIL" "Plaintext TCP DNS query to ${TEST_EXTERNAL_DNS_IP}:53 succeeded! TCP egress leak detected."
     else
         report_result "External Plaintext Port 53 TCP Block" "PASS" "Plaintext TCP DNS query to ${TEST_EXTERNAL_DNS_IP}:53 correctly blocked/dropped."

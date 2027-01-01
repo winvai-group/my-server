@@ -87,6 +87,9 @@ readonly SWAP_MIN_THRESHOLD_MB=512
 readonly SWAP_AUTO_SIZE_MB=2048
 
 # Firewall & Brute-Force Rate Limits
+readonly DEFAULT_UFW_MODE="reconcile"
+readonly DEFAULT_UFW_ALLOW_DESTRUCTIVE_RESET="false"
+readonly UFW_MANAGED_COMMENT_PREFIX="lhs:"
 readonly DEFAULT_PROTECT_UFW_APT_PIN="true"
 readonly DEFAULT_FAIL2BAN_BANACTION="ufw"
 readonly DEFAULT_FAIL2BAN_ENABLE_NGINX_JAILS="auto"
@@ -105,6 +108,11 @@ readonly NGINX_BURST_GENERAL=50
 readonly NGINX_CONN_PER_IP=20
 readonly NGINX_SSL_CACHE_SIZE="10m"
 readonly NGINX_HSTS_MAX_AGE=63072000
+readonly DEFAULT_NGINX_HSTS_INCLUDE_SUBDOMAINS="false"
+readonly DEFAULT_NGINX_HSTS_PRELOAD="false"
+readonly DEFAULT_ENABLE_ACME_CERTBOT="false"
+readonly DEFAULT_SSL_CERT_PATH="/etc/ssl/certs/hardening-selfsigned.crt"
+readonly DEFAULT_SSL_KEY_PATH="/etc/ssl/private/hardening-selfsigned.key"
 readonly NGINX_CLIENT_BODY_TIMEOUT=10
 readonly NGINX_CLIENT_HEADER_TIMEOUT=10
 readonly NGINX_SEND_TIMEOUT=10
@@ -134,10 +142,14 @@ readonly DEFAULT_BACKUP_RETENTION_DAYS=30
 readonly LOOPBACK_IPV4="127.0.0.1"
 readonly LOOPBACK_IPV6="::1"
 readonly SYSTEMD_RESOLVED_STUB="127.0.0.53"
+readonly DEFAULT_DNS_MODE="doh-global"
+readonly DEFAULT_DOH_PRESERVE_RESOLV="false"
 readonly DEFAULT_TEST_EXTERNAL_DNS_IP="8.8.8.8"
 readonly DEFAULT_BOOTSTRAP_RESOLVERS="9.9.9.9:53,1.1.1.1:53"
 readonly DEFAULT_ADMIN_USER="secadmin"
+readonly DEFAULT_ALLOW_ADMIN_USER_FALLBACK="false"
 readonly DEFAULT_ALLOW_PASSWORDLESS_SUDO="false"
+readonly DEFAULT_RESTIC_REPOSITORY="/var/lib/restic-repo"
 readonly DEFAULT_LOG_FILE="/var/log/server-hardening.log"
 readonly DEFAULT_BACKUP_BASE_DIR="/var/backups"
 

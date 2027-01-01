@@ -79,6 +79,11 @@ parse_arguments() {
                     print_usage
                     exit "${EXIT_ERR_ARGS}"
                 fi
+                if ! validate_rollback_dir_path "$2"; then
+                    log_error "Invalid --rollback path '$2'. Must be an absolute path without '..' traversal or shell metacharacters."
+                    print_usage
+                    exit "${EXIT_ERR_ARGS}"
+                fi
                 ROLLBACK_DIR="$2"
                 shift 2
                 ;;
@@ -140,10 +145,19 @@ main() {
         exit "${EXIT_SUCCESS}"
     fi
 
-    # 2. Load and validate configuration
+    # 2. Load and validate configuration BEFORE dynamic user resolution
+    #    so empty/root/invalid TARGET_ADMIN_USER cannot be silently masked.
     load_config "${CONFIG_FILE}"
-    resolve_target_admin_user "/etc/passwd"
     validate_config
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        if ! (resolve_target_admin_user "/etc/passwd") > /dev/null 2>&1; then
+            log_warn "Dry-run: keeping configured TARGET_ADMIN_USER='${TARGET_ADMIN_USER}' (local /etc/passwd does not uniquely match INITIAL_USER/TARGET_ADMIN_USER)."
+        else
+            resolve_target_admin_user "/etc/passwd"
+        fi
+    else
+        resolve_target_admin_user "/etc/passwd"
+    fi
 
     # 3. Detect operating system
     detect_operating_system

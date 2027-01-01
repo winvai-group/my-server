@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Модульный, идемпотентный комплекс автоматизации на Bash производственного уровня (production-grade) для первичного развертывания и харденинга Linux-серверов, используемых под веб-сервисы, обратные прокси (reverse proxy) и VPN-нагрузки. Строго следует рекомендациям **CIS Linux Benchmarks**, **NIST SP 800-123** и официальной документации операционных систем.
+Модульный, идемпотентный комплекс автоматизации на Bash производственного уровня (production-grade) для первичного развертывания и харденинга Linux-серверов, используемых под веб-сервисы, обратные прокси (reverse proxy) и нагрузки защищённой сети. Согласован с выбранными контролями **CIS Linux Benchmarks** и **NIST SP 800-123** ([Матрица соответствия](docs/COMPLIANCE_MATRIX_RU.md)), а также официальной документацией операционных систем.
 
 ---
 
@@ -73,7 +73,7 @@ linux-hardening-setup/
 │   ├── dnscrypt/                     # Шаблон dnscrypt-proxy.toml
 │   ├── fail2ban/                     # Шаблон jail.local для Fail2ban
 │   ├── journald/                     # Шаблон лимитов 99-limits.conf для systemd-journald
-│   ├── nginx/                        # Шаблоны Nginx (харденинг, HTTP/HTTPS, заголовки, stream VPN)
+│   ├── nginx/                        # Шаблоны Nginx (харденинг, HTTP/HTTPS, заголовки, stream-прокси)
 │   ├── restic/                       # Шаблоны скрипта, systemd-сервиса и таймера Restic
 │   └── sysctl/                       # Шаблон параметров ядра 99-hardening.conf
 ├── tests/                            # Модульный автоматизированный набор unit/integration тестов на Bash
@@ -111,10 +111,12 @@ linux-hardening-setup/
 | `INITIAL_AUTH_METHOD` | `password` | Метод аутентификации для первичного подключения: "key" (приватный SSH-ключ по пути INITIAL_SSH_KEY_PATH), "password" (пароль из запроса или INITIAL_PASSWORD), "key_with_passphrase" (ключ с парольной фразой), "interactive" (интерактивный запрос OpenSSH). |
 | `INITIAL_SSH_KEY_PATH` | *(пусто)* | Путь к приватному SSH-ключу на локальной рабочей станции (для INITIAL_AUTH_METHOD="key"). Пример: "${HOME}/.ssh/id_ed25519". |
 | `INITIAL_PASSWORD` | *(пусто)* | Пароль первичного входа для INITIAL_USER. Рекомендация по безопасности: оставьте пустым для безопасного скрытого ввода (read -s) или передайте через переменную окружения INITIAL_PASSWORD. |
-| `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Способ повышения привилегий до root при первичном запуске: "none" (INITIAL_USER уже root), "sudo_nopasswd" (sudo без пароля), "sudo_password" (sudo с запросом пароля), "su" (переход через 'su -'). |
+| `INITIAL_PRIVILEGE_ESCALATION` | `sudo_password` | Способ повышения привилегий до root при первичном запуске: "none" (INITIAL_USER уже root), "sudo_nopasswd" (sudo без пароля), "sudo_password" (sudo с запросом пароля). Режим "su" не поддерживается и отклоняется в validate_config(). |
 | `SUDO_PASSWORD` | *(пусто)* | Пароль sudo/root для INITIAL_USER (при INITIAL_PRIVILEGE_ESCALATION="sudo_password"). Рекомендация: оставьте пустым для интерактивного запроса или повторного использования INITIAL_PASSWORD. |
 | `SSH_EXTRA_OPTS` | `-o StrictHostKeyChecking=yes` | Дополнительные параметры SSH для бастион-хостов, прокси или шифров. Пример: "-o ProxyJump=bastion.example.com -o ServerAliveInterval=15". |
 | `TARGET_ADMIN_USER` | `secadmin` | Выделенная непривилегированная учётная запись администратора с правами sudo. Вход под root по SSH будет полностью отключён. |
+| `ALLOW_ADMIN_USER_FALLBACK` | `false` | Разрешить устаревший автовыбор первого найденного не-root пользователя (UID >= 1000), если ни INITIAL_USER, ни TARGET_ADMIN_USER не совпадают с существующими аккаунтами. По умолчанию "false" — завершается ошибкой (EXIT_ERR_CONFIG) при неоднозначности вместо молчаливого выбора. |
+| `SSH_ALLOWED_USERS` | *(пусто)* | Необязательный список имён пользователей через пробел для директивы sshd AllowUsers. Если пусто, используется только TARGET_ADMIN_USER; если задано, обязано включать TARGET_ADMIN_USER (без root и дубликатов). |
 | `ALLOW_PASSWORDLESS_SUDO` | `false` | Предоставлять ли TARGET_ADMIN_USER беспарольный sudo (NOPASSWD:ALL). Для продакшена рекомендуется "false" (sudo с паролем). Защита от блокировки (ensure_sudo_anti_lockout): если создаётся новая учётная запись с пустым TARGET_ADMIN_PASSWORD_HASH (статус L/LK/NP), развёртывание намеренно прервётся при "false" до отключения root в Фазе 2. Для автоматизации задайте "true" (только вход по SSH-ключу), укажите хэш или переиспользуйте существующего INITIAL_USER с паролем. |
 | `TARGET_ADMIN_PASSWORD_HASH` | *(пусто)* | Необязательный предвычисленный хэш пароля для TARGET_ADMIN_USER (никогда не указывайте открытый текст). Требуется на новых root-only серверах при ALLOW_PASSWORDLESS_SUDO="false" для прохождения ensure_sudo_anti_lockout(). Генерация: openssl passwd -6 (в одинарных кавычках '$6$...' или '$y$...'). |
 | `TARGET_ADMIN_SSH_PUBKEY` | *(пусто)* | Строка публичного ключа Ed25519 или RSA для авторизации TARGET_ADMIN_USER. Оставьте пустым, если используется TARGET_ADMIN_SSH_PUBKEY_FILE. Пример: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation". |
@@ -126,20 +128,33 @@ linux-hardening-setup/
 | `ENABLE_HOST_NGINX` | `true` | Включить хостовый реверс-прокси Nginx на портах 80/443: "true" (по умолчанию: установить, настроить харденинг и запустить nginx.service с защитой от конфликтов портов) или "false" (рекомендуется для совмещённых контейнерных edge-прокси, например Nginx-контейнера Supabase Stack: отключает nginx.service и оставляет порты 80/443 свободными при разрешённых правилах UFW 80/tcp и 443/tcp). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Основное доменное имя, обслуживаемое Nginx по HTTPS. Пример: "app.example.com". |
 | `ADDITIONAL_DOMAINS` | *(пусто)* | Дополнительные домены или поддомены через пробел (необязательно). Пример: "api.example.com static.example.com". |
+| `SSL_CERT_PATH` | `/etc/ssl/certs/hardening-selfsigned.crt` | Путь к TLS-сертификату для Nginx HTTPS. По умолчанию используется самоподписанный bootstrap-сертификат (создаётся только при отсутствии). Пользовательские пути никогда не перезаписываются и обязаны существовать до запуска Фазы 5. |
+| `SSL_KEY_PATH` | `/etc/ssl/private/hardening-selfsigned.key` | Путь к приватному TLS-ключу для SSL_CERT_PATH. Пользовательские пути никогда не перезаписываются и обязаны существовать до запуска Фазы 5. |
+| `NGINX_HSTS_INCLUDE_SUBDOMAINS` | `false` | Добавлять ли директиву '; includeSubDomains' в заголовок Strict-Transport-Security. Держите "false", если не все поддомены гарантированно работают по HTTPS. |
+| `NGINX_HSTS_PRELOAD` | `false` | Добавлять ли директиву '; preload' в заголовок Strict-Transport-Security. Держите "false", если домен не планируется включать в списки HSTS preload. |
+| `ENABLE_ACME_CERTBOT` | `false` | Явное включение автоматизации TLS-сертификатов ACME/Certbot (certbot не устанавливается по умолчанию). Держите "false" для офлайн-сред, приватных лабораторий и внешне управляемых сертификатов. |
+| `ACME_EMAIL` | *(пусто)* | Контактный email для регистрации Let's Encrypt ACME (обязателен только при ENABLE_ACME_CERTBOT="true"). |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Внутренний адрес бэкенда, на который Nginx проксирует запросы. ДОЛЖЕН быть loopback или внутренним интерфейсом. |
 | `NGINX_BACKEND_PORT` | `8080` | Внутренний TCP-порт прослушивания бэкенда. Пример: 8080 (Node.js, Go, Python или Docker). |
-| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) в /etc/sysctl.d/99-zz-hardening.conf: "false" (строгий автономный хост) или "true" (обязательно для bridge-сетей Docker, изоляции DOCKER-USER, VPN/WireGuard и контейнеров Supabase). Важно о порядке загрузки: файл 99-zz-hardening.conf применяется после 99-supabase-stack.conf (и большинства 99-*.conf) и при "false" перезапишет net.ipv4.ip_forward в 0 при перезагрузке или вызове systemd-sysctl. |
+| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) в /etc/sysctl.d/99-zz-hardening.conf: "false" (строгий автономный хост) или "true" (обязательно для bridge-сетей Docker, изоляции DOCKER-USER, шлюзов защищённой сети и контейнеров Supabase). Важно о порядке загрузки: файл 99-zz-hardening.conf применяется после 99-supabase-stack.conf (и большинства 99-*.conf) и при "false" перезапишет net.ipv4.ip_forward в 0 при перезагрузке или вызове systemd-sysctl. |
 | `RP_FILTER_MODE` | `auto` | Режим Reverse Path Filtering: "strict" (CIS Benchmark, rp_filter=1 для single-WAN), "loose" (rp_filter=2 для multi-homed / VMware / асимметричной маршрутизации), "auto" (автовыбор). |
 | `ALLOW_CLOUD_DNS_IP` | *(пусто)* | Необязательный IP облачного DNS/метаданных для разрешения исходящего plaintext DNS (для AWS/GCP), например "169.254.169.254" или "169.254.169.253" (оставьте пустым для строгой блокировки). |
-| `PROTECT_UFW_APT_PIN` | `true` | Защита UFW от тихого удаления через APT (/etc/apt/preferences.d/99-hardening-firewall с Pin-Priority: -1 для iptables-persistent и netfilter-persistent). Сохраняет обновления безопасности ufw и вызывает явную ошибку APT при попытке установки конфликтующих пакетов. |
+| `ALLOW_DNS_EGRESS_IPS` | *(пусто)* | Необязательный список IPv4/CIDR через пробел для разрешения исходящего DNS-трафика в дополнение к ALLOW_CLOUD_DNS_IP. Пример: "192.0.2.53 198.51.100.0/24". |
+| `UFW_MODE` | `reconcile` | Режим согласования правил межсетевого экрана UFW: "reconcile" (по умолчанию: идемпотентно управляет только правилами с префиксом 'lhs:' и сохраняет пользовательские правила) или "strict-reset" (полный сброс UFW; требует UFW_ALLOW_DESTRUCTIVE_RESET="true"). |
+| `UFW_ALLOW_DESTRUCTIVE_RESET` | `false` | Явное подтверждение безопасности, необходимое для UFW_MODE="strict-reset" (деструктивный сброс ufw --force reset). |
+| `UFW_EXTRA_TCP_PORTS` | *(пусто)* | Необязательный список дополнительных входящих TCP-портов или диапазонов через пробел (например, "8443" или "8081:8085"). Порт 22 всегда отклоняется. |
+| `UFW_EXTRA_UDP_PORTS` | *(пусто)* | Необязательный список дополнительных входящих UDP-портов или диапазонов через пробел (например, "51820"). Порт 22 всегда отклоняется. |
+| `PROTECT_UFW_APT_PIN` | `true` | Защита UFW от тихого удаления через APT (/etc/apt/preferences.d/99-hardening-firewall с Pin-Priority: -1 для iptables-persistent и netfilter-persistent). Конфликтует с пакетами, требующими iptables-persistent/netfilter-persistent; задайте "false" для отключения. |
 | `FAIL2BAN_BANACTION` | `ufw` | Бэкенд блокировки Fail2ban (banaction): "ufw" (по умолчанию), "nftables-multiport" или "iptables-multiport". |
 | `FAIL2BAN_ENABLE_NGINX_JAILS` | `auto` | Условные джейлы Nginx в Fail2ban ([nginx-http-auth], [nginx-botsearch]): "auto" (по умолчанию: включаются только при ENABLE_HOST_NGINX="true"), "false" (отключить и не создавать заглушки /var/log/nginx) или "true" (включить принудительно, например для логов контейнерного прокси). |
+| `DNS_MODE` | `doh-global` | Режим DNS и политики исходящего трафика: "doh-global" (по умолчанию: весь DNS через локальный dnscrypt-proxy DoH и блокировка WAN порта 53), "system-default" (не изменять /etc/resolv.conf и исходящий порт 53), "split-dns" (DoH для публичных доменов и forwarding для DNS_SPLIT_DOMAINS). |
+| `DNS_SPLIT_DOMAINS` | *(пусто)* | Необязательный список пар домен:upstream-IP через пробел для режима DNS_MODE="split-dns". Пример: "internal.corp:192.0.2.53 lab.local:198.51.100.2". |
 | `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Апстрим-серверы DNS-over-HTTPS (DoH) для dnscrypt-proxy: список распознаваемых стэмпов через пробел (Quad9, Cloudflare и др.). |
 | `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Статические IP-адреса bootstrap-резолверов для первичного разрешения DoH-доменов в dnscrypt-proxy (через запятую с портом 53). |
 | `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | Внешний DNS IP для проверки блокировки исходящего 53-го порта на WAN в наборе верификации (не должен входить в DOH_BOOTSTRAP_RESOLVERS и ALLOW_CLOUD_DNS_IP). |
 | `DOH_LISTEN_PORT` | `53` | Локальный порт прослушивания DoH на 127.0.0.1 (по умолчанию 53 или 5353). |
 | `JOURNALD_MAX_USE` | `500M` | Максимальный лимит дискового пространства для журналов systemd-journald. Примеры: "250M", "500M", "1G". |
-| `RESTIC_REPOSITORY` | `/var/backups/restic-repo` | Репозиторий для зашифрованных резервных копий Restic (локальный путь, SFTP или S3). Примеры: "/var/backups/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket". |
+| `RESTIC_REPOSITORY` | `/var/lib/restic-repo` | Репозиторий для зашифрованных резервных копий Restic (рекомендуется удалённое S3 или SFTP-хранилище). Локальный путь по умолчанию вынесен из /var/backups и всегда автоматически исключается из копирования. Примеры: "/var/lib/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket". |
 | `BACKUP_RETENTION_DAYS` | `30` | Срок хранения снимков резервных копий Restic в днях. |
 
 <!-- END_SERVER_CONF_VARS -->
@@ -156,8 +171,9 @@ linux-hardening-setup/
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
   - `SSH_ALLOW_TCP_FORWARDING`: Записывается в `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` — строгий автономный режим по умолчанию; `"local"` — рекомендуется для совмещённых стеков Docker/Supabase, где шлюзы вроде Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"` слушают только `127.0.0.1`: разрешает клиентский `ssh -L`, сохраняя `GatewayPorts no` и `PermitTunnel no` для блокировки обратного проброса `ssh -R`; либо `"yes"`).
   - `ENABLE_HOST_NGINX`: Переключатель хостового `nginx.service` (`"true"` по умолчанию — автономный веб-прокси с защитой от конфликтов портов; `"false"` — останавливает и отключает `nginx.service`, оставляя порты `80`/`443` свободными для контейнерных edge-прокси вроде Nginx-контейнера Supabase Stack при открытых правилах UFW `80/tcp` и `443/tcp`).
-  - `ENABLE_IP_FORWARDING`: Записывается в `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` по умолчанию для строгого хоста, `"true"` — обязательно для bridge-сетей Docker, изоляции периметра `DOCKER-USER` и VPN). Поскольку `99-zz-hardening.conf` сортируется лексикографически **после** `/etc/sysctl.d/99-supabase-stack.conf` и большинства сторонних `99-*.conf`, значение `"false"` перезапишет `net.ipv4.ip_forward` обратно в `0` при вызове `systemd-sysctl` или перезагрузке.
-  - `PROTECT_UFW_APT_PIN`: Развёртывает `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` для `iptables-persistent`/`netfilter-persistent`), защищая `ufw` от тихого удаления через APT.
+  - `ENABLE_IP_FORWARDING`: Записывается в `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` по умолчанию для строгого хоста, `"true"` — обязательно для bridge-сетей Docker, изоляции периметра `DOCKER-USER` и шлюзов защищённой сети). Поскольку `99-zz-hardening.conf` сортируется лексикографически **после** `/etc/sysctl.d/99-supabase-stack.conf` и большинства сторонних `99-*.conf`, значение `"false"` перезапишет `net.ipv4.ip_forward` обратно в `0` при вызове `systemd-sysctl` или перезагрузке.
+  - `PROTECT_UFW_APT_PIN`: Развёртывает `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` для `iptables-persistent`/`netfilter-persistent`), защищая `ufw` от тихого удаления через APT. Примечание: конфликтует с пакетами, требующими `iptables-persistent`/`netfilter-persistent`; задайте `"false"`, если эти пакеты необходимы.
+  - **Граница профилей защищённой сети**: Профили защищённой сети выполняют только подготовку уровня ОС (например, опциональный `ENABLE_IP_FORWARDING` и пример шаблона Nginx stream). Прикладные сервисы туннелирования **не** устанавливаются и не управляются данным проектом.
   - `FAIL2BAN_BANACTION`: Бэкенд блокировки Fail2ban (`"ufw"` по умолчанию, `"nftables-multiport"` или `"iptables-multiport"`), проверяется на активность до генерации `jail.local`.
   - `FAIL2BAN_ENABLE_NGINX_JAILS`: Управление джейлами Nginx в Fail2ban (`"auto"` — включаются только при `ENABLE_HOST_NGINX="true"`, `"false"` — отключаются без создания заглушек логов, `"true"` — принудительно включены).
   - `PRIMARY_DOMAIN`: Основной домен для Nginx HTTPS.
@@ -396,12 +412,14 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
 - Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (временная метка содержит миллисекунды).
-- Перед `ufw --force reset` сохраняется текущее состояние UFW (`/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`).
+- Перед изменениями сохраняется состояние UFW (`/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`) и снимок исходных параметров среды (`state.env`: активность UFW, `ssh.socket`, `apport`, hostname, часовой пояс).
+- Режим по умолчанию `UFW_MODE="reconcile"` идемпотентно сохраняет правила оператора без префикса `lhs:`; деструктивный сброс `ufw --force reset` требует `UFW_MODE="strict-reset"` вместе с `UFW_ALLOW_DESTRUCTIVE_RESET="true"`.
 - Сохраняются полная структура каталогов, права и владельцы через независимую от каталога репликацию дерева файлов.
-- В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд: существующие файлы фиксируются с `SHA-256`, а ранее отсутствовавшие пути единожды отмечаются маркером `NEW` для последующего удаления при откате (каталоги не удаляются).
-- `restore_backup()` сверяет `SHA-256` каждого обычного файла до перезаписи, блокирует пути с `..`, выполняет предварительную проверку `sshd -t` / `nginx -t` и выборочно перезагружает только затронутые подсистемы (`ssh`, `nginx`, `ufw`, `sysctl`, `fail2ban`, `auditd`, `systemd-journald`, `dnscrypt-proxy`, `systemd-resolved`, `NetworkManager`, `restic-backup.timer`, `apport`).
+- В каталоге бэкапа ведется журнал `manifest.log` с точностью до миллисекунд: существующие файлы фиксируются с `SHA-256`, новые файлы — с маркером `NEW`, созданный `/swapfile` — с маркером `NEW_SWAP` (отключается через `swapoff` и удаляется), а маскирование юнитов — с маркером `STATE`.
+- `restore_backup()` сверяет `SHA-256` каждого обычного файла до перезаписи, блокирует пути с `..`, выполняет предварительную проверку `sshd -t` / `nginx -t`, восстанавливает `state.env` (состояние UFW, `ssh.socket`, `apport`, hostname, часовой пояс) и выборочно перезагружает только затронутые подсистемы (`ssh`, `nginx` включая `nginx.service.d/*`, `ufw`, `sysctl`, `fail2ban`, `auditd`, `systemd-journald`, `dnscrypt-proxy`, `systemd-resolved`, `NetworkManager`, `restic-backup.timer`, `apport`).
+- **Ограничения отката:** Откат конфигурации **не** отменяет обновления APT-пакетов и не удаляет созданных пользователей/группы ОС. Для полного восстановления системы используйте снапшот ВМ/VPS.
 - Повторные вызовы `backup_config_file()` для одного и того же пути в рамках одного запуска сохраняют исходный снимок до изменений (предотвращая перезапись и ошибки `cp` на относительных симлинках вроде `/etc/resolv.conf`).
-- Удалённый деплой (`deploy.sh`) вырезает `INITIAL_PASSWORD` и `SUDO_PASSWORD` из упаковываемой копии `config/server.conf`, безопасно экранирует встраиваемые `TARGET_ADMIN_SSH_PUBKEY` / `TARGET_ADMIN_USER` и использует атомарный временный каталог `mktemp -d /tmp/hardening.XXXXXX` с очисткой при завершении.
+- Удалённый деплой (`deploy.sh`) собирает архив по строгому allowlist (через `.agents/scripts/build-release-bundle.sh`), вырезает `INITIAL_PASSWORD` и `SUDO_PASSWORD` из упаковываемой копии `config/server.conf`, проверяет архив на отсутствие запрещённых файлов до загрузки, экранирует удалённые аргументы через `printf '%q'`, валидирует пути `--rollback` и завершается с ошибкой при неудаче независимой SSH-проверки после харденинга.
 
 ### Выполнение отката:
 ```bash

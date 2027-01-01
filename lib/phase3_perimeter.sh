@@ -127,14 +127,24 @@ render_fail2ban_jail_local() {
         log_fatal "Fail2ban jail template not found at ${template_file}"
     fi
 
-    sed -e "s|{{FAIL2BAN_BANTIME}}|${FAIL2BAN_BANTIME}|g" \
-        -e "s|{{FAIL2BAN_FINDTIME}}|${FAIL2BAN_FINDTIME}|g" \
-        -e "s|{{FAIL2BAN_MAXRETRY}}|${FAIL2BAN_MAXRETRY}|g" \
-        -e "s|{{TARGET_SSH_PORT}}|${TARGET_SSH_PORT}|g" \
-        -e "s|{{PORT_HTTP}}|${PORT_HTTP}|g" \
-        -e "s|{{PORT_HTTPS}}|${PORT_HTTPS}|g" \
-        -e "s|{{BANACTION}}|${banaction}|g" \
-        -e "s|{{FAIL2BAN_NGINX_ENABLED}}|${nginx_jails_enabled}|g" \
+    local esc_bantime esc_findtime esc_maxretry esc_ssh_port esc_http esc_https esc_banaction esc_nginx_enabled
+    esc_bantime="$(escape_sed_replacement "${FAIL2BAN_BANTIME}")"
+    esc_findtime="$(escape_sed_replacement "${FAIL2BAN_FINDTIME}")"
+    esc_maxretry="$(escape_sed_replacement "${FAIL2BAN_MAXRETRY}")"
+    esc_ssh_port="$(escape_sed_replacement "${TARGET_SSH_PORT}")"
+    esc_http="$(escape_sed_replacement "${PORT_HTTP}")"
+    esc_https="$(escape_sed_replacement "${PORT_HTTPS}")"
+    esc_banaction="$(escape_sed_replacement "${banaction}")"
+    esc_nginx_enabled="$(escape_sed_replacement "${nginx_jails_enabled}")"
+
+    sed -e "s|{{FAIL2BAN_BANTIME}}|${esc_bantime}|g" \
+        -e "s|{{FAIL2BAN_FINDTIME}}|${esc_findtime}|g" \
+        -e "s|{{FAIL2BAN_MAXRETRY}}|${esc_maxretry}|g" \
+        -e "s|{{TARGET_SSH_PORT}}|${esc_ssh_port}|g" \
+        -e "s|{{PORT_HTTP}}|${esc_http}|g" \
+        -e "s|{{PORT_HTTPS}}|${esc_https}|g" \
+        -e "s|{{BANACTION}}|${esc_banaction}|g" \
+        -e "s|{{FAIL2BAN_NGINX_ENABLED}}|${esc_nginx_enabled}|g" \
         "${template_file}" > "${output_path}"
 }
 
@@ -155,15 +165,126 @@ should_preserve_doh_egress() {
     return 1
 }
 
+#######################################
+# Reconciles UFW rules idempotently using comment prefix '${UFW_MANAGED_COMMENT_PREFIX}'.
+# Removes obsolete lhs:-managed extra port rules while preserving all non-lhs:
+# operator rules (e.g., WireGuard, custom app ports).
+# Globals:
+#   PORT_HTTP, PORT_HTTPS, PORT_SSH_DEFAULT, TARGET_SSH_PORT
+#   UFW_EXTRA_TCP_PORTS, UFW_EXTRA_UDP_PORTS, UFW_MANAGED_COMMENT_PREFIX
+#######################################
+reconcile_ufw_rules() {
+    local prefix="${UFW_MANAGED_COMMENT_PREFIX:-lhs:}"
+    local desired_extra_specs=()
+    local p
+    for p in ${UFW_EXTRA_TCP_PORTS:-}; do
+        desired_extra_specs+=("${p}/tcp")
+    done
+    for p in ${UFW_EXTRA_UDP_PORTS:-}; do
+        desired_extra_specs+=("${p}/udp")
+    done
+
+    # Set default policies (fail-closed if ufw fails)
+    if ! ufw default deny incoming; then
+        log_fatal "ufw default deny incoming failed; aborting firewall perimeter reconfiguration."
+    fi
+    if ! ufw default allow outgoing; then
+        log_fatal "ufw default allow outgoing failed; aborting firewall perimeter reconfiguration."
+    fi
+
+    # Prune obsolete lhs:-tagged extra rules (delete in descending rule number order)
+    # and record existing non-lhs: unrestricted ALLOW IN rules so operator comments are preserved.
+    local esc_prefix
+    esc_prefix="$(printf '%s' "${prefix}" | sed -e 's/[][(){}.+*?^$|\\]/\\&/g')"
+    local numbered_out=""
+    numbered_out="$(ufw status numbered 2> /dev/null || true)"
+    local operator_allow_specs=()
+    if [[ -n "${numbered_out}" ]]; then
+        local stale_nums=()
+        local line num rule_spec
+        while IFS= read -r line; do
+            if [[ "${line}" =~ ^\[[[:space:]]*([0-9]+)\][[:space:]]+([^[:space:]]+)([[:space:]]+\(v6\))?[[:space:]]+ALLOW[[:space:]]+IN.*#[[:space:]]*${esc_prefix}[[:space:]]*extra-port[[:space:]]*$ ]]; then
+                num="${BASH_REMATCH[1]}"
+                rule_spec="${BASH_REMATCH[2]}"
+                local keep=false
+                local d
+                for d in "${desired_extra_specs[@]:-}"; do
+                    if [[ -n "${d}" && "${rule_spec}" == "${d}" ]]; then
+                        keep=true
+                        break
+                    fi
+                done
+                if [[ "${keep}" == "false" ]]; then
+                    stale_nums+=("${num}")
+                fi
+            elif [[ "${line}" =~ ^\[[[:space:]]*[0-9]+\][[:space:]]+([^[:space:]]+)([[:space:]]+\(v6\))?[[:space:]]+ALLOW[[:space:]]+IN[[:space:]]+Anywhere([[:space:]]+\(v6\))?([[:space:]]+#.*)?$ ]]; then
+                rule_spec="${BASH_REMATCH[1]}"
+                if [[ ! "${line}" =~ \#[[:space:]]*${esc_prefix}[[:space:]]*extra-port[[:space:]]*$ ]]; then
+                    operator_allow_specs+=("${rule_spec}")
+                fi
+            fi
+        done <<< "${numbered_out}"
+
+        if [[ "${#stale_nums[@]}" -gt 0 ]]; then
+            local idx
+            for ((idx = ${#stale_nums[@]} - 1; idx >= 0; idx--)); do
+                log_info "Removing obsolete managed UFW rule #${stale_nums[idx]}..."
+                ufw --force delete "${stale_nums[idx]}" > /dev/null 2>&1 || true
+            done
+        fi
+    fi
+
+    # Apply baseline required inbound rules (idempotent under ufw)
+    log_info "Ensuring HTTP (${PORT_HTTP}/tcp) rule for ACME challenges and redirection..."
+    ufw allow "${PORT_HTTP}/tcp" comment "${prefix} Web HTTP / ACME" || log_fatal "Failed to allow ${PORT_HTTP}/tcp in UFW."
+
+    log_info "Ensuring HTTPS (${PORT_HTTPS}/tcp) rule for reverse proxy entrypoint..."
+    ufw allow "${PORT_HTTPS}/tcp" comment "${prefix} Web HTTPS TLS" || log_fatal "Failed to allow ${PORT_HTTPS}/tcp in UFW."
+
+    log_info "Applying rate-limiting to hardened SSH port ${TARGET_SSH_PORT}/tcp..."
+    ufw limit "${TARGET_SSH_PORT}/tcp" comment "${prefix} Hardened SSH rate-limited" || log_fatal "Failed to limit ${TARGET_SSH_PORT}/tcp in UFW."
+
+    # Apply configured extra TCP/UDP ports/ranges with lhs: extra-port tag
+    # Skip overwriting pre-existing non-lhs: operator rules matching the same spec.
+    local spec op_spec has_op_rule
+    for spec in "${desired_extra_specs[@]:-}"; do
+        [[ -z "${spec}" ]] && continue
+        has_op_rule=false
+        for op_spec in "${operator_allow_specs[@]:-}"; do
+            if [[ -n "${op_spec}" && "${op_spec}" == "${spec}" ]]; then
+                has_op_rule=true
+                break
+            fi
+        done
+        if [[ "${has_op_rule}" == "true" ]]; then
+            log_info "Preserving pre-existing operator UFW rule for ${spec} (skipping '${prefix} extra-port' comment overwrite)."
+            continue
+        fi
+        log_info "Ensuring configured extra inbound UFW rule: ${spec}..."
+        ufw allow "${spec}" comment "${prefix} extra-port" || log_fatal "Failed to allow extra port '${spec}' in UFW."
+    done
+
+    # Explicitly remove standard port 22 (hardened SSH invariant)
+    ufw delete allow "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+    ufw delete limit "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
+    ufw delete allow ssh > /dev/null 2>&1 || true
+}
+
 run_phase3_perimeter() {
     log_info "================================================================="
     log_info "PHASE 3: Network Perimeter (Strict 3-Port) & Fail2ban Protection"
     log_info "================================================================="
 
     # --------------------------------------------------------------------------
-    # 1. Configure Host Firewall (Strict 3-Port Policy via UFW) & APT Pinning
+    # 1. Configure Host Firewall (Reconcile or Explicit Strict-Reset) & APT Pinning
     # --------------------------------------------------------------------------
-    log_info "Configuring UFW (Uncomplicated Firewall backed by nftables)..."
+    local ufw_mode="${UFW_MODE:-${DEFAULT_UFW_MODE}}"
+    local allow_reset="${UFW_ALLOW_DESTRUCTIVE_RESET:-${DEFAULT_UFW_ALLOW_DESTRUCTIVE_RESET}}"
+    log_info "Configuring UFW (mode=${ufw_mode}, backed by nftables)..."
+
+    if [[ "${ufw_mode}" == "strict-reset" && "${allow_reset}" != "true" ]]; then
+        log_fatal_code "${EXIT_ERR_CONFIG}" "UFW_MODE='strict-reset' requires explicit UFW_ALLOW_DESTRUCTIVE_RESET='true'."
+    fi
 
     if ! command -v ufw &> /dev/null; then
         wait_for_apt_lock "${APT_LOCK_TIMEOUT_SEC}"
@@ -179,44 +300,34 @@ run_phase3_perimeter() {
         preserve_doh_egress=true
     fi
 
-    # Snapshot existing UFW rules before destructive reset so rollback can restore them
+    # Snapshot existing UFW rules before modifying so rollback can restore them
     local ufw_state_file
     for ufw_state_file in /etc/ufw/ufw.conf /etc/ufw/user.rules /etc/ufw/user6.rules; do
         backup_config_file "${ufw_state_file}"
     done
 
-    # Reset / default policy (fail-closed if reset fails)
-    if ! ufw --force reset > /dev/null 2>&1; then
-        log_fatal "ufw --force reset failed; aborting firewall perimeter reconfiguration."
+    if [[ "${ufw_mode}" == "strict-reset" ]]; then
+        log_warn "UFW_MODE=strict-reset with explicit UFW_ALLOW_DESTRUCTIVE_RESET=true: resetting all UFW rules."
+        if ! ufw --force reset > /dev/null 2>&1; then
+            log_fatal "ufw --force reset failed; aborting firewall perimeter reconfiguration."
+        fi
+    else
+        log_info "UFW_MODE=reconcile: preserving non-'${UFW_MANAGED_COMMENT_PREFIX}' operator firewall rules."
     fi
-    ufw default deny incoming
-    ufw default allow outgoing
 
-    # Allow ONLY 3 external inbound TCP ports:
-    # Port 80 (HTTP / ACME), Port 443 (HTTPS), Port TARGET_SSH_PORT (Rate-limited)
-    log_info "Opening HTTP (${PORT_HTTP}/tcp) for ACME challenges and redirection..."
-    ufw allow "${PORT_HTTP}/tcp" comment "Web HTTP / ACME"
-
-    log_info "Opening HTTPS (${PORT_HTTPS}/tcp) for reverse proxy entrypoint..."
-    ufw allow "${PORT_HTTPS}/tcp" comment "Web HTTPS TLS"
-
-    log_info "Applying rate-limiting to hardened SSH port ${TARGET_SSH_PORT}/tcp..."
-    ufw limit "${TARGET_SSH_PORT}/tcp" comment "Hardened SSH rate-limited"
-
-    # Explicitly remove standard port 22
-    ufw delete allow "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
-    ufw delete limit "${PORT_SSH_DEFAULT}/tcp" > /dev/null 2>&1 || true
-    ufw delete allow ssh > /dev/null 2>&1 || true
+    reconcile_ufw_rules
 
     # Enable UFW
-    log_info "Enabling UFW with strict perimeter rules..."
-    ufw --force enable
-    if [[ "${preserve_doh_egress}" == "true" ]]; then
+    log_info "Enabling UFW perimeter rules..."
+    if ! ufw --force enable; then
+        log_fatal "ufw --force enable failed; aborting firewall perimeter reconfiguration."
+    fi
+    if [[ "${preserve_doh_egress}" == "true" && "${DNS_MODE:-${DEFAULT_DNS_MODE}}" != "system-default" ]]; then
         log_info "Preserving active Phase 5 DoH plaintext DNS egress block rules..."
         # shellcheck disable=SC2119
         apply_doh_egress_ufw_rules
     fi
-    log_success "UFW active with strict 3-port configuration."
+    log_success "UFW active (mode=${ufw_mode})."
 
     # --------------------------------------------------------------------------
     # 2. Configure Fail2ban with systemd backend

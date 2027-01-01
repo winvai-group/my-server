@@ -155,6 +155,31 @@ test_restic_backup_template_error_handling() {
     fi
     assert_match 'restic -r "\$\{RESTIC_REPO\}" unlock' "${rendered_txt}" \
         "restic-backup.sh.template runs pre-backup unlock"
+    assert_match -- '--exclude "\$\{normalized_repo\}"' "${rendered_txt}" \
+        "restic-backup.sh.template excludes local RESTIC_REPO"
+    local restic_svc_txt
+    restic_svc_txt="$(< "${REPO_ROOT}/templates/restic/restic-backup.service.template")"
+    if grep -qE '^Environment=RESTIC_CACHE_DIR=/var/cache/restic-backup$' <<< "${restic_svc_txt}"; then
+        log_test_pass "restic-backup.service.template sets RESTIC_CACHE_DIR for ProtectHome=read-only"
+    else
+        log_test_fail "restic-backup.service.template sets RESTIC_CACHE_DIR for ProtectHome=read-only" "Directive missing"
+    fi
+    if grep -qE '^CacheDirectory=restic-backup$' <<< "${restic_svc_txt}"; then
+        log_test_pass "restic-backup.service.template sets CacheDirectory=restic-backup"
+    else
+        log_test_fail "restic-backup.service.template sets CacheDirectory=restic-backup" "Directive missing"
+    fi
+
+    # WP-02: escape_sed_replacement renders '&' and '|' literally in RESTIC_REPOSITORY
+    local special_repo="/var/lib/restic&backup|dir"
+    local esc_special
+    esc_special="$(escape_sed_replacement "${special_repo}")"
+    local rendered_special="${sandbox}/restic-special.sh"
+    sed -e "s|{{RESTIC_REPOSITORY}}|${esc_special}|g" \
+        -e "s|{{BACKUP_RETENTION_DAYS}}|30|g" \
+        "${REPO_ROOT}/templates/restic/restic-backup.sh.template" > "${rendered_special}"
+    assert_match 'RESTIC_REPO="/var/lib/restic&backup\|dir"' "$(< "${rendered_special}")" \
+        "escape_sed_replacement renders & and | literally in RESTIC_REPOSITORY"
 
     local mock_bin="${sandbox}/bin"
     mkdir -p "${mock_bin}"
@@ -445,16 +470,29 @@ EOF
     assert_match 'return 301 https://\$host\$request_uri;' "${http_txt}" \
         "site-http.conf redirects matched known domains to their own HTTPS host"
 
-    # Security headers template
+    # Security headers template: all 4 HSTS flag combinations (WP-05)
     local headers_out="${sandbox}/security-headers.conf"
-    sed -e "s|{{NGINX_HSTS_MAX_AGE}}|63072000|g" \
-        "${REPO_ROOT}/templates/nginx/security-headers.conf.template" > "${headers_out}"
+    NGINX_HSTS_INCLUDE_SUBDOMAINS="false" NGINX_HSTS_PRELOAD="false" render_security_headers_snippet "${headers_out}"
     local headers_txt
     headers_txt="$(< "${headers_out}")"
     assert_match 'X-XSS-Protection "0"' "${headers_txt}" \
         "security-headers.conf sets X-XSS-Protection to 0"
     assert_match 'Content-Security-Policy' "${headers_txt}" \
         "security-headers.conf includes baseline Content-Security-Policy"
+    assert_match 'Strict-Transport-Security "max-age=63072000" always;' "${headers_txt}" \
+        "security-headers.conf omits includeSubDomains and preload by default"
+
+    NGINX_HSTS_INCLUDE_SUBDOMAINS="true" NGINX_HSTS_PRELOAD="false" render_security_headers_snippet "${headers_out}"
+    assert_match 'Strict-Transport-Security "max-age=63072000; includeSubDomains" always;' "$(< "${headers_out}")" \
+        "security-headers.conf enables includeSubDomains only when opted in"
+
+    NGINX_HSTS_INCLUDE_SUBDOMAINS="false" NGINX_HSTS_PRELOAD="true" render_security_headers_snippet "${headers_out}"
+    assert_match 'Strict-Transport-Security "max-age=63072000; preload" always;' "$(< "${headers_out}")" \
+        "security-headers.conf enables preload only when opted in"
+
+    NGINX_HSTS_INCLUDE_SUBDOMAINS="true" NGINX_HSTS_PRELOAD="true" render_security_headers_snippet "${headers_out}"
+    assert_match 'Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;' "$(< "${headers_out}")" \
+        "security-headers.conf enables both includeSubDomains and preload when both opted in"
 
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
