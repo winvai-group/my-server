@@ -519,6 +519,52 @@ EOF
     assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Installed iptables-persistent fails verification"
     assert_match '\[ .*FAIL.* \] Conflicting Firewall Packages' "${out}" "Conflicting package emits FAIL"
 
+    # 7. Fail2ban banaction branches (nftables-multiport, iptables-multiport, missing, unsupported)
+    cat << 'EOF' > "${sandbox}/bin/nft"
+#!/bin/bash
+exit 0
+EOF
+    cat << 'EOF' > "${sandbox}/bin/iptables"
+#!/bin/bash
+exit 0
+EOF
+    chmod +x "${sandbox}/bin/nft" "${sandbox}/bin/iptables"
+    cat << 'EOF' > "${sandbox}/bin/dpkg-query"
+#!/bin/bash
+exit 1
+EOF
+    printf 'banaction = nftables-multiport\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "banaction=nftables-multiport passes when nft is available"
+    assert_match 'banaction=nftables-multiport and nft binary is available' "${out}" "nftables-multiport PASS logged"
+
+    printf 'banaction = iptables-multiport\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "0" "${rc}" "banaction=iptables-multiport passes when iptables is available"
+    assert_match 'banaction=iptables-multiport and iptables binary is available' "${out}" "iptables-multiport PASS logged"
+
+    printf 'banaction = bogus\n' > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Unsupported banaction fails verification"
+    assert_match "Unsupported banaction 'bogus'" "${out}" "Unsupported banaction FAIL logged"
+
+    : > "${sandbox}/jail.local"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Missing banaction directive fails verification"
+    assert_match 'Missing banaction directive' "${out}" "Missing banaction FAIL logged"
+
+    printf 'banaction = ufw\n' > "${sandbox}/jail.local"
+    printf '2027-01-01 ERROR ufw: not found\n' > "${sandbox}/fail2ban.log"
+    rc=0
+    out="$(ENABLE_HOST_NGINX=false run_mocked_suite "${sandbox}" "${REPO_ROOT}")" || rc=$?
+    assert_equals "${EXIT_ERR_SECURITY}" "${rc}" "Fail2ban action error in log fails verification"
+    assert_match '\[ .*FAIL.* \] Fail2ban Action Errors' "${out}" "Fail2ban action error FAIL logged"
+    rm -f "${sandbox}/fail2ban.log"
+
     cleanup_test_sandbox "${sandbox}"
     trap - EXIT
 }
