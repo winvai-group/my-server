@@ -174,7 +174,7 @@ check_required_tools() {
 
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_error "Toolchain preflight FAILED. Missing ${#missing[@]} required tool(s): ${missing[*]}"
-        log_error "Install all 10 tools using the SHA-256-verified guide in README.md (Section 9) or CONTRIBUTING.md."
+        log_error "Install all 10 tools using the SHA-256-verified guide in README.md (Section 8) or CONTRIBUTING.md."
         exit "${EXIT_CODE_ERROR}"
     fi
     log_success "All ${#REQUIRED_DEV_TOOLS[@]} required DevSecOps CLI tools are present on PATH."
@@ -190,7 +190,7 @@ cmd_doctor() {
 
 run_yaml_check() {
     if ! command -v yamllint > /dev/null 2>&1; then
-        log_fatal "yamllint is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+        log_fatal "yamllint is required (fail-closed). See README.md Section 8 / CONTRIBUTING.md for installation."
     fi
     yamllint -c "${REPO_ROOT}/.yamllint.yml" \
         "${REPO_ROOT}/.github" "${REPO_ROOT}/.yamllint.yml" "${REPO_ROOT}/.pre-commit-config.yaml"
@@ -280,7 +280,7 @@ cmd_check() {
     done
 
     if ! command -v shellcheck > /dev/null 2>&1; then
-        log_fatal "shellcheck is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+        log_fatal "shellcheck is required (fail-closed). See README.md Section 8 / CONTRIBUTING.md for installation."
     fi
     (
         cd "${REPO_ROOT}"
@@ -295,7 +295,7 @@ cmd_check() {
     run_yaml_check
 
     if ! command -v actionlint > /dev/null 2>&1; then
-        log_fatal "actionlint is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+        log_fatal "actionlint is required (fail-closed). See README.md Section 8 / CONTRIBUTING.md for installation."
     fi
     (cd "${REPO_ROOT}" && actionlint)
 
@@ -315,7 +315,7 @@ cmd_check() {
 
     log_info "Step 6/6: Running honest Trivy SBOM vulnerability scan + secondary secret scan..."
     if ! command -v trivy > /dev/null 2>&1; then
-        log_fatal "trivy is required (fail-closed). See README.md Section 9 / CONTRIBUTING.md for installation."
+        log_fatal "trivy is required (fail-closed). See README.md Section 8 / CONTRIBUTING.md for installation."
     fi
     local trivy_tmp
     trivy_tmp="$(mktemp -d)"

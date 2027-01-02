@@ -35,7 +35,7 @@ The project adheres to a strict **Dual-Branch Strategy (`main` & `develop`)**:
    ```bash
    # 0. Verify all 10 required DevSecOps tools are installed (fail-closed)
    make doctor
-   # See README.md Section 9 ("Local Prerequisites & DevSecOps Tooling Installation") for SHA-256-verified setup:
+   # See README.md Section 8 ("Local Prerequisites & DevSecOps Tooling Installation") for SHA-256-verified setup:
    # shellcheck, shfmt, actionlint, yamllint, ruff, gitleaks, kcov, trivy, docker, gh
    # (zizmor runs additionally in GitHub Actions CI and is not required locally)
 

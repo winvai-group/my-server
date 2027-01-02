@@ -3,7 +3,6 @@ config/server.conf
 config/*/
 config/vmware-*
 config/vps-*
-config/adminvps*
 *.conf
 !config/server.conf.example
 !config/vmware-lab.conf.example
@@ -35,3 +34,6 @@ logs/
 # Test Coverage
 coverage/
 *.coverage
+
+# Local-only documentation (excluded from public Git tracking)
+docs/local/

@@ -37,7 +37,7 @@ This repository intentionally operates in **`solo` mode** on a personal GitHub F
 ## Release & Matrix Attestation GPG Key Rotation (WP-1 / WP-10)
 - **Legacy key (retain for historical tags `<= v2.3.0`):** Ed25519 `[SC]` fingerprint `073BA262A7FF303753050B3CBEE4B93A8BCF8C57` (expires `2028-12-22`). Do **not** remove this key from GitHub account settings so `v2.3.0` remains `Verified`.
 - **Active hierarchy (rotated `2026-12-27`, cutover tag `v2.4.0`):**
-  - Offline primary Ed25519 `[C]` key (`5y` TTL): `E6C8B455577EF998BF014A224C4451BC505A4BF3` (never stored on the workstation or in CI; encrypted offline backup + revocation cert).
+  - Offline primary Ed25519 `[C]` key (`5y` TTL): `E6C8B455577EF998BF014A224C4451BC505A4BF3` (kept offline outside CI and developer hosts; encrypted offline backup + revocation cert).
   - Dedicated `[S]` subkey #1 (`RELEASE_SUB_FPR`, `1y` TTL): `C3FF21576D42F6F946C49DF5211D1713DE8A6D02` — exported minimally into `.github/release-gpg-pubkey.asc` and pinned in `.github/workflows/release.yml` (`git config --local user.signingkey "C3FF21576D42F6F946C49DF5211D1713DE8A6D02!"`).
   - Dedicated `[S]` subkey #2 (`MATRIX_SUB_FPR`, `1y` TTL): `77FCFE3EA400D986FC185F0947565564760A4143` — exported minimally into `.github/matrix-attestor-pubkey.asc` and pinned in `.agents/scripts/lib/os_matrix_def.sh` (`MATRIX_SIGNING_KEY="77FCFE3EA400D986FC185F0947565564760A4143!" .agents/scripts/sign-matrix-state.sh`).
 - **Annual rotation (30 days before expiry):** generate or extend `[S]` subkeys inside the offline `GNUPGHOME`, re-export both `.asc` files with `!`, and update the pinned `(PRIMARY_FPR, SUBKEY_FPR)` constants in `.github/workflows/release.yml` and `.agents/scripts/lib/os_matrix_def.sh` via a signed PR to `main`.

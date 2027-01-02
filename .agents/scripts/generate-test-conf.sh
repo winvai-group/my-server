@@ -34,7 +34,7 @@ Options:
   -h, --help              Show this help message
 
 Example:
-  $0 --output tests/conf/ubuntu24.conf --set SERVER_IP=192.168.1.50 --set SSH_PORT=22
+  $0 --output tests/conf/ubuntu24.conf --set SERVER_IP=203.0.113.10 --set SSH_PORT=22
 EOF
     exit "${exit_code}"
 }

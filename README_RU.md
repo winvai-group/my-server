@@ -9,15 +9,14 @@
 ## Содержание
 
 - [1. Матрица совместимости с операционными системами и тестирование](#1-матрица-совместимости-с-операционными-системами-и-тестирование)
-- [2. Архитектура и модульная структура](#2-архитектура-и-модульная-структура)
-- [3. Управление конфигурацией и политика отсутствия магических чисел](#3-управление-конфигурацией-и-политика-отсутствия-магических-чисел)
-- [4. Быстрый старт, практические примеры `*.conf` и сценарии выполнения](#4-быстрый-старт-практические-примеры-conf-и-сценарии-выполнения)
-- [5. Справочник параметров командной строки (CLI)](#5-справочник-параметров-командной-строки-cli)
-- [6. Подсистема атомарного резервного копирования и отката](#6-подсистема-атомарного-резервного-копирования-и-отката)
-- [7. Автоматизированная верификация (`lib/verify.sh`)](#7-автоматизированная-верификация-libverifysh)
-- [8. Проверенная матрица стендов (Ubuntu 24.04 и 26.04 LTS — Docker и VMware)](#8-проверенная-матрица-стендов-ubuntu-2404-и-2604-lts--docker-и-vmware)
-- [9. Непрерывная интеграция, DevSecOps и удобство разработки (DX)](#9-непрерывная-интеграция-devsecops-и-удобство-разработки-dx)
-- [10. Стратегия двух веток и управление релизами](#10-стратегия-двух-веток-и-управление-релизами)
+- [2. Управление конфигурацией и политика отсутствия магических чисел](#2-управление-конфигурацией-и-политика-отсутствия-магических-чисел)
+- [3. Быстрый старт, практические примеры `*.conf` и сценарии выполнения](#3-быстрый-старт-практические-примеры-conf-и-сценарии-выполнения)
+- [4. Справочник параметров командной строки (CLI)](#4-справочник-параметров-командной-строки-cli)
+- [5. Подсистема атомарного резервного копирования и отката](#5-подсистема-атомарного-резервного-копирования-и-отката)
+- [6. Автоматизированная верификация (`lib/verify.sh`)](#6-автоматизированная-верификация-libverifysh)
+- [7. Проверенная матрица стендов (Ubuntu 24.04 и 26.04 LTS — Docker и VMware)](#7-проверенная-матрица-стендов-ubuntu-2404-и-2604-lts--docker-и-vmware)
+- [8. Непрерывная интеграция, DevSecOps и удобство разработки (DX)](#8-непрерывная-интеграция-devsecops-и-удобство-разработки-dx)
+- [9. Стратегия двух веток и управление релизами](#9-стратегия-двух-веток-и-управление-релизами)
 
 ---
 
@@ -34,69 +33,7 @@
 
 ---
 
-## 2. Архитектура и модульная структура
-
-```
-linux-hardening-setup/
-├── deploy.sh                         # Оркестратор удалённого развёртывания (с автоопределением повторных запусков)
-├── setup.sh                          # Основной оркестратор (для локального запуска на сервере)
-├── Makefile                          # Единые команды DX и автоматизации рабочего процесса
-├── VERSION                           # Единый источник версии SemVer
-├── CHANGELOG.md                      # История релизов (Keep a Changelog)
-├── CONTRIBUTING.md                   # Руководство по участию и dual-branch разработке
-├── SECURITY.md                       # Поддерживаемые версии и политика раскрытия уязвимостей
-├── LICENSE                           # Лицензия MIT
-├── AGENTS.md                         # Главные операционные инварианты агентов
-├── GEMINI.md                         # Сводка инвариантов рабочего пространства
-├── config/
-│   ├── server.conf.example           # Универсальный шаблон конфигурации с подробными комментариями
-│   ├── vmware-lab.conf.example       # Шаблон конфигурации стенда VMware Workstation
-│   └── server.conf                   # Активная конфигурация сервера (в .gitignore)
-├── lib/
-│   ├── constants.sh                  # Именованные константы и протоколы (Zero Magic Numbers)
-│   ├── common.sh                     # Общие утилиты, атомарный бэкап, откат, валидатор, ожидание apt lock
-│   ├── deploy_ssh.sh                 # SSH/SCP-транспорт, очистка ключей хоста, проверка SSH-баннера и ключей
-│   ├── deploy_profile.sh             # Автоопределение повторных запусков без правки *.conf, подбор admin и sudo
-│   ├── detect_os.sh                  # Определение Ubuntu LTS и системные проверки
-│   ├── phase1_iam.sh                 # Фаза 1: Обновления, авто-swap, cloud-init, IAM, SSH-ключи, NTP, hostname
-│   ├── phase2_ssh.sh                 # Фаза 2: Харденинг OpenSSH (00-hardening.conf), миграция ssh.socket
-│   ├── phase3_perimeter.sh           # Фаза 3: Строгий UFW (80, 443, кастомный SSH), Fail2ban
-│   ├── phase4_kernel.sh              # Фаза 4: Параметры ядра sysctl, BBR, защита от спуфинга, rp_filter
-│   ├── phase5_doh_nginx.sh           # Фаза 5: Исходящий DoH (dnscrypt-proxy), блокировка 53 порта
-│   ├── phase5_nginx.sh               # Фаза 5 (Nginx): Харденинг реверс-прокси, песочница systemd, автовыбор HTTP/2
-│   ├── phase6_audit.sh               # Фаза 6: Правила auditd, лимиты journald, Lynis, бэкапы Restic
-│   ├── verify.sh                     # Оркестратор пост-инсталляционной верификации соответствия (12 доменов)
-│   ├── verify_network.sh             # Проверки сокетов, sshd -T, UFW/APT-пина, DoH UDP/TCP и Fail2ban
-│   └── verify_system.sh              # Проверки sysctl/apport, MAC, Nginx, auditd, Restic, IAM, hosts и Lynis
-├── templates/
-│   ├── audit/                        # Шаблоны правил auditd
-│   ├── dnscrypt/                     # Шаблон dnscrypt-proxy.toml
-│   ├── fail2ban/                     # Шаблон jail.local для Fail2ban
-│   ├── journald/                     # Шаблон лимитов 99-limits.conf для systemd-journald
-│   ├── nginx/                        # Шаблоны Nginx (харденинг, HTTP/HTTPS, заголовки, stream-прокси)
-│   ├── restic/                       # Шаблоны скрипта, systemd-сервиса и таймера Restic
-│   └── sysctl/                       # Шаблон параметров ядра 99-hardening.conf
-├── tests/                            # Модульный автоматизированный набор unit/integration тестов на Bash
-│   ├── framework.sh                  # Общий каркас проверок и assert-функций
-│   └── run_tests.sh                  # Главный запускатор всех модулей (test_*.sh)
-├── docs/
-│   ├── COLOCATED_CONTAINERS.md       # Руководство по совмещённому хостингу Docker / Supabase (EN)
-│   ├── COLOCATED_CONTAINERS_RU.md    # Руководство по совмещённому хостингу контейнеров (RU)
-│   └── adr/                          # Архитектурные решения (ADR 0001, 0002)
-├── .agents/                          # Автоматизация, правила, хуки, навыки и база знаний
-│   ├── AGENTS.md                     # Спецификация каталога .agents
-│   ├── hooks.json                    # Конфигурация хуков жизненного цикла (SessionStart, PreToolUse)
-│   ├── hooks/                        # Хуки и Git-хуки (git-hooks/, install-git-hooks.sh, pre-tool-check.sh)
-│   ├── rules/                        # Модульные инварианты (01..08)
-│   ├── skills/                       # Операционные руководства (skills)
-│   ├── knowledge/                    # Особенности Ubuntu LTS, os-matrix-state.json, server-conf-descriptions-ru.json
-│   └── scripts/                      # Скрипты автоматизации и библиотеки (lib/, dev-workflow.sh, run-cd-deploy.sh и др.)
-└── .github/                          # CI/CD воркфлоу (ci.yml, codeql.yml, release.yml, upstream-pins-check.yml), Dependabot, шаблоны
-```
-
----
-
-## 3. Управление конфигурацией и политика отсутствия магических чисел
+## 2. Управление конфигурацией и политика отсутствия магических чисел
 
 <!-- BEGIN_SERVER_CONF_VARS -->
 
@@ -122,10 +59,10 @@ linux-hardening-setup/
 | `TARGET_ADMIN_SSH_PUBKEY` | *(пусто)* | Строка публичного ключа Ed25519 или RSA для авторизации TARGET_ADMIN_USER. Оставьте пустым, если используется TARGET_ADMIN_SSH_PUBKEY_FILE. Пример: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation". |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Путь к файлу публичного SSH-ключа на локальной рабочей станции (используется, если TARGET_ADMIN_SSH_PUBKEY не задан). |
 | `TARGET_SSH_PORT` | `2222` | Целевой нестандартный порт прослушивания OpenSSH после харденинга. НЕ должен быть 22, 80, 443 или в эфемерном диапазоне (32768-60999). Рекомендуется: 2222, 5022, 52222. |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Режим перенаправления TCP-портов через SSH (AllowTcpForwarding: "no", "local" или "yes"). По умолчанию "no" полностью запрещает туннелирование; "local" рекомендуется для совмещённых Docker/Supabase-стеков (например, Supabase Studio MCP в режиме MCP_MODE="ssh-tunnel" на 127.0.0.1) — разрешает локальный проброс (ssh -L), сохраняя GatewayPorts=no и PermitTunnel=no (блокировка обратного проброса ssh -R); "yes" включает полное перенаправление. |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Режим перенаправления TCP-портов через SSH (AllowTcpForwarding: "no", "local" или "yes"). По умолчанию "no" полностью запрещает туннелирование; "local" рекомендуется для совмещённых контейнерных стеков (например, административных шлюзов на 127.0.0.1 через SSH-туннель) — разрешает локальный проброс (ssh -L), сохраняя GatewayPorts=no и PermitTunnel=no (блокировка обратного проброса ssh -R); "yes" включает полное перенаправление. |
 | `TARGET_HOSTNAME` | `server.hardened.local` | Системное полное доменное имя хоста (FQDN). Примеры: "web01.example.com", "gateway.infra.internal". |
 | `TARGET_TIMEZONE` | `UTC` | Системный часовой пояс (для согласованности логов строго рекомендуется "UTC"). |
-| `ENABLE_HOST_NGINX` | `true` | Включить хостовый реверс-прокси Nginx на портах 80/443: "true" (по умолчанию: установить, настроить харденинг и запустить nginx.service с защитой от конфликтов портов) или "false" (рекомендуется для совмещённых контейнерных edge-прокси, например Nginx-контейнера Supabase Stack: отключает nginx.service и оставляет порты 80/443 свободными при разрешённых правилах UFW 80/tcp и 443/tcp). |
+| `ENABLE_HOST_NGINX` | `true` | Включить хостовый реверс-прокси Nginx на портах 80/443: "true" (по умолчанию: установить, настроить харденинг и запустить nginx.service с защитой от конфликтов портов) или "false" (рекомендуется для совмещённых контейнерных edge-прокси, например Nginx/Traefik/Caddy в Docker Compose: отключает nginx.service и оставляет порты 80/443 свободными при разрешённых правилах UFW 80/tcp и 443/tcp). |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Основное доменное имя, обслуживаемое Nginx по HTTPS. Пример: "app.example.com". |
 | `ADDITIONAL_DOMAINS` | *(пусто)* | Дополнительные домены или поддомены через пробел (необязательно). Пример: "api.example.com static.example.com". |
 | `SSL_CERT_PATH` | `/etc/ssl/certs/hardening-selfsigned.crt` | Путь к TLS-сертификату для Nginx HTTPS. По умолчанию используется самоподписанный bootstrap-сертификат (создаётся только при отсутствии). Пользовательские пути никогда не перезаписываются и обязаны существовать до запуска Фазы 5. |
@@ -136,7 +73,7 @@ linux-hardening-setup/
 | `ACME_EMAIL` | *(пусто)* | Контактный email для регистрации Let's Encrypt ACME (обязателен только при ENABLE_ACME_CERTBOT="true"). |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Внутренний адрес бэкенда, на который Nginx проксирует запросы. ДОЛЖЕН быть loopback или внутренним интерфейсом. |
 | `NGINX_BACKEND_PORT` | `8080` | Внутренний TCP-порт прослушивания бэкенда. Пример: 8080 (Node.js, Go, Python или Docker). |
-| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) в /etc/sysctl.d/99-zz-hardening.conf: "false" (строгий автономный хост) или "true" (обязательно для bridge-сетей Docker, изоляции DOCKER-USER, шлюзов защищённой сети и контейнеров Supabase). Важно о порядке загрузки: файл 99-zz-hardening.conf применяется после 99-supabase-stack.conf (и большинства 99-*.conf) и при "false" перезапишет net.ipv4.ip_forward в 0 при перезагрузке или вызове systemd-sysctl. |
+| `ENABLE_IP_FORWARDING` | `false` | Включить пересылку IP-пакетов (net.ipv4.ip_forward) в /etc/sysctl.d/99-zz-hardening.conf: "false" (строгий автономный хост) или "true" (обязательно для bridge-сетей Docker, изоляции DOCKER-USER, шлюзов защищённой сети и совмещённых контейнерных стеков). Важно о порядке загрузки: файл 99-zz-hardening.conf применяется после сторонних drop-in файлов /etc/sysctl.d/99-*.conf и при "false" перезапишет net.ipv4.ip_forward в 0 при перезагрузке или вызове systemd-sysctl. |
 | `RP_FILTER_MODE` | `auto` | Режим Reverse Path Filtering: "strict" (CIS Benchmark, rp_filter=1 для single-WAN), "loose" (rp_filter=2 для multi-homed / VMware / асимметричной маршрутизации), "auto" (автовыбор). |
 | `ALLOW_CLOUD_DNS_IP` | *(пусто)* | Необязательный IP облачного DNS/метаданных для разрешения исходящего plaintext DNS (для AWS/GCP), например "169.254.169.254" или "169.254.169.253" (оставьте пустым для строгой блокировки). |
 | `ALLOW_DNS_EGRESS_IPS` | *(пусто)* | Необязательный список IPv4/CIDR через пробел для разрешения исходящего DNS-трафика в дополнение к ALLOW_CLOUD_DNS_IP. Пример: "192.0.2.53 198.51.100.0/24". |
@@ -152,7 +89,7 @@ linux-hardening-setup/
 | `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Апстрим-серверы DNS-over-HTTPS (DoH) для dnscrypt-proxy: список распознаваемых стэмпов через пробел (Quad9, Cloudflare и др.). |
 | `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Статические IP-адреса bootstrap-резолверов для первичного разрешения DoH-доменов в dnscrypt-proxy (через запятую с портом 53). |
 | `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | Внешний DNS IP для проверки блокировки исходящего 53-го порта на WAN в наборе верификации (не должен входить в DOH_BOOTSTRAP_RESOLVERS и ALLOW_CLOUD_DNS_IP). |
-| `DOH_LISTEN_PORT` | `53` | Локальный порт прослушивания DoH на 127.0.0.1 (по умолчанию 53 или 5353). |
+| `DOH_LISTEN_PORT` | `53` | Локальный порт прослушивания DoH на 127.0.0.1 (по умолчанию: 53; альтернатива: 5353). |
 | `JOURNALD_MAX_USE` | `500M` | Максимальный лимит дискового пространства для журналов systemd-journald. Примеры: "250M", "500M", "1G". |
 | `RESTIC_REPOSITORY` | `/var/lib/restic-repo` | Репозиторий для зашифрованных резервных копий Restic (рекомендуется удалённое S3 или SFTP-хранилище). Локальный путь по умолчанию вынесен из /var/backups и всегда автоматически исключается из копирования. Примеры: "/var/lib/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket". |
 | `BACKUP_RETENTION_DAYS` | `30` | Срок хранения снимков резервных копий Restic в днях. |
@@ -169,9 +106,9 @@ linux-hardening-setup/
   - `TARGET_ADMIN_USER`: Имя выделенного администратора (non-root, по умолчанию `secadmin`). Создается только при наличии единственного пользователя root; если на сервере уже существует non-root пользователь, имя сохраняется, и применяются права администратора (настраиваемый sudo через `ALLOW_PASSWORDLESS_SUDO`, SSH-ключи, AllowUsers) и ограничения root (`PermitRootLogin no`). Как удаленный деплой (`deploy.sh`), так и локальная установка (`setup.sh`) строго соблюдают это правило разрешения.
   - `ALLOW_PASSWORDLESS_SUDO` и `TARGET_ADMIN_PASSWORD_HASH`: В `lib/phase1_iam.sh` проверка `ensure_sudo_anti_lockout()` намеренно прерывает развёртывание при `ALLOW_PASSWORDLESS_SUDO="false"`, если `TARGET_ADMIN_USER` — свежесозданная учётная запись с пустым `TARGET_ADMIN_PASSWORD_HASH` (заблокированный/пустой пароль `L`/`LK`/`NP`), предотвращая необратимую потерю `sudo` после отключения `root` в Фазе 2. Для автоматических прогонов укажите `ALLOW_PASSWORDLESS_SUDO="true"` (вход только по SSH-ключу), задайте хэш SHA-512/yescrypt в `TARGET_ADMIN_PASSWORD_HASH` либо переиспользуйте существующего sudo-пользователя `INITIAL_USER` с паролем.
   - `TARGET_SSH_PORT`: Защищенный нестандартный порт SSH (например, 2222).
-  - `SSH_ALLOW_TCP_FORWARDING`: Записывается в `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` — строгий автономный режим по умолчанию; `"local"` — рекомендуется для совмещённых стеков Docker/Supabase, где шлюзы вроде Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"` слушают только `127.0.0.1`: разрешает клиентский `ssh -L`, сохраняя `GatewayPorts no` и `PermitTunnel no` для блокировки обратного проброса `ssh -R`; либо `"yes"`).
-  - `ENABLE_HOST_NGINX`: Переключатель хостового `nginx.service` (`"true"` по умолчанию — автономный веб-прокси с защитой от конфликтов портов; `"false"` — останавливает и отключает `nginx.service`, оставляя порты `80`/`443` свободными для контейнерных edge-прокси вроде Nginx-контейнера Supabase Stack при открытых правилах UFW `80/tcp` и `443/tcp`).
-  - `ENABLE_IP_FORWARDING`: Записывается в `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` по умолчанию для строгого хоста, `"true"` — обязательно для bridge-сетей Docker, изоляции периметра `DOCKER-USER` и шлюзов защищённой сети). Поскольку `99-zz-hardening.conf` сортируется лексикографически **после** `/etc/sysctl.d/99-supabase-stack.conf` и большинства сторонних `99-*.conf`, значение `"false"` перезапишет `net.ipv4.ip_forward` обратно в `0` при вызове `systemd-sysctl` или перезагрузке.
+  - `SSH_ALLOW_TCP_FORWARDING`: Записывается в `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` — строгий автономный режим по умолчанию; `"local"` — рекомендуется для совмещённых контейнерных стеков, где административные шлюзы слушают только `127.0.0.1` через SSH-туннель: разрешает клиентский `ssh -L`, сохраняя `GatewayPorts no` и `PermitTunnel no` для блокировки обратного проброса `ssh -R`; либо `"yes"`).
+  - `ENABLE_HOST_NGINX`: Переключатель хостового `nginx.service` (`"true"` по умолчанию — автономный веб-прокси с защитой от конфликтов портов; `"false"` — останавливает и отключает `nginx.service`, оставляя порты `80`/`443` свободными для контейнерных edge-прокси вроде Nginx, Traefik или Caddy при открытых правилах UFW `80/tcp` и `443/tcp`).
+  - `ENABLE_IP_FORWARDING`: Записывается в `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` по умолчанию для строгого хоста, `"true"` — обязательно для bridge-сетей Docker, изоляции периметра `DOCKER-USER` и шлюзов защищённой сети). Поскольку `99-zz-hardening.conf` сортируется лексикографически **после** сторонних drop-in файлов `/etc/sysctl.d/99-*.conf`, значение `"false"` перезапишет `net.ipv4.ip_forward` обратно в `0` при вызове `systemd-sysctl` или перезагрузке.
   - `PROTECT_UFW_APT_PIN`: Развёртывает `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` для `iptables-persistent`/`netfilter-persistent`), защищая `ufw` от тихого удаления через APT. Примечание: конфликтует с пакетами, требующими `iptables-persistent`/`netfilter-persistent`; задайте `"false"`, если эти пакеты необходимы.
   - **Граница профилей защищённой сети**: Профили защищённой сети выполняют только подготовку уровня ОС (например, опциональный `ENABLE_IP_FORWARDING` и пример шаблона Nginx stream). Прикладные сервисы туннелирования **не** устанавливаются и не управляются данным проектом.
   - `FAIL2BAN_BANACTION`: Бэкенд блокировки Fail2ban (`"ufw"` по умолчанию, `"nftables-multiport"` или `"iptables-multiport"`), проверяется на активность до генерации `jail.local`.
@@ -185,7 +122,7 @@ linux-hardening-setup/
 
 ---
 
-## 4. Быстрый старт, практические примеры `*.conf` и сценарии выполнения
+## 3. Быстрый старт, практические примеры `*.conf` и сценарии выполнения
 
 ### Шаг 1: Подготовка конфигурации
 Скопируйте универсальный шаблон и настройте параметры (права `0600`, файл в `.gitignore`):
@@ -292,7 +229,7 @@ NGINX_BACKEND_PORT=8080
 ```
 - **Первичный и повторные запуски CD (тот же `.conf`)**: полностью без интерактивного ввода. Первичный запуск подключается по ключу на порт `22`; повторные автоматически определяют порт `2222`, проверяют `sudo -n true` (`sudo_nopasswd`) и применяют обновления.
 
-#### Сценарий 3: Совмещённый хостинг контейнеров / Docker / Supabase Stack (`--colocated`)
+#### Сценарий 3: Совмещённый хостинг контейнеров / Docker (`--profile colocated-containers`; `--colocated` устарел)
 Подробное обоснование параметров, разбор защиты от блокировки `sudo` и команды проверки вынесены в [docs/COLOCATED_CONTAINERS_RU.md](docs/COLOCATED_CONTAINERS_RU.md) ([English](docs/COLOCATED_CONTAINERS.md)).
 ```bash
 EXECUTION_MODE="remote"
@@ -314,18 +251,18 @@ TARGET_ADMIN_PASSWORD_HASH=""
 TARGET_ADMIN_SSH_PUBKEY=""
 TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
 TARGET_SSH_PORT=2222
-SSH_ALLOW_TCP_FORWARDING="local"        # Разрешает ssh -L для шлюзов на 127.0.0.1 (например, MCP_MODE="ssh-tunnel"); GatewayPorts=no и PermitTunnel=no сохраняются
+SSH_ALLOW_TCP_FORWARDING="local"        # Разрешает ssh -L для шлюзов на 127.0.0.1; GatewayPorts=no и PermitTunnel=no сохраняются
 TARGET_HOSTNAME="stack01.example.com"
 TARGET_TIMEZONE="UTC"
 
 ENABLE_HOST_NGINX="false"               # Отключает хостовый nginx.service, освобождая порты 80/443 для контейнерного Nginx/Traefik при открытом UFW (80/tcp, 443/tcp)
-ENABLE_IP_FORWARDING="true"             # Сохраняет net.ipv4.ip_forward=1 в /etc/sysctl.d/99-zz-hardening.conf (сортируется после 99-supabase-stack.conf)
+ENABLE_IP_FORWARDING="true"             # Сохраняет net.ipv4.ip_forward=1 в /etc/sysctl.d/99-zz-hardening.conf (сортируется после 99-*.conf)
 FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 ```
 - **Почему эти четыре параметра критичны в связке**:
-  - `SSH_ALLOW_TCP_FORWARDING="local"` открывает клиентский проброс (`ssh -L`) к локально привязанным сервисам (например, Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"` на `127.0.0.1`), сохраняя `GatewayPorts no` и `PermitTunnel no` в `/etc/ssh/sshd_config.d/00-hardening.conf`.
-  - `ENABLE_IP_FORWARDING="true"` гарантирует сохранность bridge-сетей Docker и периметра `DOCKER-USER` после перезапуска `systemd-sysctl` или перезагрузки (`99-zz-hardening.conf` применяется **после** `/etc/sysctl.d/99-supabase-stack.conf` и сбросил бы `ip_forward` в `0` при `"false"`).
-  - `ENABLE_HOST_NGINX="false"` оставляет порты `80`/`443` свободными для контейнерного edge-прокси (например, Nginx-контейнера Supabase Stack) с защитой от конфликтов портов, UFW открывает `80/tcp` и `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` отключает неиспользуемые Nginx-джейлы, а `lib/verify.sh` завершается с `0` ошибок.
+  - `SSH_ALLOW_TCP_FORWARDING="local"` открывает клиентский проброс (`ssh -L`) к локально привязанным административным шлюзам на `127.0.0.1`, сохраняя `GatewayPorts no` и `PermitTunnel no` в `/etc/ssh/sshd_config.d/00-hardening.conf`.
+  - `ENABLE_IP_FORWARDING="true"` гарантирует сохранность bridge-сетей Docker и периметра `DOCKER-USER` после перезапуска `systemd-sysctl` или перезагрузки (`99-zz-hardening.conf` применяется **после** сторонних drop-in файлов `/etc/sysctl.d/99-*.conf` и сбросил бы `ip_forward` в `0` при `"false"`).
+  - `ENABLE_HOST_NGINX="false"` оставляет порты `80`/`443` свободными для контейнерного edge-прокси (например, Nginx, Traefik или Caddy в контейнере) с защитой от конфликтов портов, UFW открывает `80/tcp` и `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` отключает неиспользуемые Nginx-джейлы, а `lib/verify.sh` завершается с `0` ошибок.
   - `ALLOW_PASSWORDLESS_SUDO` / `TARGET_ADMIN_PASSWORD_HASH`: на свежем сервере, где `TARGET_ADMIN_USER` создаётся с пустым хэшем (`L`/`LK`/`NP`), `ensure_sudo_anti_lockout()` прервёт установку при `ALLOW_PASSWORDLESS_SUDO="false"`. Для неинтерактивных перезапусков выберите `ALLOW_PASSWORDLESS_SUDO="true"` (по SSH-ключу), укажите `TARGET_ADMIN_PASSWORD_HASH` или переиспользуйте `INITIAL_USER` с паролем.
 
 ### Сценарий A: Удалённое развёртывание, повторный CD и live-верификация (`deploy.sh`, `run-cd-deploy.sh`, `verify-live-server.sh`)
@@ -384,7 +321,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ---
 
-## 5. Справочник параметров командной строки (CLI)
+## 4. Справочник параметров командной строки (CLI)
 
 | Скрипт | Параметр | Описание |
 | :--- | :--- | :--- |
@@ -408,7 +345,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ---
 
-## 6. Подсистема атомарного резервного копирования и отката
+## 5. Подсистема атомарного резервного копирования и отката
 
 Каждое изменение системных файлов (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab` и др.) автоматически сопровождается созданием атомарного снимка:
 - Бэкапы сохраняются в `/var/backups/hardening-<YYYYMMDD-HHMMSS.NNN>/` (временная метка содержит миллисекунды).
@@ -428,7 +365,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 7. Автоматизированная верификация (`lib/verify.sh`)
+## 6. Автоматизированная верификация (`lib/verify.sh`)
 
 После завершения настройки автоматически проверяются 12 доменов безопасности (`lib/verify.sh`, `lib/verify_network.sh`, `lib/verify_system.sh`) со строгими статусами `PASS` / `WARN` / `FAIL` (возврат `EXIT_ERR_SECURITY` при наличии хотя бы одного `FAIL`):
 1. **Сетевые порты**: Закрыт стандартный порт 22, открыты только 80, 443 и `TARGET_SSH_PORT`.
@@ -440,7 +377,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 7. **Nginx Reverse Proxy**: Успешный синтаксис `nginx -t`, песочница systemd, защита от Host-header injection и современный ECDHE TLS (либо подтверждает, что `nginx.service` отключён при `ENABLE_HOST_NGINX="false"`, переводя проверки хостового Nginx в `WARN` для прохождения без ошибок на контейнерных хостах).
 8. **Fail2ban**: Активность `fail2ban.service` и джейла `sshd`, соответствие `banaction` в `jail.local` установленному и активному бэкенду (`ufw` / `nftables-multiport` / `iptables-multiport`), отсутствие ошибок действий в логах/журнале, а также соответствие джейлов Nginx политике `ENABLE_HOST_NGINX` / `FAIL2BAN_ENABLE_NGINX_JAILS`.
 9. **Подсистема аудита**: Правила `auditctl` для отслеживания изменений учетных записей.
-10. **Целостность бэкапа и готовность Restic**: Проверка `manifest.log` и готовности Restic/таймера (откладывает запуск таймера с инструкцией при отсутствии `/etc/restic/password`; поддерживает оповещения через `RESTIC_FAILURE_WEBHOOK_URL`).
+10. **Целостность бэкапа и готовность Restic**: Проверка `manifest.log` и готовности Restic/таймера (откладывает запуск таймера с инструкцией при отсутствии `/etc/restic/password`; поддерживает оповещения через `RESTIC_FAILURE_WEBHOOK_URL`, задаваемый в `/etc/restic/restic.env` — не в `config/server.conf` — с обязательной проверкой схемы `https://` без пробелов).
 11. **Управление доступом (IAM) и Hostname**: Проверка учетной записи администратора, группы `sudo`, файла sudoers (`ALLOW_PASSWORDLESS_SUDO`), ключей SSH, ограничений root (`umask 027`), соответствия `hostname -f == TARGET_HOSTNAME` без склеенных IP и корректной записи `127.0.1.1` в `/etc/hosts`.
 12. **Аудит соответствия Lynis**: Быстрая проверка безопасности с безопасными временными файлами `mktemp`.
 
@@ -448,20 +385,20 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 8. Проверенная матрица стендов (Ubuntu 24.04 и 26.04 LTS — Docker и VMware)
+## 7. Проверенная матрица стендов (Ubuntu 24.04 и 26.04 LTS — Docker и VMware)
 
 | ID цели | Клон VMware | ОС | Служба SSH | Фаервол и MAC | Контур верификации |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone и `--colocated`) |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone и `--colocated`) |
-| **CD-сервер** | Любой сервер по `*.conf` (VPS / bare-metal / VM) или `clone-dev-u2604ser64b` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Пострелизная доставка (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
+| `ubuntu-24.04` | `clone-ubuntu-24.04` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (все 4 профиля) |
+| `ubuntu-26.04` | `clone-ubuntu-26.04` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (все 4 профиля) |
+| **CD-сервер** | Любой сервер по `*.conf` (VPS / bare-metal / VM) или `clone-cd-ubuntu-26.04` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Пострелизная доставка (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
 
 > [!NOTE]
 > Локальные параметры подключения и учётные данные VMware хранятся исключительно в файле `config/vmware-lab.conf`, добавленном в `.gitignore` (шаблон: `config/vmware-lab.conf.example`). Скрипт `.agents/scripts/run-vmware-matrix.sh` запускает строго одну чистую ВМ `clone-*` за раз и блокирует любые действия с эталонами `test-*`. Для серверно-независимого Continuous Delivery на любой VPS, выделенный сервер или ВМ используйте `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (`make cd CD_CONFIG=<path/to/server.conf>`).
 
 ---
 
-## 9. Непрерывная интеграция, DevSecOps и удобство разработки (DX)
+## 8. Непрерывная интеграция, DevSecOps и удобство разработки (DX)
 
 Репозиторий применяет многоэтапный fail-fast пайплайн CI/CD (`.github/workflows/ci.yml`), контроль цепочки поставок релизов (`.github/workflows/release.yml`) и еженедельный мониторинг внешних пинов/advisories (`.github/workflows/upstream-pins-check.yml`):
 
@@ -492,12 +429,12 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | 7 | `kcov` | Построчное покрытие Bash-тестов | `sudo apt-get install -y --no-install-recommends kcov` (либо закреплённый контейнер `kcov/kcov` через `.agents/scripts/run-coverage.sh`) | `kcov --version` |
 | 8 | `trivy` | Сканирование SBOM и вторичный поиск секретов | Официальный подписанный APT-репозиторий Aqua Security либо архив с проверкой SHA-256 в `${HOME}/.local/bin` | `trivy --version` |
 | 9 | `docker` | Tier-1 smoke-матрица `ubuntu:24.04` / `26.04` | Официальный подписанный APT-репозиторий Docker Engine (с добавлением пользователя в группу `docker`) | `docker --version && docker info` |
-| 10 | `gh` | GitHub CLI (PR, bootstrap, read-only аудиты) | Официальный подписанный APT-репозиторий GitHub CLI; изолируйте профиль по Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+| 10 | `gh` | GitHub CLI (PR, bootstrap, read-only аудиты) | Официальный подписанный APT-репозиторий GitHub CLI; при необходимости изолируйте профиль по Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>" gh auth status` |
 
 - **Рабочие станции вне Ubuntu:**
   - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop или OrbStack, `kcov` через Homebrew или закреплённый Docker-образ.
   - **WSL2:** Выполните инструкции для Ubuntu 24.04/26.04 внутри дистрибутива WSL2 и включите интеграцию Docker Desktop WSL2 (или нативный Docker Engine).
-- **Rule 09 (изоляция `gh`):** Неинтерактивные оболочки обязаны задавать `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (если не заданы `GH_CONFIG_DIR` или `GH_TOKEN`). Запрещено выполнять вход в глобальный `~/.config/gh`, а также читать/печатать `hosts.yml` или `gh auth token`.
+- **Rule 09 (изоляция `gh`):** При использовании изолированных per-repo профилей неинтерактивные оболочки задают `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"` (если не заданы `GH_CONFIG_DIR` или `GH_TOKEN`); скрипты `.agents/scripts/` определяют путь динамически через `resolve_gh_config_dir`. Запрещено читать/печатать `hosts.yml` или `gh auth token`.
 - **Предварительная проверка:** Запускайте `make doctor` (или `.agents/scripts/dev-workflow.sh doctor`) перед открытием PR.
 
 ### Локальные инструменты и автоматизация процесса разработки (`Makefile` и `dev-workflow.sh`)
@@ -510,13 +447,19 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — безопасно удаляет смердженные worktree и локальные ветки. |
 | `make release-pr BUMP=<тип>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — выполняет `check`, Docker + VMware матрицу (или переиспользует валидный подписанный `8/8` state), проверяет `os-matrix-state.json.asc` (выход `2` с командой подписи, если `.asc` отсутствует/устарел), создаёт `chore/release-v<NEW_VER>` от `origin/develop`, коммитит `os-matrix-state.json` + `.asc` + бамп SemVer и открывает PR `chore/release-v<NEW_VER> -> develop`. |
 | `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — проверяет чистый `develop`, `VERSION`, `CHANGELOG.md` и `gatekeeper-main.sh --branch main --commit HEAD` (без пересборки ВМ/Docker) и открывает/обновляет Release PR `develop -> main` (останавливается для Merge Commit человеком). |
-| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--profiles all\|id1,id2] [--profiles-manifest <path>] [--record\|--no-record] [--dry-run]` — контейнерные smoke-проверки (Ubuntu 24.04 и 26.04 × 4 профиля) и unit-тесты. |
-| `.agents/scripts/run-os-matrix.sh` | `[-t <os_id>] [-p <id>] [-r FAIL\|PENDING] [--tier docker\|real] [--list] [--dry-run]` — ручная запись статусов `FAIL`/`PENDING` для схемы v2 (`PASS` строго запрещён; только раннерами). |
-| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--log-dir <dir>] [--colocated] [--dry-run]` — последовательный E2E-прогон на VMware (2 ОС × 4 профиля = 8 запусков, откат `clean-baseline` перед каждым профилем, reboot и live-пробы включены по умолчанию, по-профильные логи `0600` + `summary.log` в git-ignored `logs/vmware-matrix/<utc-ts>/`, реальный `remote_exit` из `deploy.sh`) или CD-доставка. |
+| `make matrix-profiles` | Строгая валидация `.agents/knowledge/matrix-profiles.json` (fail-closed). |
+| `make coverage` | Запуск `.agents/scripts/run-coverage.sh` для генерации отчёта покрытия `kcov` в `coverage/`. |
+| `make gatekeeper` | Вывод сводки Main Branch Gatekeeper для Ubuntu 24.04 и 26.04 (`gatekeeper-main.sh --summary`). |
+| `make cd-dry-run CD_CONFIG=<путь>` | Предпросмотр серверно-независимого CD-развёртывания без изменений на удалённом хосте. |
+| `make trivy` | Сканирование уязвимостей CycloneDX SBOM и вторичный поиск секретов через Trivy (fail-closed). |
+| `.agents/scripts/run-docker-matrix.sh` | `[-t\|--target ubuntu-24.04\|ubuntu-26.04\|all] [-p\|--profiles all\|id1,id2] [--profile <id>] [--profiles-manifest <path>] [--record\|--no-record] [-n\|--dry-run]` — контейнерные smoke-проверки (Ubuntu 24.04 и 26.04 × 4 профиля) и unit-тесты. |
+| `.agents/scripts/run-os-matrix.sh` | `[-t\|--target <os_id>] [-p\|--profile <id>] [-r\|--record FAIL\|PENDING] [--tier docker\|real] [-d\|--details <text>] [-l\|--list] [-n\|--dry-run]` — ручная запись статусов `FAIL`/`PENDING` для схемы v2 (`PASS` строго запрещён; только раннерами). |
+| `.agents/scripts/run-vmware-matrix.sh` | `[-c\|--config <path>] [--reclone\|--snapshot-revert\|--no-reset] [-t\|--target <os\|all>] [-p\|--profiles all\|id1,id2] [--profile <id>] [--profiles-manifest <path>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--no-record] [--log-dir <dir>] [--colocated (deprecated)] [-n\|--dry-run]` — последовательный E2E-прогон на VMware (2 ОС × 4 профиля = 8 запусков; `--snapshot-revert` используется по умолчанию, reboot и live-пробы включены по умолчанию, по-профильные логи `0600` + `summary.log` в git-ignored `logs/vmware-matrix/<utc-ts>/`, реальный `remote_exit` из `deploy.sh`) или CD-доставка. |
 | `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <дир>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (или `make export-profiles`) — экспортирует локальные git-ignored `config/profiles/*.conf` (права `0600`) из `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <путь> [--dry-run]` (или `make verify-live CD_CONFIG=<путь>`) — недеструктивные внешние пробы SSH/forwarding и запуск `deploy.sh --verify` на сервере. |
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--repo-root <dir>] [--profiles-manifest <path>] [--summary]` — проверяет схему v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` с `verify_reboot=true` и `verify_live=true`) и detached GPG-подпись аттестации (`os-matrix-state.json.asc`) для активного `code_tree_hash`. |
-| `.agents/scripts/sign-matrix-state.sh` | `--signing-key <MATRIX_SUB_FPR!> [--commit <sha>]` — утилита только для оператора (запрещена в CI/GitHub Actions), создающая `.agents/knowledge/os-matrix-state.json.asc` после fail-closed проверки `8/8`. |
+| `.agents/scripts/sign-matrix-state.sh` | `--signing-key <MATRIX_SUB_FPR!> [--commit <sha>] [--state <path>] [--output <path>] [--profiles-manifest <path>]` — утилита только для оператора (запрещена в CI/GitHub Actions), создающая `.agents/knowledge/os-matrix-state.json.asc` после fail-closed проверки `8/8`. |
+| `governance/apply-governance.sh` | `[--apply] [--mode solo\|team] [--prune-env-policies] [--remove-classic-protection] [--owner OWNER] [--repo REPO]` (или `make github-bootstrap`) — предпросмотр/применение декларативных GitHub Rulesets, окружения `release` и политик безопасности репозитория. |
 | `.agents/scripts/audit-inline-python.sh` | `[--path <dir>] [--include-untracked]` (или `make lint-python`) — извлекает inline-блоки `python3` (heredoc и `-c`) и проверяет `ast.parse` + `ruff check` (`E,F,B,S`). |
 | `.agents/scripts/check-upstream-pins.sh` | `[--format text\|markdown] [--strict]` (или `make check-pins`) — проверяет не-Dependabot пины (`ACTIONLINT_*`, `RUFF_*`, `ZIZMOR_*`, `DNSCRYPT_*`, security advisories, `@sha256:` digest'ы контейнеров). |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--print-next <patch\|minor\|major>] [--tag] [--current]` — обновляет `VERSION` и `CHANGELOG.md` по Conventional Commits (от старшего SemVer-тега) на `chore/release-v*`/`develop`; ставит теги на `main`. |
@@ -529,7 +472,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 10. Стратегия двух веток и управление релизами
+## 9. Стратегия двух веток и управление релизами
 
 ```mermaid
 flowchart TD
@@ -557,7 +500,7 @@ flowchart TD
 ### Архитектура ветвления
 - **Ветка `develop` (Интеграционная линия)**: Непрерывная интеграция задач из агентских worktree. Временные ветки создаются от `origin/develop`, проходят CI, вливаются через **Squash & Merge** и автоматически удаляются на GitHub.
 - **Ветка `main` (Продакшн линия)**: Канонический, неизменяемый источник истины. Прямые коммиты и force-push строго заблокированы. Обновления попадают через **Merge Commit** PR из `develop` и требуют статуса `8/8 docker_smoke` + `8/8 real_host_e2e` (2 ОС × 4 профиля, reboot + live) и проверенной GPG-аттестации матрицы через `.agents/scripts/gatekeeper-main.sh`.
-- **Защита веток (`governance/apply-governance.sh` и `governance/*.json`)**: Декларативно настраивает GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) с `bypass_actors: []`, `required_signatures`, строгими проверками CI (включая `Dependency Review` и `CodeQL (actions)`), ограничением методов слияния (`squash` для `develop`, `merge` для `main`), `immutable-releases`, окружение `release` с **15-минутным окном ожидания (`wait_timer: 15`)** для отмены ошибочных тегов перед публикацией артефактов и готовые профили правил `--mode team` (`ruleset-*.team.json`). Не-Dependabot пины (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*` и `@sha256:` digest'ы контейнеров) отслеживаются еженедельно в `.github/workflows/upstream-pins-check.yml`.
+- **Защита веток (`governance/apply-governance.sh` и `governance/*.json`)**: Декларативно настраивает GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) с `bypass_actors: []`, `required_signatures`, строгими проверками CI (включая `Dependency Review` и `CodeQL (actions)`), ограничением методов слияния (`squash` для `develop`, `merge` для `main`), `immutable-releases`, окружение `release` с **15-минутным окном ожидания (`wait_timer: 15`)** для отмены ошибочных тегов перед публикацией артефактов и готовые профили правил `--mode team` (`ruleset-*.team.json`). Не-Dependabot пины (`ACTIONLINT_*`, `RUFF_*`, `ZIZMOR_*`, `DNSCRYPT_*` и `@sha256:` digest'ы контейнеров) отслеживаются еженедельно в `.github/workflows/upstream-pins-check.yml`.
 
 ### Семантическое версионирование и GitHub Releases
 - Строгое следование стандарту **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

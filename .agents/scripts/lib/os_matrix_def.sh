@@ -26,7 +26,7 @@ readonly REQUIRED_OS_TARGETS=(
 # Canonical list of 4 required deployment profiles per OS (2 x 4 = 8 runs)
 readonly REQUIRED_MATRIX_PROFILES=(
     "standalone-web"
-    "supabase-stack"
+    "colocated-containers"
     "vpn-gateway"
     "vpn-nftables"
 )
@@ -191,7 +191,7 @@ manifest_path, template_path = sys.argv[1:3]
 
 REQUIRED_PROFILES = [
     "standalone-web",
-    "supabase-stack",
+    "colocated-containers",
     "vpn-gateway",
     "vpn-nftables",
 ]

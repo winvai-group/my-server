@@ -66,7 +66,7 @@ Options:
       --no-verify-reboot          Skip reboot check (diagnostic only; fails gatekeeper)
       --verify-live               Run non-destructive verify-live-server.sh probes (default: on)
       --no-verify-live            Skip live probes (diagnostic only; fails gatekeeper)
-      --colocated                 Deprecated alias for --profile supabase-stack
+      --colocated                 Deprecated alias for --profile colocated-containers
       --no-record                 Do not update os-matrix-state.json
       --log-dir <dir>             Directory for per-profile logs (default: logs/vmware-matrix/<utc-ts>)
   -n, --dry-run                   Preview all (OS x Profile) steps without booting VMs
@@ -150,8 +150,8 @@ while [[ $# -gt 0 ]]; do
             shift 1
             ;;
         --colocated)
-            log_warn "--colocated is deprecated; mapping to --profile supabase-stack."
-            PROFILE_CHOICE="supabase-stack"
+            log_warn "--colocated is deprecated; mapping to --profile colocated-containers."
+            PROFILE_CHOICE="colocated-containers"
             shift 1
             ;;
         --no-record)

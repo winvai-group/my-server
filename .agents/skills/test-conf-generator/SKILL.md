@@ -16,7 +16,7 @@ This skill enforces strict comment and format preservation when generating `.con
    ```bash
    .agents/scripts/generate-test-conf.sh \
      --output config/test-env.conf \
-     --set SERVER_IP="192.168.122.50" \
+     --set SERVER_IP="203.0.113.10" \
      --set INITIAL_USER="ubuntu" \
      --set INITIAL_AUTH_METHOD="password" \
      --set TARGET_SSH_PORT=2222

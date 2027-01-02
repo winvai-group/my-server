@@ -1,11 +1,11 @@
 # 0003. Multi-Profile Verification Matrix (`2 Ubuntu LTS × 4 Profiles`)
 
-- **Status**: Accepted (baseline `8/8 docker_smoke` + `8/8 real_host_e2e` recorded on commit `830815f` in `.agents/knowledge/os-matrix-state.json`)
+- **Status**: Accepted (historical baseline `8/8 docker_smoke` + `8/8 real_host_e2e` originally recorded on commit `830815f`; active state tracked in `.agents/knowledge/os-matrix-state.json`)
 - **Date**: 2026-12-27
 
 ## Context
 
-Previously, `run-docker-matrix.sh` and `run-vmware-matrix.sh` verified only a single default configuration per Ubuntu LTS target (plus an opt-in `--colocated` flag on VMware only), leaving three additional production scenarios (`standalone-web`, `supabase-stack`, `vpn-gateway`, `vpn-nftables`) outside automated CI and the `main` branch gatekeeper.
+Previously, `run-docker-matrix.sh` and `run-vmware-matrix.sh` verified only a single default configuration per Ubuntu LTS target (plus an opt-in `--colocated` flag on VMware only), leaving four canonical production profiles (`standalone-web`, `colocated-containers`, `vpn-gateway`, `vpn-nftables`) without uniform automated CI and `main` branch gatekeeper coverage.
 
 ## Decision
 
@@ -20,6 +20,6 @@ Previously, `run-docker-matrix.sh` and `run-vmware-matrix.sh` verified only a si
 
 ## Consequences
 
-- **Positive:** Prevents silent regressions across standalone web, co-located Docker/Supabase, and protected network gateway/nftables topologies; eliminates hidden local-only test drift; protects secrets strictly via manifest allowlisting and `pre-tool-check.sh`.
+- **Positive:** Prevents silent regressions across standalone web, co-located container stacks, and protected network gateway/nftables topologies; eliminates hidden local-only test drift; protects secrets strictly via manifest allowlisting and `pre-tool-check.sh`.
 - **Trade-off:** Full release verification increases sequential VMware wall-clock time to 8 clean-baseline cycles (end-to-end `2 × 4` runs complete reliably across both Ubuntu LTS targets; see `.agents/knowledge/os-matrix-state.json` timestamps).
-- **Governance:** `.agents/hooks/pre-tool-check.sh` enforces write protection on `.agents/knowledge/matrix-profiles.json` (line 67) and read protection on nested `config/profiles/*.conf` (line 81).
+- **Governance:** `.agents/hooks/pre-tool-check.sh` enforces write protection on `.agents/knowledge/matrix-profiles.json` via `is_protected_write_path()` and read protection on nested `config/profiles/*.conf` via `is_sensitive_read_path()`.

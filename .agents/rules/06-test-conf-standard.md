@@ -9,6 +9,6 @@ When generating configuration files for automated testing, integration suites, o
 ## 2. Automated Generation Engine
 - Always use `.agents/scripts/generate-test-conf.sh` to produce test configs:
   ```bash
-  .agents/scripts/generate-test-conf.sh --output tests/conf/target.conf --set SERVER_IP=192.168.1.10
+  .agents/scripts/generate-test-conf.sh --output tests/conf/target.conf --set SERVER_IP=203.0.113.10
   ```
 - The generator automatically verifies comment fidelity against `config/server.conf.example` and halts if any comment line diverges.

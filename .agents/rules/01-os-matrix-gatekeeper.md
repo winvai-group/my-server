@@ -8,7 +8,7 @@ The project (`linux-hardening-setup`) is architected and validated **exclusively
 ## 2. Mandatory Testable Matrix (`2 Ubuntu LTS × 4 Profiles = 8 Runs` — 1:1 Docker ↔ VMware)
 Every production release must be validated across both canonical targets and all 4 required profiles defined in `.agents/knowledge/matrix-profiles.json`:
 - **OS Targets:** `ubuntu-24.04`, `ubuntu-26.04`
-- **Required Profiles:** `standalone-web`, `supabase-stack`, `vpn-gateway`, `vpn-nftables`
+- **Required Profiles:** `standalone-web`, `colocated-containers`, `vpn-gateway`, `vpn-nftables`
 
 ## 3. Strict Main Branch Gatekeeper Invariant (Schema v2 Dual-Tier)
 - **Prohibition**: Merging into or updating the `main` branch is STRICTLY PROHIBITED unless all **8/8** `(OS × Profile)` combinations have verified passing results (`PASS`) for **both** `docker_smoke` and `real_host_e2e` (with `verify_reboot=true` and `verify_live=true`) matching the active `code_tree_hash` in `.agents/knowledge/os-matrix-state.json`.

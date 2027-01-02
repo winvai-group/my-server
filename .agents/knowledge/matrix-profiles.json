@@ -2,7 +2,7 @@
   "schema_version": 1,
   "required_profiles": [
     "standalone-web",
-    "supabase-stack",
+    "colocated-containers",
     "vpn-gateway",
     "vpn-nftables"
   ],
@@ -11,8 +11,8 @@
       "description": "Standalone web host using exact defaults from config/server.conf.example (host Nginx enabled, strict forwarding disabled, UFW Fail2ban backend)",
       "overrides": {}
     },
-    "supabase-stack": {
-      "description": "Co-located Docker / Supabase Stack container edge proxy profile (no host Nginx, IP forwarding, local SSH forwarding, passwordless sudo)",
+    "colocated-containers": {
+      "description": "Co-located container stack / Docker edge proxy profile (no host Nginx, IP forwarding, local SSH forwarding, passwordless sudo)",
       "overrides": {
         "ALLOW_PASSWORDLESS_SUDO": "true",
         "ENABLE_HOST_NGINX": "false",

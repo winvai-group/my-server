@@ -64,7 +64,7 @@ if command -v ruff > /dev/null 2>&1; then
 elif [[ -x "${HOME}/.local/bin/ruff" ]]; then
     RUFF_BIN="${HOME}/.local/bin/ruff"
 else
-    log_fatal "ruff is required for inline Python SAST (fail-closed). See README.md Section 9 / CONTRIBUTING.md."
+    log_fatal "ruff is required for inline Python SAST (fail-closed). See README.md Section 8 / CONTRIBUTING.md."
 fi
 
 log_info "Scanning inline python3 blocks under ${TARGET_ROOT} (ruff: $("${RUFF_BIN}" --version))..."

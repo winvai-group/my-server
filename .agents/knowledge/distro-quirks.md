@@ -11,12 +11,12 @@ testing across supported Ubuntu LTS operating systems (`ubuntu-24.04`, `ubuntu-2
 - [[ubuntu-24.04] OpenSSH Client Keepalive Drops During Heavy APT Upgrades](#ubuntu-2404-openssh-client-keepalive-drops-during-heavy-apt-upgrades)
 - [[ubuntu-26.04] APT lock contention during Phase 1 NTP package installation](#ubuntu-2604-apt-lock-contention-during-phase-1-ntp-package-installation-unattended-upgrades--apt-daily-lock-frontend-collision)
 - [[ubuntu-24.04] Nginx 1.24 vs Ubuntu 26.04 Nginx 1.28 HTTP/2 Directive Compatibility](#ubuntu-2404-nginx-124-vs-ubuntu-2604-nginx-128-http2-directive-compatibility)
-- [[ubuntu-24.04] WSL2 / Windows NAT Transparent TCP Proxy Handshake on Closed SSH Ports](#ubuntu-2404-wsl2--windows-nat-transparent-tcp-proxy-handshake-on-closed-ssh-ports)
+- [[control-host] WSL2 / Transparent Proxy / NAT TCP Handshake on Closed SSH Ports](#control-host-wsl2--transparent-proxy--nat-tcp-handshake-on-closed-ssh-ports)
 - [[ubuntu-24.04] Apport Service Overriding `fs.suid_dumpable` to `2`](#ubuntu-2404-apport-service-overriding-fssuid_dumpable-to-2)
 - [[ubuntu-24.04] `99-protect-links.conf` Overriding `fs.protected_fifos` to `1`](#ubuntu-2404-99-protect-linksconf-overriding-fsprotected_fifos-to-1)
 - [[ubuntu-24.04] `dnscrypt-proxy` Cold-Boot DoH Bootstrap Race After Reboot](#ubuntu-2404-dnscrypt-proxy-cold-boot-doh-bootstrap-race-after-reboot)
 - [[ubuntu-24.04] Silent UFW Removal by `iptables-persistent` / `netfilter-persistent`](#ubuntu-2404-silent-ufw-removal-by-iptables-persistent--netfilter-persistent)
-- [[ubuntu-24.04] Cloud / SolusVM `/etc/hosts` Missing Trailing Newline](#ubuntu-2404-cloud--solusvm-etchosts-missing-trailing-newline)
+- [[ubuntu-24.04] Minimal Cloud / VPS `/etc/hosts` Missing Trailing Newline](#ubuntu-2404-minimal-cloud--vps-etchosts-missing-trailing-newline)
 
 ---
 
@@ -62,9 +62,9 @@ testing across supported Ubuntu LTS operating systems (`ubuntu-24.04`, `ubuntu-2
 
 ---
 
-### [ubuntu-24.04] WSL2 / Windows NAT Transparent TCP Proxy Handshake on Closed SSH Ports
+### [control-host] WSL2 / Transparent Proxy / NAT TCP Handshake on Closed SSH Ports
 - **Recorded**: 2026-12-02
-- **Observed Nuance**: From WSL2 control hosts using mirrored/NAT or transparent VPN networking, TCP connection probes (`nc -z`) against offline VMware guest IPs or closed ports (e.g., `2222` before hardening) can receive synthetic TCP SYN/ACK handshakes and then time out waiting for server data, causing `detect_connection_profile()` to misclassify initial provisioning as a repeat hardened run.
+- **Observed Nuance**: From control hosts using mirrored/NAT or transparent VPN networking (e.g., optional WSL2 setups), TCP connection probes (`nc -z`) against offline VMware guest IPs or closed ports (e.g., `2222` before hardening) can receive synthetic TCP SYN/ACK handshakes and then time out waiting for server data, causing `detect_connection_profile()` to misclassify initial provisioning as a repeat hardened run.
 - **Applied Remediation**: Updated `probe_tcp_port()` in `lib/deploy_ssh.sh` to verify an actual `SSH-` protocol banner (with `SSH_BANNER_PROBE_TIMEOUT_SEC=3`) via `python3` socket connect + `recv` (or Bash `/dev/tcp` fallback), matching `vmware_ctl.sh`'s `tcp_port_open()` guarantee.
 
 ---
@@ -97,7 +97,7 @@ testing across supported Ubuntu LTS operating systems (`ubuntu-24.04`, `ubuntu-2
 
 ---
 
-### [ubuntu-24.04] Cloud / SolusVM `/etc/hosts` Missing Trailing Newline
+### [ubuntu-24.04] Minimal Cloud / VPS `/etc/hosts` Missing Trailing Newline
 - **Recorded**: 2026-12-07
-- **Observed Nuance**: Some VPS templates (e.g., SolusVM/cloud images) ship `/etc/hosts` without a trailing newline (`\n`). Standard `echo "..." >> /etc/hosts` appends `127.0.1.1 ...` directly onto the last host entry (`<ip><hostname>127.0.1.1 ...`), corrupting `hostname -f` resolution.
+- **Observed Nuance**: Some minimal cloud and VPS templates ship `/etc/hosts` without a trailing newline (`\n`). Standard `echo "..." >> /etc/hosts` appends `127.0.1.1 ...` directly onto the last host entry (`<ip><hostname>127.0.1.1 ...`), corrupting `hostname -f` resolution.
 - **Applied Remediation**: Added `append_line_safely()` in `lib/common.sh` (migrated all `>>` appends across `lib/phase1_iam.sh`, `lib/phase5_doh_nginx.sh`, and `lib/common.sh`) and `update_hosts_file()` in `lib/phase1_iam.sh` to repair pre-existing concatenated lines and update `127.0.1.1` idempotently.

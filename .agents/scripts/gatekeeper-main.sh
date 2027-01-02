@@ -130,7 +130,7 @@ use_color = use_color_flag == "1"
 with open(state_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
-required_profiles = ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"]
+required_profiles = ["standalone-web", "colocated-containers", "vpn-gateway", "vpn-nftables"]
 if os.path.isfile(manifest_path):
     try:
         with open(manifest_path, "r", encoding="utf-8") as mf:
@@ -144,8 +144,8 @@ print(f"Recorded Commit   : {data.get('commit_sha', 'none')}")
 hash_prefix_len = 16
 print(f"Active Tree Hash  : {current_tree_hash[:hash_prefix_len]}...")
 print("")
-print(f"{'Target OS':<13} | {'Profile':<15} | {'Docker':<8} | {'VMware':<8} | {'Rbt':<4} | {'Live':<4} | {'Hash Match'}")
-print("-" * 80)
+print(f"{'Target OS':<13} | {'Profile':<20} | {'Docker':<8} | {'VMware':<8} | {'Rbt':<4} | {'Live':<4} | {'Hash Match'}")
+print("-" * 85)
 
 def color_status(s):
     if not use_color:
@@ -169,8 +169,8 @@ for name, info in data.get("targets", {}).items():
         d_match = d_info.get("code_tree_hash", "") == current_tree_hash
         r_match = r_info.get("code_tree_hash", "") == current_tree_hash
         match_str = f"D:{'OK' if d_match else 'STALE'} V:{'OK' if r_match else 'STALE'}"
-        print(f"{name:<13} | {pid:<15} | {color_status(d_st)} | {color_status(r_st)} | {rbt:<4} | {live:<4} | {match_str}")
-print("=" * 80)
+        print(f"{name:<13} | {pid:<20} | {color_status(d_st)} | {color_status(r_st)} | {rbt:<4} | {live:<4} | {match_str}")
+print("=" * 85)
 PYEOF
     echo ""
 }

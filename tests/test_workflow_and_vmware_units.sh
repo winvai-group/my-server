@@ -120,7 +120,7 @@ EOF
 import json
 import sys
 out, sha, th = sys.argv[1:4]
-profs = ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"]
+profs = ["standalone-web", "colocated-containers", "vpn-gateway", "vpn-nftables"]
 targets = {}
 for osn in ("ubuntu-24.04", "ubuntu-26.04"):
     p = {
@@ -451,7 +451,7 @@ case "\$1" in
     list)
         printf 'Total running VMs: %s\n' "\${FAKE_RUNNING_COUNT:-0}"
         if [[ "\${FAKE_RUNNING_COUNT:-0}" -gt 0 ]]; then
-            printf 'C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx\n'
+            printf 'C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx\n'
         fi
         ;;
     listSnapshots)
@@ -481,43 +481,43 @@ EOF
     assert_equals "1" "${rc}" "assert_zero_running_vms fails closed when VMs are running"
 
     rc=0
-    FAKE_RUNNING_COUNT=1 vm_is_running "${fake_vmrun}" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" || rc=$?
+    FAKE_RUNNING_COUNT=1 vm_is_running "${fake_vmrun}" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" || rc=$?
     assert_equals "0" "${rc}" "vm_is_running detects active clone VM"
     rc=0
-    FAKE_RUNNING_COUNT=0 vm_is_running "${fake_vmrun}" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" || rc=$?
+    FAKE_RUNNING_COUNT=0 vm_is_running "${fake_vmrun}" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" || rc=$?
     assert_equals "1" "${rc}" "vm_is_running returns 1 when VM is stopped"
 
     rc=0
-    vm_has_snapshot "${fake_vmrun}" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "clean-baseline" || rc=$?
+    vm_has_snapshot "${fake_vmrun}" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "clean-baseline" || rc=$?
     assert_equals "0" "${rc}" "vm_has_snapshot detects existing clean-baseline snapshot"
     rc=0
-    vm_has_snapshot "${fake_vmrun}" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "missing-snap" || rc=$?
+    vm_has_snapshot "${fake_vmrun}" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "missing-snap" || rc=$?
     assert_equals "1" "${rc}" "vm_has_snapshot returns 1 for missing snapshot"
 
     rc=0
-    FAKE_RUNNING_COUNT=0 vm_stop_clean "${fake_vmrun}" "clone-test-u2404ser64b" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" > /dev/null 2>&1 || rc=$?
+    FAKE_RUNNING_COUNT=0 vm_stop_clean "${fake_vmrun}" "clone-test-ubuntu24" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "vm_stop_clean returns 0 when clone already stopped"
 
     rc=0
-    FAKE_RUNNING_COUNT=0 vm_start_nogui "${fake_vmrun}" "clone-test-u2404ser64b" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" > /dev/null 2>&1 || rc=$?
+    FAKE_RUNNING_COUNT=0 vm_start_nogui "${fake_vmrun}" "clone-test-ubuntu24" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "vm_start_nogui succeeds via fake vmrun"
 
     # Reject golden template inside vm_prepare_clean_clone
     rc=0
-    (vm_prepare_clean_clone "${fake_vmrun}" "test-u2404ser64b" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "test-u2404ser64b" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "reclone" "clean-baseline") > /dev/null 2>&1 || rc=$?
+    (vm_prepare_clean_clone "${fake_vmrun}" "test-ubuntu24" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "test-ubuntu24" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "reclone" "clean-baseline") > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "vm_prepare_clean_clone refuses golden template clone name"
 
     # Clone preparation on valid clone-* VM (reclone & snapshot modes)
     rc=0
-    FAKE_RUNNING_COUNT=0 vm_prepare_clean_clone "${fake_vmrun}" "test-u2404ser64b" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "clone-test-u2404ser64b" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" "reclone" "clean-baseline" > /dev/null 2>&1 || rc=$?
+    FAKE_RUNNING_COUNT=0 vm_prepare_clean_clone "${fake_vmrun}" "test-ubuntu24" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "clone-test-ubuntu24" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" "reclone" "clean-baseline" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "vm_prepare_clean_clone succeeds on valid clone-* target (reclone)"
     rc=0
-    FAKE_RUNNING_COUNT=0 vm_prepare_clean_clone "${fake_vmrun}" "test-u2404ser64b" "C:\\VMs\\test-u2404ser64b\\test-u2404ser64b.vmx" "clone-test-u2404ser64b" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" "snapshot" "clean-baseline" > /dev/null 2>&1 || rc=$?
+    FAKE_RUNNING_COUNT=0 vm_prepare_clean_clone "${fake_vmrun}" "test-ubuntu24" "C:\\VMs\\test-ubuntu24\\test-ubuntu24.vmx" "clone-test-ubuntu24" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" "snapshot" "clean-baseline" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "vm_prepare_clean_clone succeeds on valid clone-* target (snapshot)"
 
     # vm_stop_clean when VM is active (graceful stop path)
     rc=0
-    FAKE_RUNNING_COUNT=1 vm_stop_clean "${fake_vmrun}" "clone-test-u2404ser64b" "C:\\VMs\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" > /dev/null 2>&1 || rc=$?
+    FAKE_RUNNING_COUNT=1 vm_stop_clean "${fake_vmrun}" "clone-test-ubuntu24" "C:\\VMs\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "vm_stop_clean invokes vmrun stop on running clone"
 
     # vm_resolve_reachable_ip: host IP matches, nat IP matches, fallback guest IP fails closed
@@ -538,11 +538,11 @@ EOF
 
     # vm_wait_ssh success and timeout paths
     tcp_port_open() { [[ "$1" == "192.0.2.14" ]]; }
-    rip="$(vm_wait_ssh "${fake_vmrun}" "clone-test-u2404ser64b" "dummy.vmx" "192.0.2.14" "" "22" "host" "3" 2> /dev/null)"
+    rip="$(vm_wait_ssh "${fake_vmrun}" "clone-test-ubuntu24" "dummy.vmx" "192.0.2.14" "" "22" "host" "3" 2> /dev/null)"
     assert_equals "192.0.2.14" "${rip}" "vm_wait_ssh returns reachable IP cleanly"
     tcp_port_open() { return 1; }
     rc=0
-    vm_wait_ssh "${fake_vmrun}" "clone-test-u2404ser64b" "dummy.vmx" "192.0.2.14" "" "22" "host" "1" > /dev/null 2>&1 || rc=$?
+    vm_wait_ssh "${fake_vmrun}" "clone-test-ubuntu24" "dummy.vmx" "192.0.2.14" "" "22" "host" "1" > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "vm_wait_ssh times out cleanly when unreachable"
 
     # Closed port check
@@ -710,7 +710,7 @@ test_verify_flags_vmware_script() {
 VMRUN_BIN="/nonexistent/bin/vmrun"
 VMWARE_VM_ROOT_WIN="C:\\VMs"
 VMWARE_TEST_TARGETS=(
-    "ubuntu-24.04|test-u2404ser64b|clone-test-u2404ser64b|user|pw|192.0.2.10|198.51.100.10|sudo_password"
+    "ubuntu-24.04|test-ubuntu24|clone-test-ubuntu24|user|pw|192.0.2.10|198.51.100.10|sudo_password"
 )
 EOF
     rc=0

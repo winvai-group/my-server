@@ -27,7 +27,7 @@ data = {
     "schema_version": 1,
     "required_profiles": [
         "standalone-web",
-        "supabase-stack",
+        "colocated-containers",
         "vpn-gateway",
         "vpn-nftables",
     ],
@@ -41,8 +41,8 @@ data = {
                 "FAIL2BAN_BANACTION": "ufw",
             },
         },
-        "supabase-stack": {
-            "description": "Synthetic fixture profile supabase-stack",
+        "colocated-containers": {
+            "description": "Synthetic fixture profile colocated-containers",
             "overrides": {
                 "ENABLE_HOST_NGINX": "false",
                 "ENABLE_IP_FORWARDING": "true",
@@ -138,7 +138,7 @@ PYEOF
 import json
 import sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-d["required_profiles"] = ["standalone-web", "supabase-stack", "vpn-gateway"]
+d["required_profiles"] = ["standalone-web", "colocated-containers", "vpn-gateway"]
 json.dump(d, open(sys.argv[2], "w", encoding="utf-8"))
 PYEOF
     rc=0
@@ -227,7 +227,7 @@ EOF
     init_matrix_state_if_missing
     local os_id pid
     for os_id in ubuntu-24.04 ubuntu-26.04; do
-        for pid in standalone-web supabase-stack vpn-gateway vpn-nftables; do
+        for pid in standalone-web colocated-containers vpn-gateway vpn-nftables; do
             update_os_profile_status "${os_id}" "${pid}" "PASS" "${head_sha}" "ok" "docker" "docker-runner" "false" "false" "${manifest}"
             update_os_profile_status "${os_id}" "${pid}" "PASS" "${head_sha}" "ok" "real" "vmware-runner" "true" "true" "${manifest}"
         done
@@ -265,7 +265,7 @@ EOF
 
     # --no-reset with >1 profile must fail closed
     rc=0
-    out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${manifest}" --no-reset --profiles standalone-web,supabase-stack --dry-run 2>&1)" || rc=$?
+    out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${manifest}" --no-reset --profiles standalone-web,colocated-containers --dry-run 2>&1)" || rc=$?
     assert_equals "1" "${rc}" "run-vmware-matrix.sh rejects --no-reset with >1 profile (fail-closed)"
     assert_match "forbidden with more than 1 profile" "${out}" "run-vmware-matrix.sh explains --no-reset guard"
 

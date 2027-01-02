@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.agents/scripts/lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-REPO_ROOT="$(get_repo_root)"
+REPO_ROOT="${AUDIT_MAGIC_REPO_ROOT:-$(get_repo_root)}"
 VIOLATIONS_FOUND=0
 
 usage() {
@@ -127,8 +127,8 @@ check_hardcoded_ips() {
     if [[ -n "${matches}" ]]; then
         while IFS= read -r line; do
             [[ -z "${line}" ]] && continue
-            # In tests, rules, and skills examples, allow standard RFC 1918 test subnets
-            if [[ "${rel_file}" =~ ^(tests/|\.agents/rules/|\.agents/skills/|\.agents/scripts/generate-test-conf\.sh) ]]; then
+            # In tests, allow RFC 1918 test subnets
+            if [[ "${rel_file}" =~ ^tests/ ]]; then
                 if grep -qE '(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' <<< "${line}"; then
                     continue
                 fi
@@ -210,6 +210,37 @@ for doc in "${REPO_ROOT}/README.md" "${REPO_ROOT}/README_RU.md"; do
         fi
     fi
 done
+
+# 3. Scan tracked & untracked docs/configs/tests/scripts for personal/provider/environment leakage tokens.
+run_leakage_grep() {
+    local pattern="$1"
+    shift
+    local out=""
+    local rc=0
+    out="$(git -C "${REPO_ROOT}" grep --untracked -niE "${pattern}" -- "$@")" || rc=$?
+    if [[ "${rc}" -gt 1 ]]; then
+        log_fatal "git grep failed during leakage scan (exit ${rc}; fail-closed)."
+    fi
+    printf '%s' "${out}"
+}
+
+LEAKAGE_PATTERN='(adminvps|solusvm|u2404ser64b|u2604ser64b|dev-u2604ser64b|on this workstation|gh-profiles/my-server|vps-os-reinstall|99-supabase-stack|mcp_mode|supabase-stack)'
+leakage_hits="$(
+    run_leakage_grep "${LEAKAGE_PATTERN}" \
+        '*.md' '.agents/' 'docs/' 'governance/' '.github/' 'config/*.example' 'Makefile' 'tests/' \
+        'lib/' 'deploy.sh' 'setup.sh' 'templates/' \
+        ':(exclude)CHANGELOG.md' \
+        ':(exclude).agents/scripts/audit-magic-numbers.sh' \
+        ':(exclude).agents/knowledge/os-matrix-state.json'
+)"
+if [[ -n "${leakage_hits}" ]]; then
+    log_warn "Personal/provider/environment leakage token(s) detected in repository files:"
+    while IFS= read -r hit; do
+        [[ -z "${hit}" ]] && continue
+        log_warn "  ${hit}"
+        VIOLATIONS_FOUND=$((VIOLATIONS_FOUND + 1))
+    done <<< "${leakage_hits}"
+fi
 
 if [[ "${VIOLATIONS_FOUND}" -eq 0 ]]; then
     log_success "Zero Magic Numbers & Operational Literals Audit PASSED cleanly!"

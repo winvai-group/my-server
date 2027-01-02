@@ -12,7 +12,7 @@ description: >-
 
 - **Long-lived branches**: Only `develop` (integration / release candidate) and `main` (immutable production).
 - **Short-lived worktree branches**: Created from `origin/develop`, merged via **Squash & Merge** PR into `develop`, auto-deleted on GitHub, and pruned locally via `make worktree-prune` (`.agents/scripts/worktree-cleanup.sh --prune`).
-- **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) × all **4 required profiles** (`standalone-web`, `supabase-stack`, `vpn-gateway`, `vpn-nftables`) pass both `docker_smoke` (8/8) and `real_host_e2e` (8/8, with `verify_reboot=true` and `verify_live=true`) for the active `code_tree_hash`.
+- **Gatekeeper**: Merges into `main` are blocked unless both **canonical Ubuntu LTS targets** (`ubuntu-24.04`, `ubuntu-26.04`) × all **4 required profiles** (`standalone-web`, `colocated-containers`, `vpn-gateway`, `vpn-nftables`) pass both `docker_smoke` (8/8) and `real_host_e2e` (8/8, with `verify_reboot=true` and `verify_live=true`) for the active `code_tree_hash`.
 
 ---
 
