@@ -305,20 +305,15 @@ test_version_and_doc_contracts() {
     local ver
     ver="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
     assert_match '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' "${ver}" "VERSION contains a valid SemVer string (${ver})"
-    local en_line ru_line
-    en_line="$(grep 'VERSION ' "${REPO_ROOT}/README.md" | head -n 1)"
-    ru_line="$(grep 'VERSION ' "${REPO_ROOT}/README_RU.md" | head -n 1)"
-    assert_match 'Single source of truth' "${en_line}" "README.md architecture tree references VERSION as single source of truth"
-    assert_match 'Единый источник версии' "${ru_line}" "README_RU.md architecture tree references VERSION as single source of truth"
-    if grep -Eq '\([0-9]+\.[0-9]+\.[0-9]+' <<< "${en_line}"; then
-        log_test_fail "README.md VERSION tree comment omits hardcoded SemVer literal" "Found hardcoded version in: ${en_line}"
+    if grep -Eq 'Architecture & Modular Layout|Архитектура и модульная структура' "${REPO_ROOT}/README.md" "${REPO_ROOT}/README_RU.md"; then
+        log_test_fail "Tracked READMEs omit Architecture & Modular Layout section" "Found Architecture section heading in README.md or README_RU.md"
     else
-        log_test_pass "README.md VERSION tree comment omits hardcoded SemVer literal"
+        log_test_pass "Tracked READMEs omit Architecture & Modular Layout section"
     fi
-    if grep -Eq '\([0-9]+\.[0-9]+\.[0-9]+' <<< "${ru_line}"; then
-        log_test_fail "README_RU.md VERSION tree comment omits hardcoded SemVer literal" "Found hardcoded version in: ${ru_line}"
+    if grep -q 'docs/local/' "${REPO_ROOT}/README.md" "${REPO_ROOT}/README_RU.md"; then
+        log_test_fail "Tracked READMEs do not link to untracked docs/local/" "Found docs/local/ reference in README.md or README_RU.md"
     else
-        log_test_pass "README_RU.md VERSION tree comment omits hardcoded SemVer literal"
+        log_test_pass "Tracked READMEs do not link to untracked docs/local/"
     fi
 
     local rc=0

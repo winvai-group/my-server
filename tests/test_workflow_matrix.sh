@@ -59,10 +59,10 @@ import json
 import sys
 data = {
     "schema_version": 1,
-    "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],
+    "required_profiles": ["standalone-web", "colocated-containers", "vpn-gateway", "vpn-nftables"],
     "profiles": {
         "standalone-web": {"overrides": {"ENABLE_HOST_NGINX": "true", "ENABLE_IP_FORWARDING": "false"}},
-        "supabase-stack": {"overrides": {"ENABLE_HOST_NGINX": "false", "ENABLE_IP_FORWARDING": "true", "SSH_ALLOW_TCP_FORWARDING": "local"}},
+        "colocated-containers": {"overrides": {"ENABLE_HOST_NGINX": "false", "ENABLE_IP_FORWARDING": "true", "SSH_ALLOW_TCP_FORWARDING": "local"}},
         "vpn-gateway": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "ufw"}},
         "vpn-nftables": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "nftables-multiport"}},
     },
@@ -93,7 +93,7 @@ import sys
 
 out_path, tree_hash, now_utc, head_sha, prev_sha = sys.argv[1:6]
 targets = ["ubuntu-24.04", "ubuntu-26.04"]
-profiles = ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"]
+profiles = ["standalone-web", "colocated-containers", "vpn-gateway", "vpn-nftables"]
 data = {
     "schema_version": 2,
     "last_updated": now_utc,
@@ -146,7 +146,7 @@ PYEOF
     assert_equals "1" "${rc}" "Gatekeeper blocks when real_host_e2e has PENDING profile even if docker_smoke is 8/8 PASS"
 
     # Mark remaining profile PASS with matching hash, reboot+live=true, and verified runner attestor
-    update_os_profile_status "ubuntu-24.04" "standalone-web" "PASS" "${head_sha}" "Verified on clone-test-u2404ser64b" "real" "vmware-runner" "true" "true" "${tmp_manifest}" > /dev/null 2>&1
+    update_os_profile_status "ubuntu-24.04" "standalone-web" "PASS" "${head_sha}" "Verified on clone-test-ubuntu24" "real" "vmware-runner" "true" "true" "${tmp_manifest}" > /dev/null 2>&1
     rc=0
     verify_all_targets_passed "${head_sha}" "${tmp_manifest}" > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "Gatekeeper clears when both docker_smoke and real_host_e2e are 8/8 PASS for active tree hash"
@@ -266,20 +266,20 @@ test_vmware_safety_guards() {
     echo "=== Running VMware Golden-Template & Path Guard Tests ==="
 
     local rc=0
-    (assert_clone_vm_name "clone-test-u2404ser64b") > /dev/null 2>&1 || rc=$?
+    (assert_clone_vm_name "clone-test-ubuntu24") > /dev/null 2>&1 || rc=$?
     assert_equals "0" "${rc}" "assert_clone_vm_name permits clone-* VM names"
 
     rc=0
-    (assert_clone_vm_name "test-u2404ser64b") > /dev/null 2>&1 || rc=$?
+    (assert_clone_vm_name "test-ubuntu24") > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "assert_clone_vm_name blocks golden template test-* VM names"
 
     rc=0
-    (assert_clone_vm_name "dev-u2604ser64b") > /dev/null 2>&1 || rc=$?
+    (assert_clone_vm_name "dev-ubuntu26") > /dev/null 2>&1 || rc=$?
     assert_equals "1" "${rc}" "assert_clone_vm_name blocks golden template dev-* VM names"
 
     local vmx_path
-    vmx_path="$(build_vmx_win_path "C:\\Users\\demo\\Virtual Machines\\" "clone-test-u2404ser64b")"
-    assert_equals "C:\\Users\\demo\\Virtual Machines\\clone-test-u2404ser64b\\clone-test-u2404ser64b.vmx" "${vmx_path}" \
+    vmx_path="$(build_vmx_win_path "C:\\Users\\demo\\Virtual Machines\\" "clone-test-ubuntu24")"
+    assert_equals "C:\\Users\\demo\\Virtual Machines\\clone-test-ubuntu24\\clone-test-ubuntu24.vmx" "${vmx_path}" \
         "build_vmx_win_path normalizes trailing backslash and appends .vmx path"
 
     local tmp_dry_manifest
@@ -289,10 +289,10 @@ import json
 import sys
 json.dump({
     "schema_version": 1,
-    "required_profiles": ["standalone-web", "supabase-stack", "vpn-gateway", "vpn-nftables"],
+    "required_profiles": ["standalone-web", "colocated-containers", "vpn-gateway", "vpn-nftables"],
     "profiles": {
         "standalone-web": {"overrides": {"ENABLE_HOST_NGINX": "true"}},
-        "supabase-stack": {"overrides": {"ENABLE_HOST_NGINX": "false", "SSH_ALLOW_TCP_FORWARDING": "local"}},
+        "colocated-containers": {"overrides": {"ENABLE_HOST_NGINX": "false", "SSH_ALLOW_TCP_FORWARDING": "local"}},
         "vpn-gateway": {"overrides": {"ENABLE_IP_FORWARDING": "true"}},
         "vpn-nftables": {"overrides": {"ENABLE_IP_FORWARDING": "true", "FAIL2BAN_BANACTION": "nftables-multiport"}},
     },
@@ -303,18 +303,19 @@ PYEOF
     rc=0
     dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
-    assert_match "clone-test-u2404ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
-    assert_match "clone-test-u2604ser64b" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
+    assert_match "clone-ubuntu-24\.04" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
+    assert_match "clone-ubuntu-26\.04" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
 
     local dry_reboot_out=""
     local tmp_log_dir="${TMPDIR:-/tmp}/vmware-dry-logs-$$"
     rc=0
     dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --log-dir "${tmp_log_dir}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
-    assert_match "profile='supabase-stack'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile supabase-stack"
-    assert_match "Reboot 'clone-test-u2404ser64b'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
+    assert_match "deprecated; mapping to --profile colocated-containers" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated emits deprecation warning"
+    assert_match "profile='colocated-containers'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile colocated-containers"
+    assert_match "Reboot 'clone-ubuntu-24\.04'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes post-reboot verification step"
     assert_match "verify-live-server\.sh" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run includes --verify-live external probe step"
-    assert_match "Log output to '${tmp_log_dir}/ubuntu-24\.04-supabase-stack\.log'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run previews per-profile log file path"
+    assert_match "Log output to '${tmp_log_dir}/ubuntu-24\.04-colocated-containers\.log'" "${dry_reboot_out}" "run-vmware-matrix.sh --dry-run previews per-profile log file path"
     if [[ -d "${tmp_log_dir}" ]]; then
         log_test_fail "run-vmware-matrix.sh --dry-run does not create log directory" "Found unexpected ${tmp_log_dir}"
         rm -rf "${tmp_log_dir}"
@@ -351,7 +352,7 @@ PYEOF
         echo "192.0.2.55"
     }
     local resolved_stdout=""
-    resolved_stdout="$(vm_wait_ssh "/bin/true" "clone-test-u2404ser64b" "dummy.vmx" "192.0.2.55" "198.51.100.55" "22" "auto" "5" 2> /dev/null)"
+    resolved_stdout="$(vm_wait_ssh "/bin/true" "clone-test-ubuntu24" "dummy.vmx" "192.0.2.55" "198.51.100.55" "22" "auto" "5" 2> /dev/null)"
     assert_equals "192.0.2.55" "${resolved_stdout}" "vm_wait_ssh stdout emits strictly IPv4 without log lines"
 }
 

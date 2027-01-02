@@ -29,7 +29,7 @@ test_sync_docs_russian_localization() {
     assert_match "localized in README\.md and README_RU\.md" "${out}" \
         "sync-docs.sh --check confirms Russian localization"
 
-    # Negative test: verify README_RU.md Section 3 contains *(пусто)* and no *(empty)*
+    # Negative test: verify README_RU.md Section 2 contains *(пусто)* and no *(empty)*
     if grep -q '\*(empty)\*' "${REPO_ROOT}/README_RU.md"; then
         log_test_fail "README_RU.md has no untranslated *(empty)* markers" "Found *(empty)* in README_RU.md"
     else
@@ -101,7 +101,143 @@ PYEOF
         log_test_fail "sync-docs.sh --sync preserves literal \\1, escaped pipe, and newline escape" "Pattern not found in README_RU.md"
     fi
 
+    # Restore clean fixtures for README.md strict validation negative tests
+    cp "${ru_map}" "${sandbox}/.agents/knowledge/server-conf-descriptions-ru.json"
+    cp "${REPO_ROOT}/README.md" "${sandbox}/README.md"
+    cp "${REPO_ROOT}/README_RU.md" "${sandbox}/README_RU.md"
+    local bt
+    bt="$(printf '\x60')"
+
+    # Case D: tampered default value in README.md fails --check
+    sed "s/| ${bt}TARGET_SSH_PORT${bt} | ${bt}2222${bt} |/| ${bt}TARGET_SSH_PORT${bt} | ${bt}9999${bt} |/" "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md default value mismatches"
+    assert_match "README\.md Section 2 default for 'TARGET_SSH_PORT' mismatch" "${out}" \
+        "sync-docs.sh --check reports mismatched README.md default"
+
+    # Case E: tampered description in README.md fails --check
+    sed "s/| ${bt}TARGET_SSH_PORT${bt} | ${bt}2222${bt} | [^|]* |/| ${bt}TARGET_SSH_PORT${bt} | ${bt}2222${bt} | Tampered description |/" "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md description mismatches"
+    assert_match "README\.md Section 2 description for 'TARGET_SSH_PORT' mismatch" "${out}" \
+        "sync-docs.sh --check reports mismatched README.md description"
+
+    # Case F: Russian *(пусто)* marker inside README.md fails --check
+    sed 's/\*(empty)\*/\*(пусто)\*/' "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md contains *(пусто)*"
+    assert_match "Russian '\*\(пусто\)\*'" "${out}" \
+        "sync-docs.sh --check reports Russian empty marker in README.md"
+
+    # Case G: missing row in README.md table fails --check (even if variable name exists elsewhere)
+    grep -v "^| ${bt}ENABLE_HOST_NGINX${bt} |" "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md table drops a row"
+    assert_match "README\.md Section 2 table is missing row for 'ENABLE_HOST_NGINX'" "${out}" \
+        "sync-docs.sh --check reports missing README.md table row"
+
+    # Case H: extra/stale row in README.md table fails --check
+    awk -v bt="${bt}" '/<!-- END_SERVER_CONF_VARS -->/{print "| " bt "OBSOLETE_FAKE_VAR" bt " | " bt "1" bt " | Stale row |"} {print}' "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md table contains stale row"
+    assert_match "stale/undocumented row for 'OBSOLETE_FAKE_VAR'" "${out}" \
+        "sync-docs.sh --check reports extra stale row in README.md"
+
+    # Case I: duplicate row in README.md table fails --check
+    awk -v bt="${bt}" '/<!-- END_SERVER_CONF_VARS -->/{print "| " bt "TARGET_SSH_PORT" bt " | " bt "2222" bt " | Duplicate row |"} {print}' "${REPO_ROOT}/README.md" > "${sandbox}/README.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README.md table contains duplicate row"
+    assert_match "duplicate row for 'TARGET_SSH_PORT'" "${out}" \
+        "sync-docs.sh --check reports duplicate row in README.md"
+
+    # Case J: extra/stale row in README_RU.md table fails --check
+    cp "${REPO_ROOT}/README.md" "${sandbox}/README.md"
+    awk -v bt="${bt}" '/<!-- END_SERVER_CONF_VARS -->/{print "| " bt "OBSOLETE_FAKE_RU_VAR" bt " | " bt "1" bt " | Устаревшая строка |"} {print}' "${REPO_ROOT}/README_RU.md" > "${sandbox}/README_RU.md"
+    rc=0
+    out="$(SYNC_DOCS_REPO_ROOT="${sandbox}" "${sync_script}" --check 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "sync-docs.sh --check fails when README_RU.md table contains stale row"
+    assert_match "stale/undocumented row for 'OBSOLETE_FAKE_RU_VAR'" "${out}" \
+        "sync-docs.sh --check reports extra stale row in README_RU.md"
+
     cleanup_test_sandbox "${sandbox}"
+}
+
+test_audit_leakage_scanner() {
+    echo "=== Running audit-magic-numbers.sh Leakage Scanner Negative Tests ==="
+
+    local audit_script="${REPO_ROOT}/.agents/scripts/audit-magic-numbers.sh"
+    local sandbox
+    sandbox="$(create_test_sandbox)"
+    # shellcheck disable=SC2064
+    trap "cleanup_test_sandbox '${sandbox}'" EXIT
+
+    local synth_provider="Admin""VPS"
+    local synth_ws="On this ""workstation"
+    local synth_gh_profile="gh-profiles/""my-server"
+    local synth_legacy_profile="supabase""-stack"
+    local synth_rfc1918_ip="192.168"".1.10"
+    mkdir -p "${sandbox}/.agents/rules" "${sandbox}/docs"
+    printf 'Zero Magic Numbers via server.conf\n' > "${sandbox}/README.md"
+    printf 'Политика отсутствия магических чисел через server.conf\n' > "${sandbox}/README_RU.md"
+    printf "Set GH_CONFIG_DIR=\"\${HOME}/.config/gh-profiles/<repo>\" and SERVER_IP=203.0.113.10.\n" > "${sandbox}/.agents/rules/09-gh-cli-auth.md"
+    git -C "${sandbox}" init -b develop > /dev/null 2>&1
+    git -C "${sandbox}" add README.md README_RU.md .agents/rules/09-gh-cli-auth.md > /dev/null 2>&1
+
+    local out=""
+    local rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "0" "${rc}" "audit-magic-numbers.sh passes clean sandbox repo"
+
+    # Untracked file containing forbidden provider token must fail audit
+    printf 'Legacy provider note: %s\n' "${synth_provider}" > "${sandbox}/docs/untracked_note.md"
+    rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-magic-numbers.sh fails on untracked file containing forbidden provider token"
+    assert_match "leakage token" "${out}" "audit-magic-numbers.sh classifies forbidden provider token as leakage"
+    assert_match "untracked_note\.md" "${out}" "audit-magic-numbers.sh reports offending untracked file"
+
+    # Rule 09 leakage phrase must fail even inside .agents/rules/09-gh-cli-auth.md
+    rm -f "${sandbox}/docs/untracked_note.md"
+    printf 'Configured %s only.\n' "${synth_ws,,}" > "${sandbox}/.agents/rules/09-gh-cli-auth.md"
+    rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-magic-numbers.sh fails on Rule 09 workstation phrase inside Rule 09"
+    assert_match "leakage token" "${out}" "audit-magic-numbers.sh classifies Rule 09 phrase as leakage"
+    assert_match "09-gh-cli-auth\.md" "${out}" "audit-magic-numbers.sh reports offending Rule 09 file"
+
+    # Hardcoded gh profile name must fail audit
+    printf 'Use %s directly.\n' "${synth_gh_profile}" > "${sandbox}/.agents/rules/09-gh-cli-auth.md"
+    rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-magic-numbers.sh fails on hardcoded gh profile name"
+    assert_match "leakage token" "${out}" "audit-magic-numbers.sh classifies hardcoded gh profile name as leakage"
+    assert_match "09-gh-cli-auth\.md" "${out}" "audit-magic-numbers.sh reports offending gh profile name"
+
+    # RFC 1918 IP inside .agents/rules/ must fail audit (exemption dropped)
+    printf 'Example: SERVER_IP=%s\n' "${synth_rfc1918_ip}" > "${sandbox}/.agents/rules/09-gh-cli-auth.md"
+    rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-magic-numbers.sh fails on RFC 1918 IP inside .agents/rules/"
+    assert_match "Hardcoded IP literal" "${out}" "audit-magic-numbers.sh classifies RFC 1918 IP in rules as IP violation"
+    assert_match "09-gh-cli-auth\.md" "${out}" "audit-magic-numbers.sh reports offending RFC 1918 IP in rules"
+
+    # Legacy profile name must fail audit
+    printf "Set GH_CONFIG_DIR=\"\${HOME}/.config/gh-profiles/<repo>\" and SERVER_IP=203.0.113.10.\n" > "${sandbox}/.agents/rules/09-gh-cli-auth.md"
+    printf 'Legacy profile: %s\n' "${synth_legacy_profile}" > "${sandbox}/docs/legacy_profile.md"
+    rc=0
+    out="$(AUDIT_MAGIC_REPO_ROOT="${sandbox}" "${audit_script}" 2>&1)" || rc=$?
+    assert_equals "1" "${rc}" "audit-magic-numbers.sh fails on legacy profile token"
+    assert_match "leakage token" "${out}" "audit-magic-numbers.sh classifies legacy profile token as leakage"
+    assert_match "legacy_profile\.md" "${out}" "audit-magic-numbers.sh reports offending legacy profile file"
+
+    cleanup_test_sandbox "${sandbox}"
+    trap - EXIT
 }
 
 test_dev_workflow_cli_and_dry_run() {
@@ -517,6 +653,7 @@ test_resolve_gh_config_dir() {
 
 main() {
     test_sync_docs_russian_localization
+    test_audit_leakage_scanner
     test_dev_workflow_cli_and_dry_run
     test_release_and_hook_guards
     test_dual_branch_release_automation

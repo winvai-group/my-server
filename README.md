@@ -9,15 +9,14 @@ Production-grade, modular, and idempotent Bash automation suite for provisioning
 ## Table of Contents
 
 - [1. Operating System Compatibility & Test Matrix](#1-operating-system-compatibility--test-matrix)
-- [2. Architecture & Modular Layout](#2-architecture--modular-layout)
-- [3. Configuration Management & Zero Magic Numbers](#3-configuration-management--zero-magic-numbers)
-- [4. Quick Start, Practical `*.conf` Examples & Execution Scenarios](#4-quick-start-practical-conf-examples--execution-scenarios)
-- [5. CLI Options Reference](#5-cli-options-reference)
-- [6. Atomic Backup & Rollback Subsystem](#6-atomic-backup--rollback-subsystem)
-- [7. Automated Verification Suite (`lib/verify.sh`)](#7-automated-verification-suite-libverifysh)
-- [8. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)](#8-verified-test-matrix-ubuntu-2404--2604-lts-vmware--docker-targets)
-- [9. Continuous Integration, DevSecOps & Developer Experience](#9-continuous-integration-devsecops--developer-experience)
-- [10. Dual-Branch Strategy & Release Governance](#10-dual-branch-strategy--release-governance)
+- [2. Configuration Management & Zero Magic Numbers](#2-configuration-management--zero-magic-numbers)
+- [3. Quick Start, Practical `*.conf` Examples & Execution Scenarios](#3-quick-start-practical-conf-examples--execution-scenarios)
+- [4. CLI Options Reference](#4-cli-options-reference)
+- [5. Atomic Backup & Rollback Subsystem](#5-atomic-backup--rollback-subsystem)
+- [6. Automated Verification Suite (`lib/verify.sh`)](#6-automated-verification-suite-libverifysh)
+- [7. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)](#7-verified-test-matrix-ubuntu-2404--2604-lts-vmware--docker-targets)
+- [8. Continuous Integration, DevSecOps & Developer Experience](#8-continuous-integration-devsecops--developer-experience)
+- [9. Dual-Branch Strategy & Release Governance](#9-dual-branch-strategy--release-governance)
 
 ---
 
@@ -34,69 +33,7 @@ The project is engineered and validated **exclusively** for the following Ubuntu
 
 ---
 
-## 2. Architecture & Modular Layout
-
-```
-linux-hardening-setup/
-├── deploy.sh                         # Remote provisioning orchestrator (with auto repeat-run detection)
-├── setup.sh                          # Main orchestrator (for local server execution)
-├── Makefile                          # Unified DX & workflow automation targets
-├── VERSION                           # Single source of truth for active SemVer
-├── CHANGELOG.md                      # Keep a Changelog release history
-├── CONTRIBUTING.md                   # Contribution & dual-branch development guide
-├── SECURITY.md                       # Supported versions & vulnerability disclosure policy
-├── LICENSE                           # MIT License
-├── AGENTS.md                         # Master agent operational invariants
-├── GEMINI.md                         # Workspace invariant summary
-├── config/
-│   ├── server.conf.example           # Fully commented universal configuration template
-│   ├── vmware-lab.conf.example       # VMware Workstation sequential lab config template
-│   └── server.conf                   # Active server configuration (git-ignored)
-├── lib/
-│   ├── constants.sh                  # Named constants & protocols (Zero Magic Numbers)
-│   ├── common.sh                     # Shared helpers, atomic backup, rollback, config validator, apt lock wait
-│   ├── deploy_ssh.sh                 # SSH/SCP transport, host-key cleanup, SSH- banner/key probing
-│   ├── deploy_profile.sh             # Zero-edit repeat-run detection, candidate admin & sudo resolution
-│   ├── detect_os.sh                  # Ubuntu LTS OS detection & system checks
-│   ├── phase1_iam.sh                 # Phase 1: Base updates, auto-swap, cloud-init sync, IAM, SSH key, NTP, hostname
-│   ├── phase2_ssh.sh                 # Phase 2: OpenSSH hardening (00-hardening.conf), systemd socket migration
-│   ├── phase3_perimeter.sh           # Phase 3: Strict 3-port UFW firewall (80, 443, custom SSH), Fail2ban
-│   ├── phase4_kernel.sh              # Phase 4: Kernel sysctl parameters, BBR, anti-spoofing, rp_filter
-│   ├── phase5_doh_nginx.sh           # Phase 5: Outgoing DoH (dnscrypt-proxy), port 53 egress block
-│   ├── phase5_nginx.sh               # Phase 5 (Nginx): Reverse proxy hardening, systemd sandbox, HTTP/2 auto-detect
-│   ├── phase6_audit.sh               # Phase 6: auditd rules, journald limits, Lynis, Restic backup
-│   ├── verify.sh                     # Post-hardening compliance verification orchestrator (12 security domains)
-│   ├── verify_network.sh             # Verification domain checks: sockets, sshd -T, UFW/APT pin, DoH UDP/TCP, Fail2ban
-│   └── verify_system.sh              # Verification domain checks: sysctl/apport, MAC, Nginx, auditd, Restic, IAM, hosts, Lynis
-├── templates/
-│   ├── audit/                        # auditd rules templates
-│   ├── dnscrypt/                     # dnscrypt-proxy.toml template
-│   ├── fail2ban/                     # Fail2ban jail.local template
-│   ├── journald/                     # systemd-journald 99-limits.conf template
-│   ├── nginx/                        # Nginx hardening, HTTP/HTTPS vhosts, security headers, stream proxy templates
-│   ├── restic/                       # Restic backup script, systemd service, and timer templates
-│   └── sysctl/                       # Kernel 99-hardening.conf sysctl template
-├── tests/                            # Modular automated Bash unit & integration test suite
-│   ├── framework.sh                  # Shared assertion & test harness
-│   └── run_tests.sh                  # Master test suite runner (test_*.sh)
-├── docs/
-│   ├── COLOCATED_CONTAINERS.md       # Co-located Docker / Supabase Stack hosting profile guide
-│   ├── COLOCATED_CONTAINERS_RU.md    # Co-located container profile guide (Russian)
-│   └── adr/                          # Architecture Decision Records (0001, 0002)
-├── .agents/                          # Agent governance, hooks, skills, knowledge & automation
-│   ├── AGENTS.md                     # Agent directory specification
-│   ├── hooks.json                    # Lifecycle hook configuration (SessionStart, PreToolUse)
-│   ├── hooks/                        # Lifecycle & Git hooks (git-hooks/, install-git-hooks.sh, pre-tool-check.sh)
-│   ├── rules/                        # Enforced invariants (01..08)
-│   ├── skills/                       # Agent procedural runbooks
-│   ├── knowledge/                    # Ubuntu LTS quirks, os-matrix-state.json, server-conf-descriptions-ru.json
-│   └── scripts/                      # Automation scripts & helpers (lib/, dev-workflow.sh, run-cd-deploy.sh, etc.)
-└── .github/                          # CI/CD workflows (ci.yml, codeql.yml, release.yml, upstream-pins-check.yml), Dependabot, templates
-```
-
----
-
-## 3. Configuration Management & Zero Magic Numbers
+## 2. Configuration Management & Zero Magic Numbers
 
 <!-- BEGIN_SERVER_CONF_VARS -->
 
@@ -122,10 +59,10 @@ linux-hardening-setup/
 | `TARGET_ADMIN_SSH_PUBKEY` | *(empty)* | Ed25519 or RSA public key string to be authorized for TARGET_ADMIN_USER. Leave empty if using TARGET_ADMIN_SSH_PUBKEY_FILE instead. Example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@workstation" |
 | `TARGET_ADMIN_SSH_PUBKEY_FILE` | `${HOME}/.ssh/id_ed25519.pub` | Path to a public key file on the local deployment machine. Used if TARGET_ADMIN_SSH_PUBKEY is left blank. |
 | `TARGET_SSH_PORT` | `2222` | Hardened SSH listening port. MUST NOT be 22 (PORT_SSH_DEFAULT), 80, 443, or within ephemeral ranges (32768-60999). Recommended values: 2222, 5022, 52222 |
-| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes"). - "no" (default): strictly disables all TCP forwarding (standalone hardening). - "local": recommended for co-located Docker/Supabase stacks (e.g., Supabase Studio MCP under MCP_MODE="ssh-tunnel" bound to 127.0.0.1); permits client-initiated local loopback forwarding (ssh -L) while keeping GatewayPorts no and PermitTunnel no (blocking reverse/exposed ssh -R forwarding). - "yes": enables full TCP port forwarding (use only if explicitly required). |
+| `SSH_ALLOW_TCP_FORWARDING` | `no` | Allow SSH TCP port forwarding (AllowTcpForwarding: "no", "local", or "yes"). - "no" (default): strictly disables all TCP forwarding (standalone hardening). - "local": recommended for co-located containerized stacks (e.g., loopback-bound admin gateways using SSH tunneling on 127.0.0.1); permits client-initiated local loopback forwarding (ssh -L) while keeping GatewayPorts no and PermitTunnel no (blocking reverse/exposed ssh -R forwarding). - "yes": enables full TCP port forwarding (use only if explicitly required). |
 | `TARGET_HOSTNAME` | `server.hardened.local` | System FQDN hostname. Examples: "web01.example.com", "gateway.infra.internal" |
 | `TARGET_TIMEZONE` | `UTC` | System timezone configuration (UTC strictly recommended for log coherence). |
-| `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with host-neutral port-conflict protection if an external listener already owns those ports). - "false": recommended for co-located containerized edge proxies (e.g., Supabase Stack Nginx container); keeps host nginx.service stopped and disabled so ports 80/443 remain free while UFW still permits inbound 80/tcp and 443/tcp. |
+| `ENABLE_HOST_NGINX` | `true` | Enable host Nginx reverse proxy on ports 80/443: - "true" (default): install, harden, and run host nginx.service on ports 80/443 (with host-neutral port-conflict protection if an external listener already owns those ports). - "false": recommended for co-located containerized edge proxies (e.g., Docker Compose Nginx/Traefik/Caddy containers); keeps host nginx.service stopped and disabled so ports 80/443 remain free while UFW still permits inbound 80/tcp and 443/tcp. |
 | `PRIMARY_DOMAIN` | `server.hardened.local` | Primary domain name served by Nginx HTTPS. Example: "app.example.com" |
 | `ADDITIONAL_DOMAINS` | *(empty)* | Additional space-separated domains or subdomains (optional). Example: "api.example.com static.example.com" |
 | `SSL_CERT_PATH` | `/etc/ssl/certs/hardening-selfsigned.crt` | Path to TLS certificate served by Nginx HTTPS. Defaults to the bootstrap self-signed certificate generated only if absent. Custom paths are NEVER overwritten and must exist before Phase 5 runs. |
@@ -136,7 +73,7 @@ linux-hardening-setup/
 | `ACME_EMAIL` | *(empty)* | Contact email address for Let's Encrypt ACME registration (required only when ENABLE_ACME_CERTBOT="true"). |
 | `NGINX_BACKEND_HOST` | `127.0.0.1` | Internal backend host to which Nginx forwards reverse-proxied requests. MUST be loopback or internal interface. |
 | `NGINX_BACKEND_PORT` | `8080` | Internal backend listening TCP port. Example: 8080 (Node.js, Go, Python, or Docker backend) |
-| `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) in /etc/sysctl.d/99-zz-hardening.conf. Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, protected network gateways, and co-located Supabase containers). Load-order caveat: 99-zz-hardening.conf sorts after /etc/sysctl.d/99-supabase-stack.conf (and most 99-*.conf files); if set to "false", systemd-sysctl reloads or reboots will overwrite net.ipv4.ip_forward back to 0. |
+| `ENABLE_IP_FORWARDING` | `false` | Enable IP forwarding (net.ipv4.ip_forward) in /etc/sysctl.d/99-zz-hardening.conf. Values: "false" (strict standalone host), "true" (required for Docker bridge networking, DOCKER-USER isolation, protected network gateways, and co-located containerized stacks). Load-order caveat: 99-zz-hardening.conf sorts after third-party /etc/sysctl.d/99-*.conf drop-ins; if set to "false", systemd-sysctl reloads or reboots will overwrite net.ipv4.ip_forward back to 0. |
 | `RP_FILTER_MODE` | `auto` | Reverse Path Filtering mode: - "strict": CIS Benchmark default (rp_filter = 1). Best for single-WAN servers. - "loose": (rp_filter = 2). Required for multi-homed / VMware / asymmetric routing. - "auto": Detects multi-homed interfaces automatically and sets loose mode if needed. |
 | `ALLOW_CLOUD_DNS_IP` | *(empty)* | Optional Cloud Metadata / DNS IP to allow plaintext egress (if required by AWS/GCP). Example: "169.254.169.254" or "169.254.169.253" (leave empty for strict egress) |
 | `ALLOW_DNS_EGRESS_IPS` | *(empty)* | Optional space-separated IPv4/CIDR DNS egress allowlist in addition to ALLOW_CLOUD_DNS_IP. Example: "192.0.2.53 198.51.100.0/24" |
@@ -152,7 +89,7 @@ linux-hardening-setup/
 | `DOH_UPSTREAM_SERVERS` | `quad9-doh-ip4-filter-pri cloudflare` | Upstream DoH servers used by dnscrypt-proxy. Space-separated list of recognized server stamps (Quad9, Cloudflare, etc.). |
 | `DOH_BOOTSTRAP_RESOLVERS` | `9.9.9.9:53,1.1.1.1:53` | Static IP bootstrap resolvers used by dnscrypt-proxy to resolve initial DoH endpoints. Comma-separated list with port 53. |
 | `TEST_EXTERNAL_DNS_IP` | `8.8.8.8` | External DNS IP used by the post-hardening verification suite to verify WAN port 53 egress blocking. Must be an external IP outside of DOH_BOOTSTRAP_RESOLVERS and ALLOW_CLOUD_DNS_IP. |
-| `DOH_LISTEN_PORT` | `53` | Local DoH listener port on 127.0.0.1 (default: 5353 or 53). |
+| `DOH_LISTEN_PORT` | `53` | Local DoH listener port on 127.0.0.1 (default: 53; alternative: 5353). |
 | `JOURNALD_MAX_USE` | `500M` | Maximum disk usage capped for systemd-journald logs. Examples: "250M", "500M", "1G" |
 | `RESTIC_REPOSITORY` | `/var/lib/restic-repo` | Restic encrypted backup destination repository. Off-host S3 or SFTP storage is strongly recommended for true 3-2-1 resilience. Local repositories default outside /var/backups and are always auto-excluded from backups. Examples: "/var/lib/restic-repo", "s3:s3.amazonaws.com/my-backup-bucket", "sftp:backup@host:/srv/restic" |
 | `BACKUP_RETENTION_DAYS` | `30` | Retention duration for snapshots in days. |
@@ -169,9 +106,9 @@ All operational parameters are declared exclusively in `config/server.conf`. The
   - `TARGET_ADMIN_USER`: Dedicated non-root administrator account (default: `secadmin`). Created only when only root exists; otherwise the existing username is preserved, and administrative privilege settings (configurable sudo via `ALLOW_PASSWORDLESS_SUDO`, authorized SSH keys, AllowUsers) and root restrictions (`PermitRootLogin no`) are applied. Both remote deployment (`deploy.sh`) and local setup (`setup.sh`) strictly enforce this resolution.
   - `ALLOW_PASSWORDLESS_SUDO` & `TARGET_ADMIN_PASSWORD_HASH`: In `lib/phase1_iam.sh`, `ensure_sudo_anti_lockout()` intentionally aborts deployment if `ALLOW_PASSWORDLESS_SUDO="false"` while `TARGET_ADMIN_USER` is a newly created account with an empty `TARGET_ADMIN_PASSWORD_HASH` (locked/empty status `L`/`LK`/`NP`), preventing permanent `sudo` lockout once Phase 2 disables root login. For automated deployments and re-runs, either set `ALLOW_PASSWORDLESS_SUDO="true"` (with SSH key authentication only), provide a SHA-512/yescrypt hash in `TARGET_ADMIN_PASSWORD_HASH`, or reuse an existing sudo-enabled `INITIAL_USER` that already has a password.
   - `TARGET_SSH_PORT`: Hardened SSH listening port (e.g., 2222).
-  - `SSH_ALLOW_TCP_FORWARDING`: Rendered into `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` strict standalone default, `"local"` recommended for co-located Docker/Supabase stacks where admin gateways such as Supabase Studio MCP under `MCP_MODE="ssh-tunnel"` bind strictly to `127.0.0.1` — permits client `ssh -L` tunnels while keeping `GatewayPorts no` and `PermitTunnel no` to block reverse `ssh -R` forwarding — or `"yes"`).
-  - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy with host-neutral port-conflict protection, `"false"` leaves host `nginx.service` stopped and disabled so ports `80`/`443` remain free for containerized edge proxies such as Supabase Stack's Nginx container while UFW still permits inbound `80/tcp` and `443/tcp`).
-  - `ENABLE_IP_FORWARDING`: Written to `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` strict host default, `"true"` required for Docker bridge networking, `DOCKER-USER` perimeter isolation, and VPNs). Because `99-zz-hardening.conf` sorts lexicographically **after** `/etc/sysctl.d/99-supabase-stack.conf` and most third-party `99-*.conf` files, leaving it `"false"` overwrites `net.ipv4.ip_forward` back to `0` on `systemd-sysctl` reload or reboot.
+  - `SSH_ALLOW_TCP_FORWARDING`: Rendered into `/etc/ssh/sshd_config.d/00-hardening.conf` (`"no"` strict standalone default, `"local"` recommended for co-located containerized stacks where admin gateways bind strictly to `127.0.0.1` over SSH tunnels — permits client `ssh -L` tunnels while keeping `GatewayPorts no` and `PermitTunnel no` to block reverse `ssh -R` forwarding — or `"yes"`).
+  - `ENABLE_HOST_NGINX`: Toggle for host `nginx.service` (`"true"` default standalone web proxy with host-neutral port-conflict protection, `"false"` leaves host `nginx.service` stopped and disabled so ports `80`/`443` remain free for containerized edge proxies such as Nginx, Traefik, or Caddy while UFW still permits inbound `80/tcp` and `443/tcp`).
+  - `ENABLE_IP_FORWARDING`: Written to `/etc/sysctl.d/99-zz-hardening.conf` (`"false"` strict host default, `"true"` required for Docker bridge networking, `DOCKER-USER` perimeter isolation, and protected network gateways). Because `99-zz-hardening.conf` sorts lexicographically **after** third-party `/etc/sysctl.d/99-*.conf` drop-ins, leaving it `"false"` overwrites `net.ipv4.ip_forward` back to `0` on `systemd-sysctl` reload or reboot.
   - `PROTECT_UFW_APT_PIN`: Deploys `/etc/apt/preferences.d/99-hardening-firewall` (`Pin-Priority: -1` on `iptables-persistent`/`netfilter-persistent`) so `ufw` cannot be silently uninstalled by APT. Note: conflicts with packages that depend on `iptables-persistent`/`netfilter-persistent`; set `"false"` if you must install those packages.
   - **Protected Network Workload Boundary**: Protected network profiles prepare OS-level networking only (e.g., optional `ENABLE_IP_FORWARDING` and an example Nginx stream template). Application-layer tunneling services are not installed or managed by this repository.
   - `FAIL2BAN_BANACTION`: Fail2ban ban backend (`"ufw"` default, `"nftables-multiport"`, or `"iptables-multiport"`), verified active before rendering `jail.local`.
@@ -185,7 +122,7 @@ All operational parameters are declared exclusively in `config/server.conf`. The
 
 ---
 
-## 4. Quick Start, Practical `*.conf` Examples & Execution Scenarios
+## 3. Quick Start, Practical `*.conf` Examples & Execution Scenarios
 
 ### Step 1: Prepare Configuration
 Copy the universal template and customize parameters (strict `0600` permissions, git-ignored):
@@ -292,7 +229,7 @@ NGINX_BACKEND_PORT=8080
 ```
 - **Initial & repeat CD runs (same `.conf`)**: Zero interactive prompts. Initial run connects via key on port `22`; repeat CD runs automatically detect port `2222`, verify `sudo -n true` (`sudo_nopasswd`), and execute non-interactively.
 
-#### Scenario 3: Co-located Container / Docker / Supabase Stack Hosting Profile (`--colocated`)
+#### Scenario 3: Co-located Container / Docker Hosting Profile (`--profile colocated-containers`; `--colocated` deprecated)
 Full rationale, anti-lockout permutations, and verification commands are documented in [docs/COLOCATED_CONTAINERS.md](docs/COLOCATED_CONTAINERS.md) ([Русский](docs/COLOCATED_CONTAINERS_RU.md)).
 ```bash
 EXECUTION_MODE="remote"
@@ -314,18 +251,18 @@ TARGET_ADMIN_PASSWORD_HASH=""
 TARGET_ADMIN_SSH_PUBKEY=""
 TARGET_ADMIN_SSH_PUBKEY_FILE="${HOME}/.ssh/id_ed25519.pub"
 TARGET_SSH_PORT=2222
-SSH_ALLOW_TCP_FORWARDING="local"        # Permits ssh -L for 127.0.0.1 gateways (e.g. MCP_MODE="ssh-tunnel"); keeps GatewayPorts=no & PermitTunnel=no
+SSH_ALLOW_TCP_FORWARDING="local"        # Permits ssh -L for 127.0.0.1 gateways; keeps GatewayPorts=no & PermitTunnel=no
 TARGET_HOSTNAME="stack01.example.com"
 TARGET_TIMEZONE="UTC"
 
 ENABLE_HOST_NGINX="false"               # Keeps host nginx.service disabled so ports 80/443 stay free for container Nginx/Traefik; UFW allows 80/tcp & 443/tcp
-ENABLE_IP_FORWARDING="true"             # Keeps net.ipv4.ip_forward=1 in /etc/sysctl.d/99-zz-hardening.conf (sorts after 99-supabase-stack.conf)
+ENABLE_IP_FORWARDING="true"             # Keeps net.ipv4.ip_forward=1 in /etc/sysctl.d/99-zz-hardening.conf (sorts after 99-*.conf drop-ins)
 FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 ```
 - **Why these four settings matter together**:
-  - `SSH_ALLOW_TCP_FORWARDING="local"` lets operators tunnel (`ssh -L`) to loopback-only gateways such as Supabase Studio MCP (`MCP_MODE="ssh-tunnel"` on `127.0.0.1`) while preserving `GatewayPorts no` and `PermitTunnel no` in `/etc/ssh/sshd_config.d/00-hardening.conf`.
-  - `ENABLE_IP_FORWARDING="true"` ensures Docker bridge networking and `DOCKER-USER` perimeter isolation remain functional after `systemd-sysctl` reloads or reboots (`99-zz-hardening.conf` sorts **after** `/etc/sysctl.d/99-supabase-stack.conf` and would reset `ip_forward` to `0` if left `"false"`).
-  - `ENABLE_HOST_NGINX="false"` keeps ports `80`/`443` free for containerized edge proxies (such as Supabase Stack's Nginx container) with host-neutral port-conflict protection while UFW opens `80/tcp` and `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` disables unused host Nginx jails, and `lib/verify.sh` reports `0` failures.
+  - `SSH_ALLOW_TCP_FORWARDING="local"` lets operators tunnel (`ssh -L`) to loopback-only admin gateways bound to `127.0.0.1` while preserving `GatewayPorts no` and `PermitTunnel no` in `/etc/ssh/sshd_config.d/00-hardening.conf`.
+  - `ENABLE_IP_FORWARDING="true"` ensures Docker bridge networking and `DOCKER-USER` perimeter isolation remain functional after `systemd-sysctl` reloads or reboots (`99-zz-hardening.conf` sorts **after** third-party `/etc/sysctl.d/99-*.conf` drop-ins and would reset `ip_forward` to `0` if left `"false"`).
+  - `ENABLE_HOST_NGINX="false"` keeps ports `80`/`443` free for containerized edge proxies (such as Nginx, Traefik, or Caddy containers) with host-neutral port-conflict protection while UFW opens `80/tcp` and `443/tcp`, `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` disables unused host Nginx jails, and `lib/verify.sh` reports `0` failures.
   - `ALLOW_PASSWORDLESS_SUDO` / `TARGET_ADMIN_PASSWORD_HASH`: on fresh hosts where `TARGET_ADMIN_USER` is created with an empty password hash (`L`/`LK`/`NP`), `ensure_sudo_anti_lockout()` aborts if `ALLOW_PASSWORDLESS_SUDO="false"`. For unattended automation, either set `ALLOW_PASSWORDLESS_SUDO="true"` (with SSH key auth only), supply `TARGET_ADMIN_PASSWORD_HASH`, or reuse a password-bearing `INITIAL_USER`.
 
 ### Scenario A: Remote Deployment, Repeat CD & Live Verification (`deploy.sh`, `run-cd-deploy.sh`, `verify-live-server.sh`)
@@ -384,7 +321,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ---
 
-## 5. CLI Options Reference
+## 4. CLI Options Reference
 
 | Script | Option | Description |
 | :--- | :--- | :--- |
@@ -408,7 +345,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-20261202-120000.123
 
 ---
 
-## 6. Atomic Backup & Rollback Subsystem
+## 5. Atomic Backup & Rollback Subsystem
 
 Every modification to system files (`/etc/ssh/`, `/etc/nginx/`, `/etc/ufw/`, `/etc/fail2ban/`, `/etc/sysctl.d/`, `/etc/audit/`, `/etc/dnscrypt-proxy/`, `/etc/hosts`, `/etc/fstab`, etc.) automatically generates an atomic backup snapshot before changes occur.
 
@@ -429,7 +366,7 @@ sudo ./setup.sh --rollback /var/backups/hardening-YYYYMMDD-HHMMSS.NNN
 
 ---
 
-## 7. Automated Verification Suite (`lib/verify.sh`)
+## 6. Automated Verification Suite (`lib/verify.sh`)
 
 Post-hardening compliance is automatically validated across 12 critical security domains (`lib/verify.sh`, `lib/verify_network.sh`, `lib/verify_system.sh`) using strict `PASS` / `WARN` / `FAIL` statuses (returning `EXIT_ERR_SECURITY` whenever any mandatory check reports `FAIL`):
 1. **Listening Ports**: Confirms `PORT_SSH_DEFAULT` (22) is closed and only HTTP (80), HTTPS (443), and `TARGET_SSH_PORT` are active.
@@ -441,7 +378,7 @@ Post-hardening compliance is automatically validated across 12 critical security
 7. **Nginx Reverse Proxy**: Validates `nginx -t`, worker sandboxing, Host-header protection, and modern ECDHE TLS (or verifies `nginx.service` remains disabled when `ENABLE_HOST_NGINX="false"`, reporting `WARN` on host-Nginx checks so container-proxy hosts pass with 0 failures).
 8. **Fail2ban**: Validates `fail2ban.service`, `sshd` jail, active `banaction` backend consistency (`ufw` / `nftables-multiport` / `iptables-multiport`), recent logs/journal clean of action execution errors, and conditional Nginx jail state matching `ENABLE_HOST_NGINX` / `FAIL2BAN_ENABLE_NGINX_JAILS`.
 9. **Audit Subsystem**: Validates `auditctl` rules for identity and configuration tracking.
-10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts).
+10. **Backup & Restic Readiness**: Confirms snapshot `manifest.log` integrity and Restic credentials/timer readiness (defers timer with clear setup guidance if `/etc/restic/password` is unconfigured; supports `RESTIC_FAILURE_WEBHOOK_URL` alerts configured in `/etc/restic/restic.env` — not `config/server.conf` — validated as an `https://` URL with no whitespace).
 11. **Identity, Access Management (IAM) & Hostname**: Validates administrator account existence, group membership, sudoers drop-in (`ALLOW_PASSWORDLESS_SUDO`), authorized SSH keys, root baseline security (`umask 027`), `hostname -f == TARGET_HOSTNAME` with no concatenated IP tokens, and clean `127.0.1.1` `/etc/hosts` mapping.
 12. **Lynis Compliance Audit**: Automated quick security assessment using secure `mktemp` temporary files.
 
@@ -449,20 +386,20 @@ For operator-side external verification safe against Fail2ban lockouts, run `mak
 
 ---
 
-## 8. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)
+## 7. Verified Test Matrix (Ubuntu 24.04 & 26.04 LTS VMware & Docker Targets)
 
 | Target ID | VMware Clone Node | Target OS | SSH Mechanism | Firewall & MAC | Verification Scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ubuntu-24.04` | `clone-test-u2404ser64b` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone & `--colocated`) |
-| `ubuntu-26.04` | `clone-test-u2604ser64b` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (standalone & `--colocated`) |
-| **CD Target** | Any `*.conf` server (VPS / bare-metal / VM) or `clone-dev-u2604ser64b` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
+| `ubuntu-24.04` | `clone-ubuntu-24.04` | Ubuntu 24.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (all 4 profiles) |
+| `ubuntu-26.04` | `clone-ubuntu-26.04` | Ubuntu 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Docker CI + VMware E2E (all 4 profiles) |
+| **CD Target** | Any `*.conf` server (VPS / bare-metal / VM) or `clone-cd-ubuntu-26.04` | Ubuntu 24.04 / 26.04 LTS | `ssh.service` (socket) | UFW + AppArmor | Post-release Content Delivery (`.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>`) |
 
 > [!NOTE]
 > Local VMware connection parameters and clone credentials live strictly in git-ignored `config/vmware-lab.conf` (copy from `config/vmware-lab.conf.example`). `.agents/scripts/run-vmware-matrix.sh` runs strictly one clean `clone-*` VM at a time and blocks any operation against `test-*` golden templates. For server-agnostic Continuous Delivery to any VPS, bare-metal host, cloud VM, or local VM, use `.agents/scripts/run-cd-deploy.sh --config <path/to/server.conf>` (`make cd CD_CONFIG=<path/to/server.conf>`).
 
 ---
 
-## 9. Continuous Integration, DevSecOps & Developer Experience
+## 8. Continuous Integration, DevSecOps & Developer Experience
 
 The repository enforces a fail-fast staged CI/CD pipeline (`.github/workflows/ci.yml`), supply-chain release integrity (`.github/workflows/release.yml`), and weekly upstream pin/advisory monitoring (`.github/workflows/upstream-pins-check.yml`):
 
@@ -493,12 +430,12 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | 7 | `kcov` | Bash line coverage reporting | `sudo apt-get install -y --no-install-recommends kcov` (or pinned `kcov/kcov` container via `.agents/scripts/run-coverage.sh`) | `kcov --version` |
 | 8 | `trivy` | SBOM vulnerability & secondary secret scanning | Official Aqua Security signed APT repository or SHA-256-verified release tarball into `${HOME}/.local/bin` | `trivy --version` |
 | 9 | `docker` | Tier-1 `ubuntu:24.04` / `26.04` smoke & unit matrix | Official Docker Engine signed APT repository (add operator to `docker` group) | `docker --version && docker info` |
-| 10 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server" gh auth status` |
+| 10 | `gh` | GitHub CLI (PRs, bootstrap, read-only audits) | Official GitHub CLI signed APT repository; optionally isolate auth per Rule 09 (`GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"`) | `gh --version && GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>" gh auth status` |
 
 - **Non-Ubuntu workstations:**
   - **macOS:** Homebrew (`brew install shellcheck shfmt actionlint yamllint gitleaks trivy gh`), Docker Desktop or OrbStack, and `kcov` via Homebrew or the pinned Docker fallback.
   - **WSL2:** Follow the Ubuntu 24.04/26.04 steps inside the WSL2 distro and enable Docker Desktop WSL2 integration (or native Docker Engine inside WSL2).
-- **Rule 09 (`gh` isolation):** Non-interactive shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set). Never log into global `~/.config/gh` and never inspect/print `hosts.yml` or `gh auth token`.
+- **Rule 09 (`gh` isolation):** When using isolated per-repository profiles, non-interactive shells should set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set); `.agents/scripts/` resolve it dynamically via `resolve_gh_config_dir`. Never inspect/print `hosts.yml` or `gh auth token`.
 - **Preflight check:** Run `make doctor` (or `.agents/scripts/dev-workflow.sh doctor`) before opening PRs.
 
 ### Local Developer Experience & Automated Workflow (`Makefile` & `dev-workflow.sh`)
@@ -511,13 +448,19 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 | `make worktree-prune` | `.agents/scripts/worktree-cleanup.sh --prune [--fetch] [--dry-run]` — safely removes merged clean worktrees and deletes local feature branches. |
 | `make release-pr BUMP=<type>` | `.agents/scripts/dev-workflow.sh release-pr --bump <patch\|minor\|major> [--snapshot-revert] [--reuse-valid-matrix] [--dry-run]` — runs `check`, Docker + VMware matrix (or reuses valid signed `8/8` state), verifies `os-matrix-state.json.asc` (exits `2` with signing command if missing/stale), creates `chore/release-v<NEW_VER>` from `origin/develop`, commits `os-matrix-state.json` + `.asc` + SemVer bump, and opens PR `chore/release-v<NEW_VER> -> develop`. |
 | `make promote-main` | `.agents/scripts/dev-workflow.sh promote-main [--dry-run]` — validates clean `develop`, `VERSION`, `CHANGELOG.md`, and `gatekeeper-main.sh --branch main --commit HEAD` (no VM/Docker rebuilds), and opens/updates Release PR `develop -> main` (stops for human Merge Commit). |
-| `.agents/scripts/run-docker-matrix.sh` | `[--target ubuntu-24.04\|ubuntu-26.04\|all] [--profiles all\|id1,id2] [--profiles-manifest <path>] [--record\|--no-record] [--dry-run]` — runs Ubuntu 24.04 & 26.04 × 4-profile container smoke & unit tests. |
-| `.agents/scripts/run-os-matrix.sh` | `[-t <os_id>] [-p <id>] [-r FAIL\|PENDING] [--tier docker\|real] [--list] [--dry-run]` — manual `FAIL`/`PENDING` status recorder for schema v2 (`PASS` is strictly forbidden; runner-only). |
-| `.agents/scripts/run-vmware-matrix.sh` | `[--reclone\|--snapshot-revert\|--no-reset] [--target <os\|all>] [--profiles all\|id1,id2] [--profile <id>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--log-dir <dir>] [--colocated] [--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (2 OS × 4 profiles = 8 runs, clean-baseline revert before each profile, reboot & live probes enabled by default, per-profile `0600` logs + `summary.log` in git-ignored `logs/vmware-matrix/<utc-ts>/`, `remote_exit` preserved by `deploy.sh`) or CD deployment. |
+| `make matrix-profiles` | Strictly validates `.agents/knowledge/matrix-profiles.json` (fail-closed). |
+| `make coverage` | Runs `.agents/scripts/run-coverage.sh` to generate `kcov` line coverage under `coverage/`. |
+| `make gatekeeper` | Displays the Ubuntu 24.04 & 26.04 dual-tier Main Branch Gatekeeper summary (`gatekeeper-main.sh --summary`). |
+| `make cd-dry-run CD_CONFIG=<path>` | Previews server-agnostic CD deployment without modifying remote hosts. |
+| `make trivy` | Runs the Trivy CycloneDX SBOM vulnerability scan + secondary secret scan (fail-closed). |
+| `.agents/scripts/run-docker-matrix.sh` | `[-t\|--target ubuntu-24.04\|ubuntu-26.04\|all] [-p\|--profiles all\|id1,id2] [--profile <id>] [--profiles-manifest <path>] [--record\|--no-record] [-n\|--dry-run]` — runs Ubuntu 24.04 & 26.04 × 4-profile container smoke & unit tests. |
+| `.agents/scripts/run-os-matrix.sh` | `[-t\|--target <os_id>] [-p\|--profile <id>] [-r\|--record FAIL\|PENDING] [--tier docker\|real] [-d\|--details <text>] [-l\|--list] [-n\|--dry-run]` — manual `FAIL`/`PENDING` status recorder for schema v2 (`PASS` is strictly forbidden; runner-only). |
+| `.agents/scripts/run-vmware-matrix.sh` | `[-c\|--config <path>] [--reclone\|--snapshot-revert\|--no-reset] [-t\|--target <os\|all>] [-p\|--profiles all\|id1,id2] [--profile <id>] [--profiles-manifest <path>] [--export-profiles] [--cd] [--verify-only] [--verify-reboot\|--no-verify-reboot] [--verify-live\|--no-verify-live] [--no-record] [--log-dir <dir>] [--colocated (deprecated)] [-n\|--dry-run]` — sequential 1-VM-at-a-time VMware E2E matrix (2 OS × 4 profiles = 8 runs; `--snapshot-revert` is the default reset mode, reboot & live probes enabled by default, per-profile `0600` logs + `summary.log` in git-ignored `logs/vmware-matrix/<utc-ts>/`, `remote_exit` preserved by `deploy.sh`) or CD deployment. |
 | `.agents/scripts/generate-profile-confs.sh` | `[--config <vmware-lab.conf>] [--output-dir <dir>] [--target <os\|all>] [--profiles all\|id1,id2] [--force] [--dry-run]` (or `make export-profiles`) — exports git-ignored `0600` local `config/profiles/*.conf` files from `.agents/knowledge/matrix-profiles.json`. |
 | `.agents/scripts/verify-live-server.sh` | `--config <path> [--dry-run]` (or `make verify-live CD_CONFIG=<path>`) — non-destructive external SSH/forwarding probes + on-host `deploy.sh --verify`. |
 | `.agents/scripts/gatekeeper-main.sh` | `[--branch main] [--commit <sha>] [--repo-root <dir>] [--profiles-manifest <path>] [--summary]` — enforces schema v2 (`8/8 docker_smoke` + `8/8 real_host_e2e` with `verify_reboot=true` & `verify_live=true`) plus detached GPG attestation signature (`os-matrix-state.json.asc`) for active `code_tree_hash`. |
-| `.agents/scripts/sign-matrix-state.sh` | `--signing-key <MATRIX_SUB_FPR!> [--commit <sha>]` — operator-only utility (blocked in CI/GitHub Actions) creating `.agents/knowledge/os-matrix-state.json.asc` after fail-closed `8/8` verification. |
+| `.agents/scripts/sign-matrix-state.sh` | `--signing-key <MATRIX_SUB_FPR!> [--commit <sha>] [--state <path>] [--output <path>] [--profiles-manifest <path>]` — operator-only utility (blocked in CI/GitHub Actions) creating `.agents/knowledge/os-matrix-state.json.asc` after fail-closed `8/8` verification. |
+| `governance/apply-governance.sh` | `[--apply] [--mode solo\|team] [--prune-env-policies] [--remove-classic-protection] [--owner OWNER] [--repo REPO]` (or `make github-bootstrap`) — previews/applies declarative GitHub Rulesets, `release` Environment, and repository security controls. |
 | `.agents/scripts/audit-inline-python.sh` | `[--path <dir>] [--include-untracked]` (or `make lint-python`) — extracts inline `python3` heredoc and `-c` blocks and enforces `ast.parse` + `ruff check` (`E,F,B,S`). |
 | `.agents/scripts/check-upstream-pins.sh` | `[--format text\|markdown] [--strict]` (or `make check-pins`) — audits non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `ZIZMOR_*`, `DNSCRYPT_*`, published security advisories, container `@sha256:` digests). |
 | `.agents/scripts/release-version.sh` | `[--bump <patch\|minor\|major>] [--set <X.Y.Z>] [--print-next <patch\|minor\|major>] [--tag] [--current]` — bumps `VERSION` & Conventional Commits `CHANGELOG.md` (highest SemVer tag baseline) on `chore/release-v*`/`develop`; tags on `main`. |
@@ -530,7 +473,7 @@ All **10** tools below are mandatory for running `make doctor` and `make check` 
 
 ---
 
-## 10. Dual-Branch Strategy & Release Governance
+## 9. Dual-Branch Strategy & Release Governance
 
 ```mermaid
 flowchart TD
@@ -558,7 +501,7 @@ flowchart TD
 ### Branching Architecture
 - **`develop` Branch (Integration Line)**: Continuous integration for agent worktree tasks. Ephemeral worktree branches start from `origin/develop`, pass CI, merge via **Squash & Merge**, and are deleted automatically.
 - **`main` Branch (Production Line)**: Canonical, immutable source of truth. Direct commits and force-pushes are strictly prohibited. Promotions enter via **Merge Commit** PR from `develop` and require `8/8 docker_smoke` + `8/8 real_host_e2e` PASS (2 OS × 4 profiles, reboot + live) plus verified GPG matrix attestation via `.agents/scripts/gatekeeper-main.sh`.
-- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, `release` Environment with a **15-minute `wait_timer`** cancellation window before artifact publication, and ready-to-enable `--mode team` ruleset profiles (`ruleset-*.team.json`). Non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `DNSCRYPT_*`, and container `@sha256:` digests) are monitored weekly by `.github/workflows/upstream-pins-check.yml`.
+- **Branch Protection Governance (`governance/apply-governance.sh` & `governance/*.json`)**: Enforces declarative GitHub Repository Rulesets (`protect-main`, `protect-develop`, `protect-release-tags`) with `bypass_actors: []`, `required_signatures`, strict status checks (including `Dependency Review` and `CodeQL (actions)`), merge-method restrictions (`squash` for `develop`, `merge` for `main`), `immutable-releases`, `release` Environment with a **15-minute `wait_timer`** cancellation window before artifact publication, and ready-to-enable `--mode team` ruleset profiles (`ruleset-*.team.json`). Non-Dependabot pins (`ACTIONLINT_*`, `RUFF_*`, `ZIZMOR_*`, `DNSCRYPT_*`, and container `@sha256:` digests) are monitored weekly by `.github/workflows/upstream-pins-check.yml`.
 
 ### Semantic Versioning & GitHub Releases
 - Adheres strictly to **SemVer 2.0.0** (`vMAJOR.MINOR.PATCH`).

@@ -44,7 +44,7 @@ All agents, scripts, and workflows MUST adhere to the following mandatory invari
 - Rule definition: [.agents/rules/08-dual-branch-workflow.md](.agents/rules/08-dual-branch-workflow.md).
 
 ## 8. Isolated GitHub CLI (`gh`) Authentication Profiles
-- Non-interactive agent shells must set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/my-server"` (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set); `.agents/scripts/` resolve it dynamically via `resolve_gh_config_dir`.
+- Non-interactive agent shells should set `GH_CONFIG_DIR="${HOME}/.config/gh-profiles/<repo>"` when using optional isolated per-repository profiles (unless `GH_CONFIG_DIR` or `GH_TOKEN` is already set); `.agents/scripts/` resolve it dynamically via `resolve_gh_config_dir`.
 - Never log into global `~/.config/gh`, never inspect/print `hosts.yml` or `gh auth token`, and never hardcode `/home/<user>` paths.
 - Rule definition: [.agents/rules/09-gh-cli-auth.md](.agents/rules/09-gh-cli-auth.md).
 
@@ -68,4 +68,4 @@ All three GitHub Rulesets (`protect-develop`, `protect-main`, `protect-release-t
 | Publish GitHub Release | GitHub Actions (`release.yml`) | Automatic after `15-min wait_timer` (`environment: release`) | `immutable-releases` + SLSA/SBOM attestations |
 | CD deploy | Human (or Agent on explicit request) | `make cd CD_CONFIG=<path>` + `make verify-live CD_CONFIG=<path>` | Requires private git-ignored `*.conf` |
 
-Additional `pre-tool-check.sh` restrictions: no `eval`, `bash -c`/`sh -c`, `--no-verify`, `--skip-gatekeeper`, reading `config/*.conf` or `hosts.yml`, or editing `.agents/knowledge/os-matrix-state.json*`, `matrix-profiles.json`, `matrix-attestor-pubkey.asc`, `.agents/hooks/`, or `.agents/rules/` without explicit human policy approval.
+Additional `pre-tool-check.sh` restrictions: no `eval`, `bash -c`/`sh -c`, `--no-verify`, `--skip-gatekeeper`, `ALLOW_MAIN_COMMIT=`, `RELEASE_ALLOW_NON_MAIN_TAG=`, `gh auth token`, deleting `os-matrix-state.json*`/`matrix-attestor-pubkey.asc`, deleting protected branches (`main`/`develop`), reading `config/*.conf`, `hosts.yml`, `*.pem`, `*.key`, `id_ed25519`, `id_rsa`, `id_ecdsa`, or `id_dsa`, or editing `.agents/knowledge/os-matrix-state.json*`, `matrix-profiles.json`, `matrix-attestor-pubkey.asc`, `.agents/hooks/`, or `.agents/rules/` without explicit human policy approval.

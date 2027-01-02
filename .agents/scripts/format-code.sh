@@ -56,7 +56,7 @@ elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
     SHFMT_CMD=(docker run --rm -v "${REPO_ROOT}:/work" -w /work "mvdan/shfmt:v3.14.1@sha256:8c06884a35683d8763fba6c0d9484d11a61a96da65f8d497d6f625825a6043f2")
 else
     log_error "Neither 'shfmt' binary nor running Docker daemon was detected (fail-closed)."
-    log_error "Install shfmt (see README.md Section 9 / CONTRIBUTING.md) or start Docker to enforce formatting."
+    log_error "Install shfmt (see README.md Section 8 / CONTRIBUTING.md) or start Docker to enforce formatting."
     exit "${EXIT_CODE_ERROR}"
 fi
 

@@ -148,13 +148,14 @@ def build_table(params, lang, ru_map):
         rows.append(f"| {bt}{name}{bt} | {val_disp} | {desc_clean} |")
     return "\n".join(rows)
 
-def extract_section3_block(text):
+def extract_server_conf_block(text):
     pattern = rf"{re.escape(START_MARKER)}(.*?){re.escape(END_MARKER)}"
     m = re.search(pattern, text, re.DOTALL)
     return m.group(1) if m else ""
 
 def parse_table_rows(block):
     rows = {}
+    duplicates = []
     for line in block.splitlines():
         s = line.strip()
         if not s.startswith("|"):
@@ -167,8 +168,10 @@ def parse_table_rows(block):
             pname = parts[0].strip().strip(chr(96))
             pdefault = parts[1].strip()
             pdesc = parts[2].strip()
+            if pname in rows:
+                duplicates.append(pname)
             rows[pname] = (pdefault, pdesc)
-    return rows
+    return rows, duplicates
 
 params = parse_params(conf_example)
 var_names = [p[0] for p in params]
@@ -196,7 +199,7 @@ if mode == "sync":
         if re.search(pattern, content, re.DOTALL):
             new_content = re.sub(pattern, lambda _m, rep=replacement: rep, content, flags=re.DOTALL)
         else:
-            sec_pattern = r"(## 3\..*?\n\n)"
+            sec_pattern = r"(## 2\..*?\n\n)"
             new_content = re.sub(sec_pattern, lambda m, rep=replacement: f"{m.group(1)}{rep}\n\n", content, count=1)
         with open(doc_path, "w", encoding="utf-8") as f:
             f.write(new_content)
@@ -236,34 +239,76 @@ else:
             print(f"[WARN] Translation for '{v}' in {ru_map_file} contains no Cyrillic characters")
             violations += 1
 
-# Validate Section 3 table in README_RU.md
-ru_block = extract_section3_block(text_ru)
+bt = chr(96)
+
+# Validate Section 2 table in README.md
+en_block = extract_server_conf_block(text_en)
+if not en_block:
+    print("[WARN] README.md is missing BEGIN_SERVER_CONF_VARS / END_SERVER_CONF_VARS markers")
+    violations += 1
+else:
+    if "*(пусто)*" in en_block:
+        print("[WARN] README.md Section 2 contains Russian '*(пусто)*' marker(s); expected '*(empty)*'")
+        violations += 1
+    en_rows, en_dupes = parse_table_rows(en_block)
+    for dup in en_dupes:
+        print(f"[WARN] README.md Section 2 table contains duplicate row for '{dup}'")
+        violations += 1
+    en_extra = sorted(set(en_rows) - set(var_names))
+    for extra in en_extra:
+        print(f"[WARN] README.md Section 2 table contains stale/undocumented row for '{extra}'")
+        violations += 1
+    expected_defaults_en = {
+        name: (f"{bt}{val}{bt}" if val else "*(empty)*") for name, val, _desc in params
+    }
+    for v in var_names:
+        if v not in en_rows:
+            print(f"[WARN] README.md Section 2 table is missing row for '{v}'")
+            violations += 1
+            continue
+        default_col, desc_col = en_rows[v]
+        if default_col != expected_defaults_en[v]:
+            print(f"[WARN] README.md Section 2 default for '{v}' mismatch: expected {expected_defaults_en[v]}, got {default_col}")
+            violations += 1
+        expected_en_desc = en_desc_map.get(v, "")
+        if desc_col != expected_en_desc:
+            print(f"[WARN] README.md Section 2 description for '{v}' mismatch with config/server.conf.example")
+            violations += 1
+
+# Validate Section 2 table in README_RU.md
+ru_block = extract_server_conf_block(text_ru)
 if not ru_block:
     print("[WARN] README_RU.md is missing BEGIN_SERVER_CONF_VARS / END_SERVER_CONF_VARS markers")
     violations += 1
 else:
     if "*(empty)*" in ru_block:
-        print("[WARN] README_RU.md Section 3 still contains untranslated '*(empty)*' marker(s); expected '*(пусто)*'")
+        print("[WARN] README_RU.md Section 2 still contains untranslated '*(empty)*' marker(s); expected '*(пусто)*'")
         violations += 1
-    ru_rows = parse_table_rows(ru_block)
-    bt = chr(96)
+    ru_rows, ru_dupes = parse_table_rows(ru_block)
+    for dup in ru_dupes:
+        print(f"[WARN] README_RU.md Section 2 table contains duplicate row for '{dup}'")
+        violations += 1
+    ru_extra = sorted(set(ru_rows) - set(var_names))
+    for extra in ru_extra:
+        print(f"[WARN] README_RU.md Section 2 table contains stale/undocumented row for '{extra}'")
+        violations += 1
     expected_defaults_ru = {
         name: (f"{bt}{val}{bt}" if val else "*(пусто)*") for name, val, _desc in params
     }
     for v in var_names:
         if v not in ru_rows:
-            print(f"[WARN] README_RU.md Section 3 table is missing row for '{v}'")
+            print(f"[WARN] README_RU.md Section 2 table is missing row for '{v}'")
             violations += 1
             continue
         default_col, desc_col = ru_rows[v]
         if default_col != expected_defaults_ru[v]:
-            print(f"[WARN] README_RU.md Section 3 default for '{v}' mismatch: expected {expected_defaults_ru[v]}, got {default_col}")
+            print(f"[WARN] README_RU.md Section 2 default for '{v}' mismatch: expected {expected_defaults_ru[v]}, got {default_col}")
             violations += 1
         if not desc_col or not CYRILLIC_RE.search(desc_col):
-            print(f"[WARN] README_RU.md Section 3 description for '{v}' is untranslated or missing Cyrillic")
+            print(f"[WARN] README_RU.md Section 2 description for '{v}' is untranslated or missing Cyrillic")
             violations += 1
         elif desc_col == en_desc_map.get(v, ""):
-            print(f"[WARN] README_RU.md Section 3 description for '{v}' matches raw English description")
+            print(f"[WARN] README_RU.md Section 2 description for '{v}' matches raw English description")
             violations += 1
 
 if violations > 0:

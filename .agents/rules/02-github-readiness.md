@@ -7,7 +7,7 @@ To maintain production-grade open source quality (aligned with `.agents/scripts/
 - GitHub security, governance & automation: `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/release-gpg-pubkey.asc`, `.github/matrix-attestor-pubkey.asc`, `governance/apply-governance.sh`, `governance/ruleset-{main,develop,tags}.json`, `governance/environment-release.json`, `governance/deployment-policy-release-tags.json`, `docs/adr/README.md`.
 - Standard GitHub issue templates in `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`).
 - Pull request template in `.github/PULL_REQUEST_TEMPLATE.md`.
-- Open source license (`LICENSE`), security vulnerability policy (`SECURITY.md`), contribution guidelines (`CONTRIBUTING.md`), versioning files (`VERSION`, `CHANGELOG.md`).
+- Open source license (`LICENSE`), code of conduct (`CODE_OF_CONDUCT.md`), security vulnerability policy (`SECURITY.md`), contribution guidelines (`CONTRIBUTING.md`), versioning files (`VERSION`, `CHANGELOG.md`).
 - Format & linting standards: `.editorconfig`, `.gitattributes`, `.gitleaks.toml`, `.yamllint.yml`, `.pre-commit-config.yaml`.
 
 ## 2. Secrets & Git Hygiene

@@ -19,8 +19,8 @@ Provide a concise explanation of the changes introduced in this pull request and
 - [ ] **Ubuntu 24.04 & 26.04 Docker Smoke & Unit Gate** (automated in GitHub Actions `CI Quality Gate`).
 
 ## Release Promotion Checklist (`-> main` only)
-- [ ] **VMware Sequential E2E Verified** (clean `clone-test-*` VMs, 1 VM at a time, `deploy.sh` + `--verify`):
-  - [ ] `ubuntu-24.04` (`clone-test-u2404ser64b`)
-  - [ ] `ubuntu-26.04` (`clone-test-u2604ser64b`)
+- [ ] **VMware Sequential E2E Verified** (clean `clone-*` VMs, 1 VM at a time, `deploy.sh` + `--verify`):
+  - [ ] `ubuntu-24.04` (`clone-ubuntu-24.04`)
+  - [ ] `ubuntu-26.04` (`clone-ubuntu-26.04`)
 - [ ] **Release Metadata**: `VERSION` and `CHANGELOG.md` updated via `.agents/scripts/release-version.sh`.
 - [ ] **Gatekeeper Clearance**: `.agents/scripts/gatekeeper-main.sh --branch main` returns PASS (`8/8 docker_smoke` + `8/8 real_host_e2e`, 2 OS × 4 profiles, reboot + live, for active `code_tree_hash`).

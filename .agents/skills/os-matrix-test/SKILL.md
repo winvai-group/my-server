@@ -10,12 +10,12 @@ description: >-
 # Ubuntu LTS Multi-Profile Matrix Testing & Verification (`2 × 4 = 8`)
 
 ## Canonical Ubuntu LTS Targets (1:1 Docker ↔ VMware)
-1. `ubuntu-24.04` (Ubuntu 24.04 LTS — `clone-test-u2404ser64b`)
-2. `ubuntu-26.04` (Ubuntu 26.04 LTS — `clone-test-u2604ser64b`)
+1. `ubuntu-24.04` (Ubuntu 24.04 LTS — `clone-ubuntu-24.04`)
+2. `ubuntu-26.04` (Ubuntu 26.04 LTS — `clone-ubuntu-26.04`)
 
 ## Required Profiles (`.agents/knowledge/matrix-profiles.json`)
 1. `standalone-web`
-2. `supabase-stack`
+2. `colocated-containers`
 3. `vpn-gateway`
 4. `vpn-nftables`
 

@@ -33,17 +33,17 @@ syntax: ## Validate Bash syntax (bash -n) across all scripts
 	exit "$${status}"
 
 shellcheck: ## Run ShellCheck static analysis across all scripts, templates, and tests (fail-closed)
-	@command -v shellcheck > /dev/null 2>&1 || { echo "[ERROR] shellcheck is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	@command -v shellcheck > /dev/null 2>&1 || { echo "[ERROR] shellcheck is required. See README.md Section 8 / CONTRIBUTING.md." >&2; exit 1; }
 	find . \( -name "*.sh" -o -name "*.sh.template" -o -path "./.agents/hooks/git-hooks/*" \) \
 		-not -path "./.git/*" -not -path "./coverage/*" -not -name "*.sample" -print0 \
 		| xargs -0 -P "$$(nproc 2>/dev/null || echo 2)" -n 1 shellcheck -x -e SC1090,SC1091
 
 yamllint: ## Validate YAML files (.github, .yamllint.yml, .pre-commit-config.yaml) (fail-closed)
-	@command -v yamllint > /dev/null 2>&1 || { echo "[ERROR] yamllint is required (no PyYAML fallback). See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	@command -v yamllint > /dev/null 2>&1 || { echo "[ERROR] yamllint is required (no PyYAML fallback). See README.md Section 8 / CONTRIBUTING.md." >&2; exit 1; }
 	yamllint -c .yamllint.yml .github .yamllint.yml .pre-commit-config.yaml
 
 actionlint: ## Validate GitHub Actions workflows (fail-closed)
-	@command -v actionlint > /dev/null 2>&1 || { echo "[ERROR] actionlint is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	@command -v actionlint > /dev/null 2>&1 || { echo "[ERROR] actionlint is required. See README.md Section 8 / CONTRIBUTING.md." >&2; exit 1; }
 	actionlint
 
 format: ## Check Google Shell Style formatting (shfmt)
@@ -69,7 +69,7 @@ audit-secrets: ## Run Gitleaks secret leak scan across repository
 	.agents/scripts/audit-secrets.sh
 
 trivy: ## Run honest Trivy SBOM vulnerability scan + secondary secret scan (fail-closed)
-	@command -v trivy > /dev/null 2>&1 || { echo "[ERROR] trivy is required. See README.md Section 9 / CONTRIBUTING.md." >&2; exit 1; }
+	@command -v trivy > /dev/null 2>&1 || { echo "[ERROR] trivy is required. See README.md Section 8 / CONTRIBUTING.md." >&2; exit 1; }
 	@set -euo pipefail; \
 	tmp_dir="$$(mktemp -d)"; \
 	trap 'rm -rf "$${tmp_dir}"' EXIT; \

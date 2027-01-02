@@ -1,8 +1,8 @@
-# Co-Located Container / Docker / Supabase Stack Hosting Profile
+# Co-Located Container / Docker Hosting Profile
 
 [English](COLOCATED_CONTAINERS.md) | [Русский](COLOCATED_CONTAINERS_RU.md)
 
-This guide explains how to configure `linux-hardening-setup` for servers that run **co-located containerized workloads** (such as Docker Engine, Docker Compose stacks, or Supabase Stack with a containerized Nginx/Traefik/Caddy edge proxy and SSH-tunneled admin endpoints). It documents the exact operational rationale behind the four key `server.conf` parameters and how they interact with host hardening phases, `lib/verify.sh`, and `--colocated` matrix testing.
+This guide explains how to configure `linux-hardening-setup` for servers that run **co-located containerized workloads** (such as Docker Engine and Docker Compose stacks with a containerized Nginx/Traefik/Caddy edge proxy and SSH-tunneled admin endpoints). It documents the exact operational rationale behind the four key `server.conf` parameters and how they interact with host hardening phases, `lib/verify.sh`, and `--profile <id>` matrix testing (currently `colocated-containers`; legacy alias `--colocated` is deprecated).
 
 ---
 
@@ -12,12 +12,12 @@ This guide explains how to configure `linux-hardening-setup` for servers that ru
 - [2. Core `server.conf` Parameters & Operational Rationale](#2-core-serverconf-parameters--operational-rationale)
   - [2.1 `SSH_ALLOW_TCP_FORWARDING="local"` (`lib/phase2_ssh.sh`)](#21-ssh_allow_tcp_forwardinglocal-libphase2_sshsh)
   - [2.2 `ENABLE_IP_FORWARDING="true"` (`lib/phase4_kernel.sh`)](#22-enable_ip_forwardingtrue-libphase4_kernelsh)
-  - [2.3 `ENABLE_HOST_NGINX="false"` (`lib/phase5_nginx.sh` & `lib/phase3_perimeter.sh`)](#23-enable_host_nginxfalse-libphase5_nginxsh--libphase3_perimeter_sh)
+  - [2.3 `ENABLE_HOST_NGINX="false"` (`lib/phase5_nginx.sh` & `lib/phase3_perimeter.sh`)](#23-enable_host_nginxfalse-libphase5_nginxsh--libphase3_perimetersh)
   - [2.4 `ALLOW_PASSWORDLESS_SUDO` vs. `TARGET_ADMIN_USER` & `TARGET_ADMIN_PASSWORD_HASH` (`lib/phase1_iam.sh`)](#24-allow_passwordless_sudo-vs-target_admin_user--target_admin_password_hash-libphase1_iamsh)
 - [3. Ready-to-Use Co-Located `server.conf` Profiles](#3-ready-to-use-co-located-serverconf-profiles)
   - [3.1 Fresh `root`-Only Host with Interactive `sudo` Password](#31-fresh-root-only-host-with-interactive-sudo-password)
   - [3.2 Automated CD / Stack Re-Runs (`ALLOW_PASSWORDLESS_SUDO="true"`)](#32-automated-cd--stack-re-runs-allow_passwordless_sudotrue)
-- [4. Live & VMware Verification (`--colocated`)](#4-live--vmware-verification---colocated)
+- [4. Live & VMware Verification (`--profile`)](#4-live--vmware-verification---profile)
 
 ---
 
@@ -25,11 +25,11 @@ This guide explains how to configure `linux-hardening-setup` for servers that ru
 
 In a standalone deployment, `linux-hardening-setup` assumes the host itself terminates TLS via host `nginx.service`, disables IP forwarding (`net.ipv4.ip_forward = 0`), and disables all SSH TCP forwarding (`AllowTcpForwarding no`).
 
-When the same Ubuntu 24.04 or 26.04 LTS host also runs **Docker / Supabase Stack**, three host-container boundaries must be aligned while keeping CIS/NIST least-privilege guarantees intact:
+When the same Ubuntu 24.04 or 26.04 LTS host also runs **co-located containerized stacks**, four host-container boundaries must be aligned while keeping CIS/NIST least-privilege guarantees intact:
 
-1. **Loopback Admin Tunnels**: Private admin UIs and gateways (for example, Supabase Studio MCP under `MCP_MODE="ssh-tunnel"`) bind strictly to `127.0.0.1` and require client-initiated `ssh -L` port forwarding.
+1. **Loopback Admin Tunnels**: Private admin UIs and gateways bound strictly to `127.0.0.1` require client-initiated `ssh -L` port forwarding.
 2. **Container Bridge Networking & `DOCKER-USER`**: Docker bridge routing and container-to-container/egress isolation depend on kernel IPv4 forwarding surviving `systemd-sysctl` reloads and reboots.
-3. **Edge Proxy Port Ownership (`80`/`443`)**: A containerized edge proxy (such as Supabase Stack's Nginx container) owns ports `80` and `443`, so host `nginx.service` must stay disabled while UFW permits inbound `80/tcp` and `443/tcp`.
+3. **Edge Proxy Port Ownership (`80`/`443`)**: A containerized edge proxy (such as an Nginx, Traefik, or Caddy container) owns ports `80` and `443`, so host `nginx.service` must stay disabled while UFW permits inbound `80/tcp` and `443/tcp`.
 4. **Unattended Anti-Lockout Identity**: Provisioning and re-running hardening on newly created accounts must satisfy `ensure_sudo_anti_lockout()` before root SSH login is disabled in Phase 2.
 
 ---
@@ -40,7 +40,7 @@ When the same Ubuntu 24.04 or 26.04 LTS host also runs **Docker / Supabase Stack
 
 - **Target file**: `/etc/ssh/sshd_config.d/00-hardening.conf` (rendered by `render_ssh_hardening_dropin()`).
 - **Standalone default**: `"no"` (`AllowTcpForwarding no`), which blocks all TCP port forwarding including `ssh -L`.
-- **Co-located requirement**: Downstream stacks that bind sensitive admin gateways strictly to loopback (`127.0.0.1`) — such as Supabase Studio MCP running under `MCP_MODE="ssh-tunnel"` — cannot be reached externally without `ssh -L` local forwarding.
+- **Co-located requirement**: Downstream stacks that bind sensitive admin gateways strictly to loopback (`127.0.0.1`) over SSH tunnels cannot be reached externally without `ssh -L` local forwarding.
 - **Why `"local"` is recommended**:
   - Permits **client-initiated local loopback forwarding (`ssh -L`)** from the authenticated administrator workstation to host loopback listeners (`127.0.0.1`).
   - Explicitly writes `GatewayPorts no` and `PermitTunnel no` in `/etc/ssh/sshd_config.d/00-hardening.conf` (alongside `X11Forwarding no` and `AllowAgentForwarding no`), ensuring reverse/exposed forwarding (`ssh -R`), external interface binding, and L2/L3 SSH tunneling remain strictly blocked.
@@ -52,14 +52,14 @@ When the same Ubuntu 24.04 or 26.04 LTS host also runs **Docker / Supabase Stack
 - **Docker requirement**: Docker bridge networking and `DOCKER-USER` perimeter isolation require `net.ipv4.ip_forward = 1` (setting `ENABLE_IP_FORWARDING="true"` also selects loose `rp_filter = 2` so routed multi-interface/bridge packets are not dropped).
 - **Critical `/etc/sysctl.d/` lexicographical load-order caveat**:
   - `lib/phase4_kernel.sh` intentionally writes `/etc/sysctl.d/99-zz-hardening.conf` (so it sorts after OS defaults such as `/usr/lib/sysctl.d/99-protect-links.conf`).
-  - Because `99-zz-hardening.conf` sorts lexicographically **after** `/etc/sysctl.d/99-supabase-stack.conf` and nearly all third-party `99-*.conf` drop-ins, leaving `ENABLE_IP_FORWARDING="false"` causes `99-zz-hardening.conf` to **overwrite `net.ipv4.ip_forward` back to `0`** on every `systemd-sysctl` reload or host reboot — silently breaking container networking.
+  - Because `99-zz-hardening.conf` sorts lexicographically **after** third-party `/etc/sysctl.d/99-*.conf` drop-ins, leaving `ENABLE_IP_FORWARDING="false"` causes `99-zz-hardening.conf` to **overwrite `net.ipv4.ip_forward` back to `0`** on every `systemd-sysctl` reload or host reboot — silently breaking container networking.
   - Therefore, every host running Docker or co-located containers alongside `linux-hardening-setup` **must** set `ENABLE_IP_FORWARDING="true"`.
 
 ### 2.3 `ENABLE_HOST_NGINX="false"` (`lib/phase5_nginx.sh` & `lib/phase3_perimeter.sh`)
 
 - **Standalone default**: `"true"`, which installs, hardens, and runs host `nginx.service` on ports `80` and `443` (with host-neutral port-conflict detection in `lib/phase5_nginx.sh` via `get_external_tcp_port_owner()` that skips conflicting ports if an external listener already owns them).
 - **Co-located behavior (`ENABLE_HOST_NGINX="false"`)**:
-  - `configure_nginx_reverse_proxy()` removes hardening vhost symlinks and invokes `disable_host_nginx_service()` (`systemctl stop/disable/reset-failed nginx`), keeping ports `80` and `443` completely free for a containerized edge proxy (such as Supabase Stack's Nginx container).
+  - `configure_nginx_reverse_proxy()` removes hardening vhost symlinks and invokes `disable_host_nginx_service()` (`systemctl stop/disable/reset-failed nginx`), keeping ports `80` and `443` completely free for a containerized edge proxy (such as an Nginx, Traefik, or Caddy container).
   - Phase 3 (`lib/phase3_perimeter.sh`) **still opens `80/tcp` and `443/tcp` in UFW** so external HTTPS/HTTP traffic reaches the container edge proxy.
   - Under `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` (default), `resolve_fail2ban_nginx_enabled()` automatically disables `[nginx-http-auth]` and `[nginx-botsearch]` and skips creating placeholder `/var/log/nginx/{access,error}.log` files (set `FAIL2BAN_ENABLE_NGINX_JAILS="true"` only if container Nginx logs are mounted into `/var/log/nginx/`).
   - During `lib/verify.sh`, host Nginx service checks emit `WARN` instead of `FAIL`, allowing verification to finish with `0` failures both before and after container deployment.
@@ -96,7 +96,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -130,7 +130,7 @@ INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"
@@ -148,22 +148,25 @@ FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 PROTECT_UFW_APT_PIN="true"
 ```
 
+> [!NOTE]
+> `StrictHostKeyChecking=yes` is the recommended production default matching `config/server.conf.example`. Operators may temporarily adjust this option during first-time host trust if desired.
+
 > [!TIP]
 > You do **not** need to edit `server.conf` between initial provisioning and repeat CD runs: `deploy.sh` (`detect_connection_profile()`) automatically detects hardened repeat runs on `TARGET_SSH_PORT` with key auth and selects `TARGET_ADMIN_USER` / `INITIAL_USER`.
 
 ---
 
-## 4. Live & VMware Verification (`--colocated`)
+## 4. Live & VMware Verification (`--profile`)
 
-1. **Sequential VMware Matrix (`--colocated`)**:
-   `.agents/scripts/run-vmware-matrix.sh --colocated` automatically injects:
+1. **Sequential VMware Matrix (`--profile colocated-containers`; `--colocated` is deprecated)**:
+   `.agents/scripts/run-vmware-matrix.sh --profile colocated-containers` (note: `--colocated` is kept as a deprecated alias with a warning) automatically injects:
    - `ENABLE_HOST_NGINX=false`
    - `SSH_ALLOW_TCP_FORWARDING=local`
    - `ENABLE_IP_FORWARDING=true`
 
    Run across Ubuntu 24.04 & 26.04 LTS clones with reboot persistence and external live probes:
    ```bash
-   .agents/scripts/run-vmware-matrix.sh --snapshot-revert --colocated --verify-reboot --verify-live
+   .agents/scripts/run-vmware-matrix.sh --snapshot-revert --profile colocated-containers --verify-reboot --verify-live
    ```
 
 2. **Non-Destructive Operator Live Verification**:

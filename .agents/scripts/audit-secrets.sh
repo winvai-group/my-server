@@ -102,6 +102,6 @@ elif command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1; then
     fi
 else
     log_error "Neither 'gitleaks' executable nor running Docker daemon was detected (fail-closed)."
-    log_error "Install gitleaks (see README.md Section 9 / CONTRIBUTING.md) or start Docker to enforce secret scanning."
+    log_error "Install gitleaks (see README.md Section 8 / CONTRIBUTING.md) or start Docker to enforce secret scanning."
     exit "${EXIT_CODE_ERROR}"
 fi

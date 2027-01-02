@@ -76,12 +76,12 @@ test_update_hosts_file() {
     # shellcheck disable=SC2064
     trap "cleanup_test_sandbox '${sandbox}'" EXIT
 
-    # Case 1: SolusVM-style file missing trailing newline and lacking 127.0.1.1
-    local solus_hosts="${sandbox}/hosts_no_nl"
-    printf '127.0.0.1 localhost\n203.0.113.10 vps1.example.com' > "${solus_hosts}"
-    update_hosts_file "${solus_hosts}" "web01.example.com"
+    # Case 1: Minimal cloud/VPS-style file missing trailing newline and lacking 127.0.1.1
+    local vps_hosts="${sandbox}/hosts_no_nl"
+    printf '127.0.0.1 localhost\n203.0.113.10 vps1.example.com' > "${vps_hosts}"
+    update_hosts_file "${vps_hosts}" "web01.example.com"
     assert_equals $'127.0.0.1 localhost\n203.0.113.10 vps1.example.com\n127.0.1.1 web01.example.com web01' \
-        "$(< "${solus_hosts}")" \
+        "$(< "${vps_hosts}")" \
         "update_hosts_file repairs missing trailing newline and appends 127.0.1.1 on new line"
 
     # Case 2: Repair pre-existing concatenated line '<ip><hostname>127.0.1.1 ...'
@@ -103,13 +103,13 @@ test_update_hosts_file() {
     # Case 4: Single-label hostname omits redundant short_hostname
     local single_hosts="${sandbox}/hosts_single"
     printf '127.0.0.1 localhost\n' > "${single_hosts}"
-    update_hosts_file "${single_hosts}" "clone-test-u2404ser64b"
-    assert_equals $'127.0.0.1 localhost\n127.0.1.1 clone-test-u2404ser64b' \
+    update_hosts_file "${single_hosts}" "clone-test-ubuntu24"
+    assert_equals $'127.0.0.1 localhost\n127.0.1.1 clone-test-ubuntu24' \
         "$(< "${single_hosts}")" \
         "update_hosts_file omits redundant short hostname when short_hostname == target_hostname"
 
     # Case 5: Idempotency on repeat runs (only one 127.0.1.1 line)
-    update_hosts_file "${single_hosts}" "clone-test-u2404ser64b"
+    update_hosts_file "${single_hosts}" "clone-test-ubuntu24"
     local count_127011
     count_127011="$(grep -c '^127\.0\.1\.1 ' "${single_hosts}" || true)"
     assert_equals "1" "${count_127011}" \

@@ -10,7 +10,7 @@ Under the solo-maintainer GitHub Free (Public) model, self-hosted runners are pr
 ## Decision
 
 1. **Separated Offline Root + Dual Signing Subkeys (WP-10):**
-   - Primary offline Ed25519 `[C]` key (`5y` TTL), never stored on the workstation or in CI.
+   - Primary offline Ed25519 `[C]` key (`5y` TTL), kept offline outside CI and developer hosts.
    - Dedicated `[S]` subkey #1 (`RELEASE_SUB_FPR`, `1y` TTL) strictly for signing annotated release tags (`v*`) and commits (`.github/release-gpg-pubkey.asc`).
    - Dedicated `[S]` subkey #2 (`MATRIX_SUB_FPR`, `1y` TTL) strictly for signing `.agents/knowledge/os-matrix-state.json.asc` (`.github/matrix-attestor-pubkey.asc`).
 2. **Strict Domain Separation in Verifiers:** Both `release.yml` and `gatekeeper-main.sh` / `os_matrix_def.sh` verify **both** `VALIDSIG` fields (`$3 == SUBKEY_FPR` AND `$12 == PRIMARY_FPR`), reject `BADSIG`/`ERRSIG`/`EXPKEYSIG`/`REVKEYSIG`, and require **exactly one** `VALIDSIG` line and **exactly one** `pub` + **one** `sub` in each `.asc` keyring read strictly from `origin/main` (never from the untrusted PR HEAD).

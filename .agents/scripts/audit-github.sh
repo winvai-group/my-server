@@ -26,6 +26,7 @@ fi
 
 REQUIRED_FILES=(
     "LICENSE"
+    "CODE_OF_CONDUCT.md"
     "SECURITY.md"
     "CONTRIBUTING.md"
     ".editorconfig"

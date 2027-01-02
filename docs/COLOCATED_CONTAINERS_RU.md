@@ -1,8 +1,8 @@
-# Профиль совмещённого хостинга контейнеров / Docker / Supabase Stack
+# Профиль совмещённого хостинга контейнеров / Docker
 
 [English](COLOCATED_CONTAINERS.md) | [Русский](COLOCATED_CONTAINERS_RU.md)
 
-Данное руководство описывает настройку `linux-hardening-setup` для серверов, на которых совместно с системным харденингом разворачиваются **контейнерные стеки** (Docker Engine, Docker Compose, Supabase Stack с контейнерным edge-прокси Nginx/Traefik/Caddy и админ-шлюзами через SSH-туннель). В документе зафиксировано точное инженерное обоснование четырёх ключевых параметров `server.conf`, их взаимодействие с фазами настройки, проверками `lib/verify.sh` и профилем тестирования `--colocated`.
+Данное руководство описывает настройку `linux-hardening-setup` для серверов, на которых совместно с системным харденингом разворачиваются **контейнерные стеки** (Docker Engine, Docker Compose с контейнерным edge-прокси Nginx/Traefik/Caddy и админ-шлюзами через SSH-туннель). В документе зафиксировано точное инженерное обоснование четырёх ключевых параметров `server.conf`, их взаимодействие с фазами настройки, проверками `lib/verify.sh` и профилем тестирования `--profile <id>` (текущее имя профиля — `colocated-containers`; устаревший псевдоним `--colocated` не рекомендуется).
 
 ---
 
@@ -17,7 +17,7 @@
 - [3. Готовые профили `server.conf` для совмещённого хостинга](#3-готовые-профили-serverconf-для-совмещённого-хостинга)
   - [3.1 Новый `root`-only сервер с запросом пароля `sudo`](#31-новый-root-only-сервер-с-запросом-пароля-sudo)
   - [3.2 Автоматизированный CD и перезапуски стеков (`ALLOW_PASSWORDLESS_SUDO="true"`)](#32-автоматизированный-cd-и-перезапуски-стеков-allow_passwordless_sudotrue)
-- [4. Live-проверка и тестирование на VMware (`--colocated`)](#4-live-проверка-и-тестирование-на-vmware---colocated)
+- [4. Live-проверка и тестирование на VMware (`--profile`)](#4-live-проверка-и-тестирование-на-vmware---profile)
 
 ---
 
@@ -25,11 +25,11 @@
 
 В автономной (standalone) конфигурации `linux-hardening-setup` исходит из того, что TLS завершает хостовый `nginx.service`, пересылка IP-пакетов отключена (`net.ipv4.ip_forward = 0`), а проброс TCP через SSH полностью запрещён (`AllowTcpForwarding no`).
 
-При совместном размещении **Docker / Supabase Stack** на одном хосте Ubuntu 24.04 или 26.04 LTS необходимо согласовать четыре границы между хостом и контейнерами без ослабления принципов CIS/NIST и наименьших привилегий:
+При совместном размещении **контейнерных стеков (Docker)** на одном хосте Ubuntu 24.04 или 26.04 LTS необходимо согласовать четыре границы между хостом и контейнерами без ослабления принципов CIS/NIST и наименьших привилегий:
 
-1. **Loopback SSH-туннели для администрирования**: Приватные панели и шлюзы (например, Supabase Studio MCP в режиме `MCP_MODE="ssh-tunnel"`) слушают строго `127.0.0.1` и требуют клиентского проброса `ssh -L`.
+1. **Loopback SSH-туннели для администрирования**: Приватные панели и шлюзы, привязанные строго к `127.0.0.1`, требуют клиентского проброса `ssh -L`.
 2. **Bridge-сети контейнеров и `DOCKER-USER`**: Маршрутизация bridge-сетей Docker и периметровая изоляция контейнеров зависят от сохранения `net.ipv4.ip_forward = 1` после перезапусков `systemd-sysctl` и перезагрузок ОС.
-3. **Владение портами `80`/`443` edge-прокси**: Контейнерный обратный прокси (например, Nginx-контейнер Supabase Stack) занимает порты `80` и `443`, поэтому хостовый `nginx.service` должен оставаться отключённым, тогда как UFW разрешает входящий трафик на `80/tcp` и `443/tcp`.
+3. **Владение портами `80`/`443` edge-прокси**: Контейнерный обратный прокси (например, Nginx, Traefik или Caddy в контейнере) занимает порты `80` и `443`, поэтому хостовый `nginx.service` должен оставаться отключённым, тогда как UFW разрешает входящий трафик на `80/tcp` и `443/tcp`.
 4. **Защита от блокировки `sudo` в автоматизации**: Создание нового администратора или повторное применение харденинга обязаны проходить проверку `ensure_sudo_anti_lockout()` до отключения входа под `root` в Фазе 2.
 
 ---
@@ -40,7 +40,7 @@
 
 - **Целевой файл**: `/etc/ssh/sshd_config.d/00-hardening.conf` (генерируется функцией `render_ssh_hardening_dropin()`).
 - **Автономное значение по умолчанию**: `"no"` (`AllowTcpForwarding no`), полностью блокирующее любой проброс TCP-портов, включая `ssh -L`.
-- **Требование совмещённых стеков**: Внешние стеки, привязывающие административные шлюзы исключительно к loopback-интерфейсу (`127.0.0.1`) — например, Supabase Studio MCP в конфигурации `MCP_MODE="ssh-tunnel"`, — недоступны с рабочей станции без локального туннеля `ssh -L`.
+- **Требование совмещённых стеков**: Внешние стеки, привязывающие административные шлюзы исключительно к loopback-интерфейсу (`127.0.0.1`) через SSH-туннель, недоступны с рабочей станции без локального туннеля `ssh -L`.
 - **Почему рекомендуется именно `"local"`**:
   - Разрешает только **инициированный клиентом локальный loopback-проброс (`ssh -L`)** с авторизованной машины администратора к сервисам на `127.0.0.1`.
   - Явно закрепляет в `/etc/ssh/sshd_config.d/00-hardening.conf` директивы `GatewayPorts no` и `PermitTunnel no` (совместно с `X11Forwarding no` и `AllowAgentForwarding no`), строго блокируя обратный проброс (`ssh -R`), прослушивание на внешних интерфейсах и L2/L3-туннелирование.
@@ -52,14 +52,14 @@
 - **Требование Docker**: Bridge-сети Docker и изоляция контейнерного периметра в цепочке `DOCKER-USER` требуют значения `net.ipv4.ip_forward = 1` (включение `ENABLE_IP_FORWARDING="true"` также выставляет `rp_filter = 2`, предотвращая отбрасывание маршрутизируемых пакетов между интерфейсами и bridge-сетями).
 - **Критическая особенность лексикографического порядка `/etc/sysctl.d/`**:
   - `lib/phase4_kernel.sh` намеренно записывает параметры в файл `/etc/sysctl.d/99-zz-hardening.conf` (чтобы гарантированно перекрывать системные значения по умолчанию вроде `/usr/lib/sysctl.d/99-protect-links.conf`).
-  - Поскольку имя `99-zz-hardening.conf` сортируется лексикографически **после** `/etc/sysctl.d/99-supabase-stack.conf` и большинства сторонних файлов `99-*.conf`, при значении `ENABLE_IP_FORWARDING="false"` файл `99-zz-hardening.conf` **перезапишет `net.ipv4.ip_forward` обратно в `0`** при каждом вызове `systemd-sysctl` или перезагрузке сервера, нарушив сетевую связность контейнеров.
+  - Поскольку имя `99-zz-hardening.conf` сортируется лексикографически **после** сторонних drop-in файлов `/etc/sysctl.d/99-*.conf`, при значении `ENABLE_IP_FORWARDING="false"` файл `99-zz-hardening.conf` **перезапишет `net.ipv4.ip_forward` обратно в `0`** при каждом вызове `systemd-sysctl` или перезагрузке сервера, нарушив сетевую связность контейнеров.
   - По этой причине на любом сервере с Docker или совмещёнными контейнерами необходимо явно задавать `ENABLE_IP_FORWARDING="true"`.
 
 ### 2.3 `ENABLE_HOST_NGINX="false"` (`lib/phase5_nginx.sh` и `lib/phase3_perimeter.sh`)
 
 - **Автономное значение по умолчанию**: `"true"`, при котором устанавливается, усиливается и запускается хостовый `nginx.service` на портах `80` и `443` (с встроенной в `lib/phase5_nginx.sh` защитой от конфликта портов через `get_external_tcp_port_owner()`, пропускающей занятые внешними службами порты).
 - **Поведение при `ENABLE_HOST_NGINX="false"`**:
-  - Функция `configure_nginx_reverse_proxy()` удаляет симлинки конфигов виртуальных хостов и вызывает `disable_host_nginx_service()` (`systemctl stop/disable/reset-failed nginx`), оставляя порты `80` и `443` полностью свободными для контейнерного edge-прокси (например, Nginx-контейнера в составе Supabase Stack).
+  - Функция `configure_nginx_reverse_proxy()` удаляет симлинки конфигов виртуальных хостов и вызывает `disable_host_nginx_service()` (`systemctl stop/disable/reset-failed nginx`), оставляя порты `80` и `443` полностью свободными для контейнерного edge-прокси (например, Nginx, Traefik или Caddy в контейнере).
   - Фаза 3 (`lib/phase3_perimeter.sh`) **по-прежнему открывает `80/tcp` и `443/tcp` в UFW**, обеспечивая приём внешнего HTTP/HTTPS-трафика контейнерным прокси.
   - При значении `FAIL2BAN_ENABLE_NGINX_JAILS="auto"` (по умолчанию) `resolve_fail2ban_nginx_enabled()` автоматически отключает джейлы `[nginx-http-auth]` и `[nginx-botsearch]` и не создаёт пустые заглушки `/var/log/nginx/{access,error}.log` (установите `"true"` только если логи контейнерного прокси монтируются в `/var/log/nginx/` на хосте).
   - При выполнении `lib/verify.sh` проверки хостового Nginx фиксируются со статусом `WARN` вместо `FAIL`, благодаря чему верификация завершается с `0` ошибок как до, так и после запуска контейнеров.
@@ -96,7 +96,7 @@ INITIAL_SSH_KEY_PATH=""
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="none"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="false"
@@ -130,7 +130,7 @@ INITIAL_SSH_KEY_PATH="${HOME}/.ssh/id_ed25519"
 INITIAL_PASSWORD=""
 INITIAL_PRIVILEGE_ESCALATION="sudo_nopasswd"
 SUDO_PASSWORD=""
-SSH_EXTRA_OPTS="-o StrictHostKeyChecking=accept-new"
+SSH_EXTRA_OPTS="-o StrictHostKeyChecking=yes"
 
 TARGET_ADMIN_USER="secadmin"
 ALLOW_PASSWORDLESS_SUDO="true"
@@ -148,22 +148,25 @@ FAIL2BAN_ENABLE_NGINX_JAILS="auto"
 PROTECT_UFW_APT_PIN="true"
 ```
 
+> [!NOTE]
+> `StrictHostKeyChecking=yes` — рекомендуемое значение по умолчанию для продакшена, соответствующее `config/server.conf.example`. При первичном добавлении нового хоста оператор при желании может временно скорректировать этот параметр.
+
 > [!TIP]
 > Редактировать `server.conf` между первичным развёртыванием и повторными запусками CD **не требуется**: `deploy.sh` (`detect_connection_profile()`) автоматически определяет повторный запуск на `TARGET_SSH_PORT` по ключу и подбирает `TARGET_ADMIN_USER` / `INITIAL_USER`.
 
 ---
 
-## 4. Live-проверка и тестирование на VMware (`--colocated`)
+## 4. Live-проверка и тестирование на VMware (`--profile`)
 
-1. **Последовательная матрица VMware (`--colocated`)**:
-   Скрипт `.agents/scripts/run-vmware-matrix.sh --colocated` автоматически подставляет в сгенерированный конфиг:
+1. **Последовательная матрица VMware (`--profile colocated-containers`; `--colocated` устарел)**:
+   Скрипт `.agents/scripts/run-vmware-matrix.sh --profile colocated-containers` (флаг `--colocated` сохранён как устаревший псевдоним с предупреждением) автоматически подставляет в сгенерированный конфиг:
    - `ENABLE_HOST_NGINX=false`
    - `SSH_ALLOW_TCP_FORWARDING=local`
    - `ENABLE_IP_FORWARDING=true`
 
    Прогон на чистых клонах Ubuntu 24.04 и 26.04 LTS с проверкой после перезагрузки и внешними живыми пробами:
    ```bash
-   .agents/scripts/run-vmware-matrix.sh --snapshot-revert --colocated --verify-reboot --verify-live
+   .agents/scripts/run-vmware-matrix.sh --snapshot-revert --profile colocated-containers --verify-reboot --verify-live
    ```
 
 2. **Недеструктивная live-проверка с рабочей станции**:

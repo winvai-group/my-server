@@ -87,17 +87,24 @@ fi
 # 5. Regression check: forbid stale 2/2 matrix wording in active templates, scripts, and docs (WP-9)
 STALE_MATRIX_HITS=""
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
+    grep_rc=0
     STALE_MATRIX_HITS="$(
-        git -C "${REPO_ROOT}" grep -nE '2/2 (docker_smoke|real_host_e2e|VMware)' -- \
-            .github/ .agents/scripts/ CONTRIBUTING.md docs/adr/ README.md README_RU.md \
+        git -C "${REPO_ROOT}" grep --untracked -nE '2/2 (docker_smoke|real_host_e2e|VMware)' -- \
+            .github/ .agents/scripts/ .agents/rules/ .agents/skills/ .agents/knowledge/ \
+            AGENTS.md GEMINI.md CONTRIBUTING.md docs/ governance/README.md README.md README_RU.md \
             ':(exclude).agents/scripts/audit-doc-sync.sh' \
-            ':(exclude)CHANGELOG.md' 2> /dev/null || true
-    )"
+            ':(exclude)CHANGELOG.md'
+    )" || grep_rc=$?
+    if [[ "${grep_rc}" -gt 1 ]]; then
+        log_fatal "git grep failed while scanning for stale '2/2' matrix wording (exit ${grep_rc}; fail-closed)."
+    fi
 else
     STALE_MATRIX_HITS="$(
         grep -rnE '2/2 (docker_smoke|real_host_e2e|VMware)' \
             "${REPO_ROOT}/.github" "${REPO_ROOT}/.agents/scripts" \
-            "${REPO_ROOT}/CONTRIBUTING.md" "${REPO_ROOT}/docs/adr" \
+            "${REPO_ROOT}/.agents/rules" "${REPO_ROOT}/.agents/skills" "${REPO_ROOT}/.agents/knowledge" \
+            "${REPO_ROOT}/AGENTS.md" "${REPO_ROOT}/GEMINI.md" \
+            "${REPO_ROOT}/CONTRIBUTING.md" "${REPO_ROOT}/docs" "${REPO_ROOT}/governance/README.md" \
             "${REPO_ROOT}/README.md" "${REPO_ROOT}/README_RU.md" \
             --exclude='audit-doc-sync.sh' 2> /dev/null || true
     )"
@@ -114,7 +121,7 @@ fi
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree &> /dev/null; then
     code_changes=""
     doc_changes=""
-    if ! code_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'lib/*.sh' 'deploy.sh' 'setup.sh' 'templates/*')"; then
+    if ! code_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'lib/*.sh' 'deploy.sh' 'setup.sh' 'templates/*' 'config/server.conf.example' '.agents/scripts/*.sh')"; then
         log_fatal "git diff --cached failed while auditing code changes (fail-closed)."
     fi
     if ! doc_changes="$(git -C "${REPO_ROOT}" diff --cached --name-only -- 'README.md' 'README_RU.md')"; then

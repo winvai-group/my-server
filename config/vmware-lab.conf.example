@@ -17,13 +17,16 @@
 # Used by .agents/scripts/run-vmware-matrix.sh and lib/vmware_ctl.sh.
 # ==============================================================================
 
-# Path to VMware Workstation vmrun.exe binary (WSL2 mount path).
+# Path to VMware vmrun binary.
+# Linux/macOS hosts use native 'vmrun' (e.g., "/usr/bin/vmrun");
+# the Windows/WSL2 path below is an optional example.
 VMRUN_BIN="/mnt/c/Program Files/VMware/VMware Workstation/vmrun.exe"
 
-# Windows base directory containing VMware VM folders (backslashes for vmrun.exe).
+# Base directory containing VMware VM folders (use Windows backslashes only when
+# invoking vmrun.exe from WSL2; Linux/macOS hosts use POSIX paths).
 VMWARE_VM_ROOT_WIN="C:\\Users\\PLACEHOLDER_USER\\Documents\\Virtual Machines"
 
-# Preferred network route from WSL2 to VMware guests:
+# Preferred network route from the control host to VMware guests:
 # - "nat": Try NAT IP first, then host-only IP.
 # - "host_only": Try host-only IP first, then NAT IP.
 # - "auto": Try NAT, host-only, then vmrun getGuestIPAddress.
@@ -67,9 +70,9 @@ VMWARE_PRIMARY_DOMAIN_SUFFIX="lab.example.invalid"
 
 # 2 canonical Ubuntu LTS test clones executed sequentially (strictly 1 running VM at a time).
 VMWARE_TEST_TARGETS=(
-    "ubuntu-24.04|test-u2404ser64b|clone-test-u2404ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.10|198.51.100.10|sudo_password"
-    "ubuntu-26.04|test-u2604ser64b|clone-test-u2604ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.11|198.51.100.11|sudo_password"
+    "ubuntu-24.04|ubuntu-24.04-golden|clone-ubuntu-24.04|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.10|198.51.100.10|sudo_password"
+    "ubuntu-26.04|ubuntu-26.04-golden|clone-ubuntu-26.04|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.11|198.51.100.11|sudo_password"
 )
 
 # Content Delivery (CD) target deployed after release gatekeeper passes on 'main'.
-VMWARE_CD_TARGET="ubuntu-26.04|dev-u2604ser64b|clone-dev-u2604ser64b|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.20|198.51.100.20|sudo_password"
+VMWARE_CD_TARGET="ubuntu-26.04|cd-ubuntu-26.04-golden|clone-cd-ubuntu-26.04|placeholder_user|REPLACE_WITH_PASSWORD|192.0.2.20|198.51.100.20|sudo_password"
