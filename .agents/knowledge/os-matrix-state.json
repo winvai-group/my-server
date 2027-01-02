@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-31T14:45:50Z",
-  "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-  "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+  "last_updated": "2027-01-02T13:18:25Z",
+  "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+  "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
   "targets": {
     "ubuntu-24.04": {
       "family": "debian",
@@ -9,18 +9,18 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-31T12:15:23Z",
-        "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+        "last_run": "2027-01-02T10:39:56Z",
+        "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
         "details": "Docker smoke dry-run & tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
-        "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
+        "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
         "attested_by": "docker-runner",
         "profiles": {
           "standalone-web": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:15:22Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:39:54Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
           },
@@ -36,18 +36,27 @@
           "vpn-gateway": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:15:22Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:39:55Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
           },
           "vpn-nftables": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:15:23Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:39:56Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
+            "attested_by": "docker-runner",
+            "details": "Docker smoke dry-run & unit tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
+          },
+          "colocated-containers": {
+            "tested": true,
+            "status": "PASS",
+            "last_run": "2027-01-02T10:39:55Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
           }
@@ -56,18 +65,18 @@
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-31T13:15:27Z",
-        "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+        "last_run": "2027-01-02T11:44:42Z",
+        "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
         "details": "VMware E2E deploy + verify passed on clone-test-u2404ser64b",
-        "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
+        "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
         "attested_by": "vmware-runner",
         "profiles": {
           "standalone-web": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:34:38Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T11:01:24Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2404ser64b (reboot=true, live=true)",
             "verify_reboot": true,
@@ -87,9 +96,9 @@
           "vpn-gateway": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T13:01:40Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T11:30:46Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2404ser64b (reboot=true, live=true)",
             "verify_reboot": true,
@@ -98,9 +107,20 @@
           "vpn-nftables": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T13:15:27Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T11:44:42Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
+            "attested_by": "vmware-runner",
+            "details": "VMware E2E passed on clone-test-u2404ser64b (reboot=true, live=true)",
+            "verify_reboot": true,
+            "verify_live": true
+          },
+          "colocated-containers": {
+            "tested": true,
+            "status": "PASS",
+            "last_run": "2027-01-02T11:16:39Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2404ser64b (reboot=true, live=true)",
             "verify_reboot": true,
@@ -115,18 +135,18 @@
       "docker_smoke": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-31T12:19:33Z",
-        "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+        "last_run": "2027-01-02T10:44:25Z",
+        "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
         "details": "Docker smoke dry-run & tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
-        "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
+        "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
         "attested_by": "docker-runner",
         "profiles": {
           "standalone-web": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:19:32Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:44:24Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
           },
@@ -142,18 +162,27 @@
           "vpn-gateway": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:19:33Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:44:25Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
           },
           "vpn-nftables": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T12:19:33Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T10:44:25Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
+            "attested_by": "docker-runner",
+            "details": "Docker smoke dry-run & unit tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
+          },
+          "colocated-containers": {
+            "tested": true,
+            "status": "PASS",
+            "last_run": "2027-01-02T10:44:25Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "docker-runner",
             "details": "Docker smoke dry-run & unit tests passed in ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
           }
@@ -162,18 +191,18 @@
       "real_host_e2e": {
         "tested": true,
         "status": "PASS",
-        "last_run": "2026-12-31T14:45:50Z",
-        "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+        "last_run": "2027-01-02T13:18:25Z",
+        "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
         "details": "VMware E2E deploy + verify passed on clone-test-u2604ser64b",
-        "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
+        "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
         "attested_by": "vmware-runner",
         "profiles": {
           "standalone-web": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T13:37:21Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T12:07:51Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2604ser64b (reboot=true, live=true)",
             "verify_reboot": true,
@@ -193,9 +222,9 @@
           "vpn-gateway": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T14:18:58Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T12:55:34Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2604ser64b (reboot=true, live=true)",
             "verify_reboot": true,
@@ -204,9 +233,20 @@
           "vpn-nftables": {
             "tested": true,
             "status": "PASS",
-            "last_run": "2026-12-31T14:45:50Z",
-            "commit_sha": "1fd7610eb557e34463bd1038ead1a5f90a3d887b",
-            "code_tree_hash": "8690aa48680d4dd182998ed4539af7289f42c1a0e521363da971cfa0b3e8609c",
+            "last_run": "2027-01-02T13:18:25Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
+            "attested_by": "vmware-runner",
+            "details": "VMware E2E passed on clone-test-u2604ser64b (reboot=true, live=true)",
+            "verify_reboot": true,
+            "verify_live": true
+          },
+          "colocated-containers": {
+            "tested": true,
+            "status": "PASS",
+            "last_run": "2027-01-02T12:32:29Z",
+            "commit_sha": "cd0257065fd8ba1b48c60318fd46a994743053c2",
+            "code_tree_hash": "fd56d0f0ea5dbe4d3400e8d76e3c976e4dddec81cc8d114c53a83b3e2df5dd60",
             "attested_by": "vmware-runner",
             "details": "VMware E2E passed on clone-test-u2604ser64b (reboot=true, live=true)",
             "verify_reboot": true,
