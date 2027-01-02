@@ -301,7 +301,7 @@ PYEOF
 
     local dry_out=""
     rc=0
-    dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --dry-run 2>&1)" || rc=$?
+    dry_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --config "${REPO_ROOT}/config/vmware-lab.conf.example" --profiles-manifest "${tmp_dry_manifest}" --dry-run 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run exits cleanly using example template"
     assert_match "clone-ubuntu-24\.04" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-24.04 clone"
     assert_match "clone-ubuntu-26\.04" "${dry_out}" "run-vmware-matrix.sh --dry-run includes ubuntu-26.04 clone"
@@ -309,7 +309,7 @@ PYEOF
     local dry_reboot_out=""
     local tmp_log_dir="${TMPDIR:-/tmp}/vmware-dry-logs-$$"
     rc=0
-    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --profiles-manifest "${tmp_dry_manifest}" --log-dir "${tmp_log_dir}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
+    dry_reboot_out="$("${REPO_ROOT}/.agents/scripts/run-vmware-matrix.sh" --config "${REPO_ROOT}/config/vmware-lab.conf.example" --profiles-manifest "${tmp_dry_manifest}" --log-dir "${tmp_log_dir}" --dry-run --verify-reboot --verify-live --colocated 2>&1)" || rc=$?
     assert_equals "0" "${rc}" "run-vmware-matrix.sh --dry-run --verify-reboot --verify-live --colocated exits cleanly"
     assert_match "deprecated; mapping to --profile colocated-containers" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated emits deprecation warning"
     assert_match "profile='colocated-containers'" "${dry_reboot_out}" "run-vmware-matrix.sh --colocated maps to --profile colocated-containers"
